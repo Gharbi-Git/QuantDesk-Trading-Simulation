@@ -1,0 +1,855 @@
+
+/* ==================================================
+   QUANTDESK — RESEARCH STUDIO
+   Complete stylesheet: Foundation + Professional Workbench
+   ================================================== */
+
+/* 01 — Workspace foundation */
+
+.research-studio {
+  --rs-background: #191b1e;
+  --rs-panel: #202226;
+  --rs-toolbar: #24262a;
+  --rs-border: #35393f;
+  --rs-text: #d4d7dd;
+  --rs-muted: #9299a3;
+  --rs-accent: #86a9d2;
+  --rs-hover: #2c3036;
+  --rs-selection: #343d49;
+
+  position: fixed;
+  inset: 0;
+
+  display: flex;
+  flex-direction: column;
+
+  width: 100%;
+  height: 100%;
+
+  margin: 0;
+  padding: 0;
+
+  background: var(--rs-background);
+  color: var(--rs-text);
+
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+
+  overflow: hidden;
+  color-scheme: dark;
+}
+
+.research-studio,
+.research-studio *,
+.research-studio *::before,
+.research-studio *::after {
+  box-sizing: border-box;
+}
+
+/* 02 — Button reset */
+
+.research-studio button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+
+  color: inherit;
+  background: transparent;
+
+  border: 0;
+  border-radius: 3px;
+  box-shadow: none;
+
+  cursor: pointer;
+}
+
+.research-studio button:hover:not(:disabled) {
+  background: var(--rs-hover);
+}
+
+.research-studio button:focus-visible {
+  outline: 1px solid var(--rs-accent);
+  outline-offset: -2px;
+}
+
+.research-studio button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.research-studio button > svg {
+  flex-shrink: 0;
+}
+
+/* 03 — Application titlebar */
+
+.rs-titlebar {
+  display: flex;
+  align-items: center;
+
+  gap: 14px;
+  height: 38px;
+  flex-shrink: 0;
+
+  padding: 0 12px;
+
+  background: var(--rs-toolbar);
+  border-bottom: 1px solid var(--rs-border);
+}
+
+.research-studio .rs-back-button {
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+
+.rs-title-divider,
+.rs-toolbar-separator {
+  width: 1px;
+  height: 18px;
+  flex-shrink: 0;
+
+  background: var(--rs-border);
+}
+
+.rs-title {
+  color: #e1e4e9;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rs-title-end {
+  margin-left: auto;
+
+  color: var(--rs-muted);
+  font-size: 12px;
+}
+
+/* 04 — Workspace toolbar */
+
+.rs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 12px;
+  height: 44px;
+  padding: 0 12px;
+
+  flex-shrink: 0;
+
+  background: var(--rs-panel);
+  border-bottom: 1px solid var(--rs-border);
+}
+
+.rs-toolbar-group {
+  display: flex;
+  align-items: center;
+
+  gap: 10px;
+  min-width: 0;
+}
+
+.rs-project-name {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rs-environment {
+  color: var(--rs-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.research-studio .rs-tool-button {
+  height: 28px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.research-studio .rs-run-button {
+  color: #9bc99e;
+}
+
+.research-studio .rs-icon-button {
+  width: 28px;
+  height: 28px;
+
+  padding: 0;
+  flex-shrink: 0;
+
+  color: var(--rs-muted);
+}
+
+.research-studio .rs-selected {
+  color: var(--rs-text);
+  background: var(--rs-selection);
+}
+
+/* 05 — Main workbench */
+
+.rs-workbench {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+
+  margin: 0;
+  padding: 0;
+
+  overflow: hidden;
+}
+
+/* 06 — Activity bar */
+
+.rs-activity-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+
+  width: 46px;
+  flex: 0 0 46px;
+
+  padding-top: 4px;
+
+  background: #25272b;
+  border-right: 1px solid var(--rs-border);
+}
+
+.research-studio .rs-activity-button {
+  position: relative;
+
+  width: 100%;
+  height: 48px;
+  flex-shrink: 0;
+
+  padding: 0;
+
+  color: #858c96;
+  border-radius: 0;
+}
+
+.research-studio .rs-activity-button:hover {
+  color: #e0e4eb;
+  background: #2c3035;
+}
+
+.research-studio .rs-activity-active {
+  color: #e0e4eb;
+}
+
+.rs-activity-active::before {
+  content: "";
+
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+
+  width: 2px;
+
+  background: var(--rs-accent);
+}
+
+/* 07 — Explorer sidebar */
+
+.rs-explorer {
+  display: flex;
+  flex-direction: column;
+
+  width: 240px;
+  flex: 0 0 240px;
+
+  min-width: 0;
+  max-width: 45%;
+  min-height: 0;
+
+  background: var(--rs-panel);
+
+  overflow: auto;
+}
+
+.rs-panel-heading {
+  display: flex;
+  align-items: center;
+
+  height: 40px;
+  padding: 0 18px;
+
+  flex-shrink: 0;
+
+  color: var(--rs-muted);
+
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.research-studio .rs-folder {
+  justify-content: flex-start;
+
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 10px;
+
+  flex-shrink: 0;
+
+  font-weight: 600;
+  border-radius: 0;
+
+  white-space: nowrap;
+}
+
+.rs-folder > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rs-folder-closed {
+  transform: rotate(-90deg);
+}
+
+.research-studio .rs-file {
+  justify-content: flex-start;
+
+  width: 100%;
+  height: 30px;
+
+  padding: 0 12px 0 36px;
+  flex-shrink: 0;
+
+  border-left: 2px solid transparent;
+  border-radius: 0;
+
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rs-file > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.research-studio .rs-file-active {
+  background: var(--rs-selection);
+  border-left-color: var(--rs-accent);
+}
+
+.rs-python-icon {
+  color: #84afd9;
+  flex-shrink: 0;
+}
+
+.rs-document-icon {
+  color: #9ba2ad;
+  flex-shrink: 0;
+}
+
+/* 08 — Resizable panel separators */
+
+.rs-resize-handle {
+  position: relative;
+  flex-shrink: 0;
+
+  z-index: 5;
+
+  background: var(--rs-border);
+
+  touch-action: none;
+  user-select: none;
+
+  transition: background-color 120ms ease;
+}
+
+.rs-resize-x {
+  width: 4px;
+  cursor: col-resize;
+}
+
+.rs-resize-y {
+  height: 4px;
+  cursor: row-resize;
+}
+
+.rs-resize-handle:hover,
+.rs-resize-handle:focus-visible,
+.rs-resize-handle.rs-resizing {
+  background: var(--rs-accent);
+  outline: none;
+}
+
+.rs-resize-handle::after {
+  content: "";
+
+  position: absolute;
+  inset: 0;
+}
+
+.rs-resize-x::after {
+  left: -3px;
+  right: -3px;
+}
+
+.rs-resize-y::after {
+  top: -3px;
+  bottom: -3px;
+}
+
+/* 09 — Editor area */
+
+.rs-editor-area {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+
+  min-width: 0;
+  min-height: 0;
+
+  margin: 0;
+  padding: 0;
+
+  overflow: hidden;
+}
+
+/* 10 — Editor tabs */
+
+.rs-tabs {
+  display: flex;
+  align-items: stretch;
+
+  height: 37px;
+  flex-shrink: 0;
+
+  background: var(--rs-toolbar);
+  border-bottom: 1px solid var(--rs-border);
+
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.rs-tab {
+  display: flex;
+  align-items: center;
+
+  min-width: 120px;
+  flex-shrink: 0;
+
+  padding: 0 6px 0 0;
+
+  color: var(--rs-muted);
+
+  border-top: 2px solid transparent;
+  border-right: 1px solid var(--rs-border);
+}
+
+.rs-tab-active {
+  background: var(--rs-background);
+  border-top-color: var(--rs-accent);
+  color: var(--rs-text);
+}
+
+.research-studio .rs-tab-name {
+  justify-content: flex-start;
+
+  flex: 1;
+  height: 100%;
+
+  padding: 0 10px;
+
+  border-radius: 0;
+  white-space: nowrap;
+}
+
+.research-studio .rs-tab-close {
+  padding: 3px;
+  color: var(--rs-muted);
+}
+
+/* 11 — Editor breadcrumb */
+
+.rs-breadcrumb {
+  display: flex;
+  align-items: center;
+
+  gap: 8px;
+  height: 29px;
+
+  padding: 0 18px;
+  flex-shrink: 0;
+
+  font-size: 12px;
+  color: var(--rs-muted);
+
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* 12 — Monaco editor container */
+
+.rs-editor {
+  position: relative;
+
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+
+  background: var(--rs-background);
+
+  overflow: hidden;
+}
+
+.rs-editor > section {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.rs-empty-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+
+  height: 100%;
+  gap: 14px;
+
+  color: var(--rs-muted);
+}
+
+.rs-empty-editor p {
+  margin: 0;
+}
+
+/* 13 — Output console */
+
+.rs-output {
+  display: flex;
+  flex-direction: column;
+
+  height: 190px;
+  max-height: 60%;
+  min-height: 0;
+
+  flex-shrink: 0;
+
+  background: #1c1e21;
+
+  overflow: hidden;
+}
+
+.rs-output-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  height: 35px;
+  padding: 0 12px;
+
+  flex-shrink: 0;
+}
+
+.rs-output-label {
+  display: flex;
+  align-items: center;
+
+  height: 100%;
+  padding: 0 8px;
+
+  border-bottom: 1px solid var(--rs-accent);
+
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.rs-output-content {
+  flex: 1;
+  min-height: 0;
+
+  padding: 14px 20px;
+
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.9;
+
+  overflow: auto;
+}
+
+.rs-output-muted {
+  color: var(--rs-muted);
+}
+
+/* 14 — Workspace search */
+
+.rs-search-panel {
+  min-width: 0;
+
+  padding: 0 10px 16px;
+}
+
+.rs-search-input {
+  display: flex;
+  align-items: center;
+
+  gap: 7px;
+  min-height: 32px;
+
+  padding: 0 9px;
+
+  background: #191b1e;
+  border: 1px solid #454b53;
+  border-radius: 3px;
+
+  color: var(--rs-muted);
+}
+
+.rs-search-input:focus-within {
+  border-color: var(--rs-accent);
+}
+
+.research-studio .rs-search-input input {
+  flex: 1;
+
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+
+  margin: 0;
+  padding: 0;
+
+  background: transparent;
+  color: var(--rs-text);
+
+  font: inherit;
+
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+}
+
+.research-studio .rs-search-input input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.rs-search-input input::placeholder {
+  color: #858c96;
+}
+
+.rs-search-input > svg {
+  flex-shrink: 0;
+}
+
+.research-studio .rs-search-input button {
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.rs-search-message {
+  margin: 14px 2px 12px;
+
+  color: var(--rs-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.rs-search-result {
+  margin-bottom: 8px;
+}
+
+.research-studio .rs-search-file {
+  display: flex;
+  justify-content: flex-start;
+
+  width: 100%;
+  min-width: 0;
+  height: 29px;
+
+  padding: 0 5px;
+
+  text-align: left;
+}
+
+.rs-search-file > span:not(.rs-search-count) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rs-search-count {
+  margin-left: auto;
+
+  color: var(--rs-muted);
+  font-size: 11px;
+}
+
+.research-studio .rs-search-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+
+  padding: 0 6px 0 14px;
+
+  color: var(--rs-text);
+
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+
+  text-align: left;
+  border-radius: 0;
+}
+
+.rs-line-number {
+  flex: 0 0 24px;
+  color: var(--rs-muted);
+}
+
+.rs-line-text {
+  min-width: 0;
+
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 15 — Application statusbar */
+
+.rs-statusbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  height: 25px;
+  flex-shrink: 0;
+
+  margin: 0;
+  padding: 0 12px;
+
+  background: #282c31;
+  border-top: 1px solid var(--rs-border);
+
+  color: var(--rs-muted);
+  font-size: 11px;
+}
+
+.rs-status-group {
+  display: flex;
+  align-items: center;
+
+  gap: 16px;
+  min-width: 0;
+
+  white-space: nowrap;
+}
+
+.rs-status-dot {
+  width: 6px;
+  height: 6px;
+
+  flex-shrink: 0;
+
+  background: #8dbf9b;
+  border-radius: 50%;
+}
+
+/* 16 — Focus mode */
+
+.rs-focus-status {
+  color: var(--rs-accent);
+}
+
+/* 17 — Scrollbars */
+
+.rs-explorer,
+.rs-output-content,
+.rs-tabs {
+  scrollbar-width: thin;
+  scrollbar-color: #454950 transparent;
+}
+
+.rs-explorer::-webkit-scrollbar,
+.rs-output-content::-webkit-scrollbar {
+  width: 8px;
+}
+
+.rs-tabs::-webkit-scrollbar {
+  height: 5px;
+}
+
+.rs-explorer::-webkit-scrollbar-thumb,
+.rs-output-content::-webkit-scrollbar-thumb,
+.rs-tabs::-webkit-scrollbar-thumb {
+  background: #454950;
+  border-radius: 0;
+}
+
+/* 18 — Responsive workspace */
+
+@media (max-width: 900px) {
+  .rs-environment {
+    display: none;
+  }
+}
+
+@media (max-width: 800px) {
+  .rs-focus-label {
+    display: none;
+  }
+
+  .rs-activity-bar {
+    width: 40px;
+    flex-basis: 40px;
+  }
+
+  .rs-focus-status {
+    display: none;
+  }
+
+  .rs-toolbar-group {
+    gap: 5px;
+  }
+}
+
+@media (max-width: 640px) {
+  .rs-title-end,
+  .rs-status-group:last-child,
+  .rs-project-name {
+    display: none;
+  }
+
+  .rs-toolbar {
+    gap: 4px;
+    padding: 0 6px;
+  }
+
+  .research-studio .rs-tool-button {
+    padding: 0 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rs-resize-handle {
+    transition: none;
+  }
+}
