@@ -69,6 +69,8 @@ export function PythonEditor({
         lineHeight: 23,
         fontLigatures: true,
         automaticLayout: true,
+        editContext: false,
+        experimentalGpuAcceleration: "off",
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
         smoothScrolling: true,

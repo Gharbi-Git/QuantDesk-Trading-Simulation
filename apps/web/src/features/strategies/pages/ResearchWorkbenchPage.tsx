@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from 'react'
 
 import {
   ArrowLeft,
   ChartLine,
+  Command,
   FileCode2,
   Files,
   FolderOpen,
@@ -13,42 +14,87 @@ import {
   Play,
   Save,
   Search,
+  SquareTerminal,
   X,
-} from "lucide-react";
+} from 'lucide-react'
 
-import { SessionPythonEditor } from "../components/editor/SessionPythonEditor";
-import { useWorkbenchSession } from "../hooks/useWorkbenchSession";
+import {
+  CommandPalette,
+} from '../components/commands/CommandPalette'
+
+import {
+  EditorTabMenu,
+} from '../components/workbench/EditorTabMenu'
+
+import type {
+  TabMenuPosition,
+} from '../components/workbench/EditorTabMenu'
+
+import {
+  getAdjacentTab,
+  resolveWorkbenchShortcut,
+  shouldBlockBrowserShortcut,
+  workbenchCommands,
+} from '../types/commands'
+
+import type {
+  PaletteMode,
+  WorkbenchAction,
+} from '../types/commands'
+
+import {
+  SessionPythonEditor,
+} from '../components/editor/SessionPythonEditor'
+
+import {
+  useWorkbenchSession,
+} from '../hooks/useWorkbenchSession'
 
 import {
   WorkspaceExplorer,
   WorkspaceFileIcon,
-} from "../components/explorer/WorkspaceExplorer";
+} from '../components/explorer/WorkspaceExplorer'
 
-import { ResizeHandle } from "../components/workbench/ResizeHandle";
-import { useResearchWorkspace } from "../hooks/useResearchWorkspace";
+import {
+  ResizeHandle,
+} from '../components/workbench/ResizeHandle'
 
-import { getNodePath, isFile } from "../types/workspace";
+import {
+  useResearchWorkspace,
+} from '../hooks/useResearchWorkspace'
 
-import type { ResearchProject } from "../types/projects";
+import {
+  getNodePath,
+  isFile,
+} from '../types/workspace'
 
-import "./research-studio.css";
+import type {
+  ResearchProject,
+} from '../types/projects'
 
-type Activity = "explorer" | "search";
+import './research-studio.css'
+
+type Activity = 'explorer' | 'search'
+
+type BottomPanel = 'output' | 'terminal'
 
 type ResearchWorkbenchProps = {
-  ownerId: string;
-  project: ResearchProject;
-  onExit: () => void;
-};
+  ownerId: string
+  project: ResearchProject
+  onExit: () => void
+}
 
 export default function ResearchWorkbenchPage({
   ownerId,
   project,
   onExit,
 }: ResearchWorkbenchProps) {
-  const workspace = useResearchWorkspace(ownerId, project.id);
+  const workspace = useResearchWorkspace(
+    ownerId,
+    project.id,
+  )
 
-  const files = workspace.nodes.filter(isFile);
+  const files = workspace.nodes.filter(isFile)
 
   const {
     openTabs,
@@ -70,132 +116,497 @@ export default function ResearchWorkbenchPage({
     outputHeight,
     setOutputHeight,
     sessionSaveFailed,
-  } = useWorkbenchSession(ownerId, project.id, workspace.nodes);
+  } = useWorkbenchSession(
+    ownerId,
+    project.id,
+    workspace.nodes,
+  )
 
-  const [focusMode, setFocusMode] = useState(false);
+  const [focusMode, setFocusMode] =
+    useState(false)
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [bottomPanel, setBottomPanel] =
+    useState<BottomPanel>('output')
 
-  const currentFile = files.find((file) => file.id === activeFileId);
+  const [searchQuery, setSearchQuery] =
+    useState('')
 
-  const showSidebar = sidebarVisible && !focusMode;
+  const [paletteMode, setPaletteMode] =
+    useState<PaletteMode | null>(null)
 
-  const showOutput = outputVisible && !focusMode;
+  const [tabMenu, setTabMenu] =
+    useState<TabMenuPosition | null>(null)
 
-  const query = searchQuery.trim().toLowerCase();
+  const searchInputRef =
+    useRef<HTMLInputElement>(null)
+
+  const currentFile = files.find(
+    (file) => file.id === activeFileId,
+  )
+
+  const showSidebar =
+    sidebarVisible && !focusMode
+
+  const showOutput =
+    outputVisible && !focusMode
+
+  const availableCommands =
+    workbenchCommands.filter((command) => {
+      if (command.id === 'close-tab') {
+        return Boolean(activeFileId)
+      }
+
+      if (
+        command.id === 'next-tab' ||
+        command.id === 'previous-tab'
+      ) {
+        return openTabs.length > 1
+      }
+
+      return true
+    })
+
+  const quickOpenFiles = files
+    .map((file) => ({
+      id: file.id,
+      label: file.name,
+      detail: getNodePath(
+        workspace.nodes,
+        file.id,
+      ),
+    }))
+    .sort((a, b) =>
+      a.detail.localeCompare(b.detail),
+    )
+
+  const query =
+    searchQuery.trim().toLowerCase()
 
   const searchResults = query
     ? files
         .map((file) => {
-          const path = getNodePath(workspace.nodes, file.id);
+          const path = getNodePath(
+            workspace.nodes,
+            file.id,
+          )
 
           const lines = file.content
-            .split("\n")
+            .split('\n')
             .map((text, index) => ({
               text,
               number: index + 1,
             }))
-            .filter((line) => line.text.toLowerCase().includes(query));
+            .filter((line) =>
+              line.text.toLowerCase().includes(query),
+            )
 
           return {
             file,
             path,
             lines,
-          };
+          }
         })
         .filter(
           (result) =>
             result.path.toLowerCase().includes(query) ||
             result.lines.length > 0,
         )
-    : [];
-
-  const saveWorkspace = workspace.save;
-
-  useEffect(() => {
-    function keyboardShortcuts(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        event.stopPropagation();
-
-        saveWorkspace();
-      }
-
-      if (event.key === "Escape" && focusMode) {
-        setFocusMode(false);
-      }
-    }
-
-    window.addEventListener("keydown", keyboardShortcuts, true);
-
-    return () => {
-      window.removeEventListener("keydown", keyboardShortcuts, true);
-    };
-  }, [saveWorkspace, focusMode]);
+    : []
 
   function selectActivity(next: Activity) {
-    setFocusMode(false);
+    setFocusMode(false)
+    setTabMenu(null)
 
-    if (showSidebar && activity === next) {
-      setSidebarVisible(false);
-      return;
+    if (
+      showSidebar &&
+      activity === next
+    ) {
+      setSidebarVisible(false)
+      return
     }
 
-    setActivity(next);
-    setSidebarVisible(true);
+    setActivity(next)
+    setSidebarVisible(true)
   }
 
   function openFile(id: string) {
     setOpenTabs((previous) =>
-      previous.includes(id) ? previous : [...previous, id],
-    );
+      previous.includes(id)
+        ? previous
+        : [...previous, id],
+    )
 
-    setActiveFileId(id);
+    setActiveFileId(id)
   }
 
   function closeTab(id: string) {
-    const remaining = openTabs.filter((tab) => tab !== id);
+    const index = openTabs.indexOf(id)
 
-    setOpenTabs(remaining);
+    if (index === -1) return
+
+    const remaining = openTabs.filter(
+      (tab) => tab !== id,
+    )
+
+    setOpenTabs(remaining)
 
     if (activeFileId === id) {
-      setActiveFileId(remaining.at(-1) ?? null);
+      const nextIndex = Math.min(
+        index,
+        remaining.length - 1,
+      )
+
+      setActiveFileId(
+        remaining[nextIndex] ?? null,
+      )
     }
+  }
+
+  function closeOtherTabs(id: string) {
+    if (!openTabs.includes(id)) return
+
+    setOpenTabs([id])
+    setActiveFileId(id)
+  }
+
+  function closeAllTabs() {
+    setOpenTabs([])
+    setActiveFileId(null)
+  }
+
+  function createFileFromTabMenu(
+    rawName: string,
+  ) {
+    const name = rawName.trim()
+
+    if (!name) {
+      throw new Error(
+        'A filename is required.',
+      )
+    }
+
+    const target = files.find(
+      (file) => file.id === tabMenu?.fileId,
+    )
+
+    const parentId =
+      target?.parentId ?? null
+
+    const id = workspace.create(
+      'file',
+      parentId,
+      name,
+    )
+
+    setRootExpanded(true)
+
+    if (parentId) {
+      const ancestors = new Set<string>()
+
+      let currentParentId:
+        string | null = parentId
+
+      while (
+        currentParentId &&
+        !ancestors.has(currentParentId)
+      ) {
+        ancestors.add(currentParentId)
+
+        const parent =
+          workspace.nodes.find(
+            (node) =>
+              node.id === currentParentId,
+          )
+
+        currentParentId =
+          parent?.parentId ?? null
+      }
+
+      setExpanded((previous) =>
+        new Set([
+          ...previous,
+          ...ancestors,
+        ]),
+      )
+    }
+
+    setFocusMode(false)
+    setActivity('explorer')
+    setSidebarVisible(true)
+
+    openFile(id)
   }
 
   function deleteNode(id: string) {
-    const removed = workspace.remove(id);
+    const removed =
+      workspace.remove(id)
 
-    const remaining = openTabs.filter((tab) => !removed.has(tab));
+    const remaining = openTabs.filter(
+      (tab) => !removed.has(tab),
+    )
 
-    setOpenTabs(remaining);
+    setOpenTabs(remaining)
 
-    setExpanded(
-      (previous) =>
-        new Set([...previous].filter((folderId) => !removed.has(folderId))),
-    );
+    setExpanded((previous) =>
+      new Set(
+        [...previous].filter(
+          (folderId) =>
+            !removed.has(folderId),
+        ),
+      ),
+    )
 
-    if (activeFileId && removed.has(activeFileId)) {
-      setActiveFileId(remaining.at(-1) ?? null);
+    if (
+      activeFileId &&
+      removed.has(activeFileId)
+    ) {
+      setActiveFileId(
+        remaining.at(-1) ?? null,
+      )
     }
+
+    setTabMenu(null)
   }
 
   function exitStudio() {
-    if (workspace.dirty && !workspace.save()) {
-      if (!window.confirm("Your changes could not be saved. Leave anyway?")) {
-        return;
+    if (
+      workspace.dirty &&
+      !workspace.save()
+    ) {
+      if (
+        !window.confirm(
+          'Your changes could not be saved. Leave anyway?',
+        )
+      ) {
+        return
       }
     }
 
-    onExit();
+    setTabMenu(null)
+    setPaletteMode(null)
+
+    onExit()
   }
 
-  return (
-    <div className="research-studio">
-      {/* Application titlebar */}
+  function executeAction(
+    action: WorkbenchAction,
+  ) {
+    switch (action) {
+      case 'commands':
+        setTabMenu(null)
+        setPaletteMode('commands')
+        break
 
+      case 'quick-open':
+        setTabMenu(null)
+        setPaletteMode('files')
+        break
+
+      case 'save':
+        workspace.save()
+        break
+
+      case 'search':
+        setFocusMode(false)
+        setActivity('search')
+        setSidebarVisible(true)
+
+        window.requestAnimationFrame(() => {
+          searchInputRef.current?.focus()
+        })
+
+        break
+
+      case 'sidebar':
+        setFocusMode(false)
+        setSidebarVisible(!showSidebar)
+        break
+
+      case 'output':
+        setFocusMode(false)
+        setOutputVisible(!showOutput)
+        break
+
+      case 'terminal':
+        setFocusMode(false)
+
+        if (
+          showOutput &&
+          bottomPanel === 'terminal'
+        ) {
+          setOutputVisible(false)
+        } else {
+          setBottomPanel('terminal')
+          setOutputVisible(true)
+        }
+
+        break
+
+      case 'focus':
+        setFocusMode(
+          (previous) => !previous,
+        )
+        break
+
+      case 'close-tab':
+        if (activeFileId) {
+          closeTab(activeFileId)
+        }
+
+        break
+
+      case 'next-tab':
+      case 'previous-tab': {
+        const nextId = getAdjacentTab(
+          openTabs,
+          activeFileId,
+          action === 'next-tab'
+            ? 'next'
+            : 'previous',
+        )
+
+        if (
+          nextId &&
+          files.some(
+            (file) => file.id === nextId,
+          )
+        ) {
+          openFile(nextId)
+        }
+
+        break
+      }
+
+      case 'projects':
+        exitStudio()
+        break
+    }
+  }
+
+  function pickPaletteItem(id: string) {
+    const mode = paletteMode
+
+    setPaletteMode(null)
+
+    if (mode === 'files') {
+      if (
+        files.some(
+          (file) => file.id === id,
+        )
+      ) {
+        openFile(id)
+      }
+
+      return
+    }
+
+    const command = availableCommands.find(
+      (item) => item.id === id,
+    )
+
+    if (command) {
+      executeAction(command.id)
+    }
+  }
+
+  useEffect(() => {
+    function keyboardShortcuts(
+      event: KeyboardEvent,
+    ) {
+      if (
+        event.isComposing ||
+        event.getModifierState('AltGraph')
+      ) {
+        return
+      }
+
+      const action =
+        resolveWorkbenchShortcut(event)
+
+      const blocked =
+        shouldBlockBrowserShortcut(event)
+
+      function consumeEvent() {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+
+      if (
+        tabMenu &&
+        event.key === 'Escape'
+      ) {
+        consumeEvent()
+        setTabMenu(null)
+        return
+      }
+
+      if (paletteMode || tabMenu) {
+        if (action === 'save') {
+          consumeEvent()
+
+          if (!event.repeat) {
+            workspace.save()
+          }
+
+          return
+        }
+
+        if (action || blocked) {
+          consumeEvent()
+        }
+
+        return
+      }
+
+      if (
+        event.key === 'Escape' &&
+        focusMode
+      ) {
+        consumeEvent()
+        setFocusMode(false)
+        return
+      }
+
+      if (action) {
+        consumeEvent()
+
+        if (!event.repeat) {
+          executeAction(action)
+        }
+
+        return
+      }
+
+      if (blocked) {
+        consumeEvent()
+      }
+    }
+
+    window.addEventListener(
+      'keydown',
+      keyboardShortcuts,
+      true,
+    )
+
+    return () => {
+      window.removeEventListener(
+        'keydown',
+        keyboardShortcuts,
+        true,
+      )
+    }
+  })
+
+  return (
+    <div
+      className="research-studio"
+      data-gramm="false"
+      data-gramm_editor="false"
+      data-enable-grammarly="false"
+    >
       <header className="rs-titlebar">
         <button
+          type="button"
           className="rs-back-button"
           onClick={exitStudio}
           title="Return to research projects"
@@ -206,30 +617,55 @@ export default function ResearchWorkbenchPage({
 
         <span className="rs-title-divider" />
 
-        <span className="rs-title">Research Studio</span>
+        <span className="rs-title">
+          Research Studio
+        </span>
 
-        <span className="rs-title-end">{project.name}</span>
+        <span className="rs-title-end">
+          {project.name}
+        </span>
       </header>
-
-      {/* Workspace toolbar */}
 
       <div className="rs-toolbar">
         <div className="rs-toolbar-group">
           <FolderOpen size={17} />
 
-          <span className="rs-project-name" title={project.name}>
+          <span
+            className="rs-project-name"
+            title={project.name}
+          >
             {project.name}
           </span>
 
           <span className="rs-toolbar-separator" />
 
-          <span className="rs-environment">Python workspace</span>
+          <span className="rs-environment">
+            Python workspace
+          </span>
         </div>
 
         <div className="rs-toolbar-group">
           <button
+            type="button"
             className="rs-tool-button"
-            onClick={() => workspace.save()}
+            onClick={() =>
+              executeAction('commands')
+            }
+            title="Command palette (Alt+Shift+P)"
+            aria-label="Open command palette"
+          >
+            <Command size={16} />
+            Commands
+          </button>
+
+          <span className="rs-toolbar-separator" />
+
+          <button
+            type="button"
+            className="rs-tool-button"
+            onClick={() =>
+              executeAction('save')
+            }
             title="Save workspace (Ctrl+S)"
           >
             <Save size={15} />
@@ -237,6 +673,7 @@ export default function ResearchWorkbenchPage({
           </button>
 
           <button
+            type="button"
             className="rs-tool-button rs-run-button"
             disabled
             title="Python execution is not connected yet"
@@ -246,6 +683,7 @@ export default function ResearchWorkbenchPage({
           </button>
 
           <button
+            type="button"
             className="rs-tool-button"
             disabled
             title="Backtesting engine is not connected yet"
@@ -257,25 +695,40 @@ export default function ResearchWorkbenchPage({
           <span className="rs-toolbar-separator" />
 
           <button
-            className={`rs-tool-button ${focusMode ? "rs-selected" : ""}`}
-            onClick={() => setFocusMode(!focusMode)}
-            title="Toggle focus mode"
+            type="button"
+            className={`rs-tool-button ${
+              focusMode
+                ? 'rs-selected'
+                : ''
+            }`}
+            onClick={() =>
+              executeAction('focus')
+            }
+            title="Toggle focus mode (Alt+Shift+Z)"
             aria-pressed={focusMode}
           >
-            {focusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            {focusMode
+              ? <Minimize2 size={16} />
+              : <Maximize2 size={16} />}
 
             <span className="rs-focus-label">
-              {focusMode ? "Exit focus" : "Focus"}
+              {focusMode
+                ? 'Exit focus'
+                : 'Focus'}
             </span>
           </button>
 
           <button
-            className={`rs-icon-button ${showSidebar ? "rs-selected" : ""}`}
-            onClick={() => {
-              setFocusMode(false);
-              setSidebarVisible(!showSidebar);
-            }}
-            title="Toggle sidebar"
+            type="button"
+            className={`rs-icon-button ${
+              showSidebar
+                ? 'rs-selected'
+                : ''
+            }`}
+            onClick={() =>
+              executeAction('sidebar')
+            }
+            title="Toggle sidebar (Alt+B)"
             aria-label="Toggle sidebar"
             aria-pressed={showSidebar}
           >
@@ -283,13 +736,18 @@ export default function ResearchWorkbenchPage({
           </button>
 
           <button
-            className={`rs-icon-button ${showOutput ? "rs-selected" : ""}`}
-            onClick={() => {
-              setFocusMode(false);
-              setOutputVisible(!showOutput);
-            }}
-            title="Toggle output"
-            aria-label="Toggle output"
+            type="button"
+            className={`rs-icon-button ${
+              showOutput &&
+              bottomPanel === 'output'
+                ? 'rs-selected'
+                : ''
+            }`}
+            onClick={() =>
+              executeAction('output')
+            }
+            title="Toggle bottom panel (Alt+J)"
+            aria-label="Toggle bottom panel"
             aria-pressed={showOutput}
           >
             <PanelBottom size={18} />
@@ -297,42 +755,85 @@ export default function ResearchWorkbenchPage({
         </div>
       </div>
 
-      {/* Main workbench */}
-
       <main className="rs-workbench">
-        {/* Activity bar */}
-
         {!focusMode && (
-          <nav className="rs-activity-bar" aria-label="Research tools">
+          <nav
+            className="rs-activity-bar"
+            aria-label="Research tools"
+          >
             <button
+              type="button"
               className={`rs-activity-button ${
-                activity === "explorer" && showSidebar
-                  ? "rs-activity-active"
-                  : ""
+                activity === 'explorer' &&
+                showSidebar
+                  ? 'rs-activity-active'
+                  : ''
               }`}
-              onClick={() => selectActivity("explorer")}
+              onClick={() =>
+                selectActivity('explorer')
+              }
               title="Explorer"
               aria-label="Explorer"
-              aria-pressed={activity === "explorer" && showSidebar}
+              aria-pressed={
+                activity === 'explorer' &&
+                showSidebar
+              }
             >
-              <Files size={23} strokeWidth={1.5} />
+              <Files
+                size={23}
+                strokeWidth={1.5}
+              />
             </button>
 
             <button
+              type="button"
               className={`rs-activity-button ${
-                activity === "search" && showSidebar ? "rs-activity-active" : ""
+                activity === 'search' &&
+                showSidebar
+                  ? 'rs-activity-active'
+                  : ''
               }`}
-              onClick={() => selectActivity("search")}
-              title="Search workspace"
+              onClick={() =>
+                selectActivity('search')
+              }
+              title="Search workspace (Ctrl+Shift+F)"
               aria-label="Search workspace"
-              aria-pressed={activity === "search" && showSidebar}
+              aria-pressed={
+                activity === 'search' &&
+                showSidebar
+              }
             >
-              <Search size={23} strokeWidth={1.5} />
+              <Search
+                size={23}
+                strokeWidth={1.5}
+              />
+            </button>
+
+            <button
+              type="button"
+              className={`rs-activity-button ${
+                showOutput &&
+                bottomPanel === 'terminal'
+                  ? 'rs-activity-active'
+                  : ''
+              }`}
+              onClick={() =>
+                executeAction('terminal')
+              }
+              title="Terminal (Alt+T)"
+              aria-label="Terminal"
+              aria-pressed={
+                showOutput &&
+                bottomPanel === 'terminal'
+              }
+            >
+              <SquareTerminal
+                size={23}
+                strokeWidth={1.5}
+              />
             </button>
           </nav>
         )}
-
-        {/* Explorer and search sidebar */}
 
         {showSidebar && (
           <>
@@ -343,7 +844,7 @@ export default function ResearchWorkbenchPage({
                 flexBasis: sidebarWidth,
               }}
             >
-              {activity === "explorer" ? (
+              {activity === 'explorer' ? (
                 <WorkspaceExplorer
                   projectName={project.name}
                   workspace={workspace}
@@ -357,23 +858,42 @@ export default function ResearchWorkbenchPage({
                 />
               ) : (
                 <>
-                  <div className="rs-panel-heading">Search</div>
+                  <div className="rs-panel-heading">
+                    Search
+                  </div>
 
                   <div className="rs-search-panel">
                     <div className="rs-search-input">
                       <Search size={15} />
 
                       <input
+                        ref={searchInputRef}
+                        type="text"
                         autoFocus
                         value={searchQuery}
-                        onChange={(event) => setSearchQuery(event.target.value)}
+                        onChange={(event) =>
+                          setSearchQuery(
+                            event.currentTarget.value,
+                          )
+                        }
                         placeholder="Search in files"
                         aria-label="Search in files"
+                        spellCheck={false}
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        data-gramm="false"
+                        data-gramm_editor="false"
+                        data-enable-grammarly="false"
                       />
 
                       {searchQuery && (
                         <button
-                          onClick={() => setSearchQuery("")}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('')
+                            searchInputRef.current?.focus()
+                          }}
                           aria-label="Clear search"
                         >
                           <X size={14} />
@@ -385,20 +905,28 @@ export default function ResearchWorkbenchPage({
                       {query
                         ? `${searchResults.length} ${
                             searchResults.length === 1
-                              ? "matching file"
-                              : "matching files"
+                              ? 'matching file'
+                              : 'matching files'
                           }`
-                        : "Search filenames and source code."}
+                        : 'Search filenames and source code.'}
                     </p>
 
                     {searchResults.map((result) => (
-                      <div key={result.file.id} className="rs-search-result">
+                      <div
+                        key={result.file.id}
+                        className="rs-search-result"
+                      >
                         <button
+                          type="button"
                           className="rs-search-file"
                           title={result.path}
-                          onClick={() => openFile(result.file.id)}
+                          onClick={() =>
+                            openFile(result.file.id)
+                          }
                         >
-                          <WorkspaceFileIcon name={result.file.name} />
+                          <WorkspaceFileIcon
+                            name={result.file.name}
+                          />
 
                           <span>{result.path}</span>
 
@@ -409,10 +937,13 @@ export default function ResearchWorkbenchPage({
 
                         {result.lines.map((line) => (
                           <button
+                            type="button"
                             className="rs-search-line"
                             key={line.number}
                             title={`Open ${result.path}`}
-                            onClick={() => openFile(result.file.id)}
+                            onClick={() =>
+                              openFile(result.file.id)
+                            }
                           >
                             <span className="rs-line-number">
                               {line.number}
@@ -441,39 +972,91 @@ export default function ResearchWorkbenchPage({
           </>
         )}
 
-        {/* Editor work area */}
-
         <section className="rs-editor-area">
-          {/* Open file tabs */}
+          <div
+            className="rs-tabs"
+            onContextMenu={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
 
-          <div className="rs-tabs">
-            {openTabs.map((id) => {
-              const file = files.find((item) => item.id === id);
+              const target = event.target
 
-              if (!file) return null;
+              const tab =
+                target instanceof Element
+                  ? target.closest<HTMLElement>(
+                      '[data-file-id]',
+                    )
+                  : null
+
+              setPaletteMode(null)
+
+              setTabMenu({
+                x: event.clientX,
+                y: event.clientY,
+                fileId:
+                  tab?.dataset.fileId ?? null,
+              })
+            }}
+          >
+            {[...new Set(openTabs)].map((id) => {
+              const file = files.find(
+                (item) => item.id === id,
+              )
+
+              if (!file) return null
 
               return (
                 <div
                   key={id}
+                  data-file-id={id}
                   className={`rs-tab ${
-                    id === activeFileId ? "rs-tab-active" : ""
+                    id === activeFileId
+                      ? 'rs-tab-active'
+                      : ''
                   }`}
+                  onMouseDown={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault()
+                    }
+                  }}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault()
+                      closeTab(id)
+                    }
+                  }}
                 >
                   <button
+                    type="button"
                     className="rs-tab-name"
-                    title={getNodePath(workspace.nodes, id)}
+                    title={getNodePath(
+                      workspace.nodes,
+                      id,
+                    )}
+                    aria-label={`Open ${file.name}`}
                     onClick={() => openFile(id)}
                   >
-                    <WorkspaceFileIcon name={file.name} />
+                    <WorkspaceFileIcon
+                      name={file.name}
+                    />
 
-                    <span>{file.name}</span>
+                    <span
+                      className="rs-tab-filename"
+                      translate="no"
+                    >
+                      {file.name}
+                    </span>
 
                     {workspace.dirtyIds.has(id) && (
-                      <span className="rs-tab-dirty" title="Unsaved changes" />
+                      <span
+                        className="rs-tab-dirty"
+                        title="Unsaved changes"
+                      />
                     )}
                   </button>
 
                   <button
+                    type="button"
                     className="rs-tab-close"
                     onClick={() => closeTab(id)}
                     title={`Close ${file.name}`}
@@ -482,26 +1065,38 @@ export default function ResearchWorkbenchPage({
                     <X size={14} />
                   </button>
                 </div>
-              );
+              )
             })}
           </div>
 
-          {/* File breadcrumb */}
-
           {currentFile && (
             <div className="rs-breadcrumb">
-              <span>{project.name}</span>
+              <span translate="no">
+                {project.name}
+              </span>
+
               <span>/</span>
 
-              <WorkspaceFileIcon name={currentFile.name} />
+              <WorkspaceFileIcon
+                name={currentFile.name}
+              />
 
-              <span>{getNodePath(workspace.nodes, currentFile.id)}</span>
+              <span translate="no">
+                {getNodePath(
+                  workspace.nodes,
+                  currentFile.id,
+                )}
+              </span>
             </div>
           )}
 
-          {/* Monaco code editor */}
-
-          <div className="rs-editor">
+          <div
+            className="rs-editor"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
+            translate="no"
+          >
             {currentFile ? (
               <SessionPythonEditor
                 key={currentFile.id}
@@ -511,37 +1106,54 @@ export default function ResearchWorkbenchPage({
                 filename={currentFile.name}
                 value={currentFile.content}
                 onChange={(content) =>
-                  workspace.updateFile(currentFile.id, content)
+                  workspace.updateFile(
+                    currentFile.id,
+                    content,
+                  )
                 }
               />
             ) : (
               <div className="rs-empty-editor">
-                <FileCode2 size={42} strokeWidth={1} />
+                <FileCode2
+                  size={42}
+                  strokeWidth={1}
+                />
 
                 <p>No file is open.</p>
 
                 <button
+                  type="button"
                   className="rs-tool-button"
                   onClick={() => {
-                    setFocusMode(false);
-                    setActivity("explorer");
-                    setSidebarVisible(true);
+                    setFocusMode(false)
+                    setActivity('explorer')
+                    setSidebarVisible(true)
                   }}
                 >
                   <FolderOpen size={16} />
                   Open explorer
                 </button>
+
+                <button
+                  type="button"
+                  className="rs-tool-button"
+                  onClick={() =>
+                    executeAction('quick-open')
+                  }
+                  title="Quick open file (Alt+P)"
+                >
+                  <Search size={16} />
+                  Quick open file
+                </button>
               </div>
             )}
           </div>
-
-          {/* Resizable output panel */}
 
           {showOutput && (
             <>
               <ResizeHandle
                 axis="vertical"
-                label="Resize output panel"
+                label="Resize bottom panel"
                 value={outputHeight}
                 min={100}
                 max={440}
@@ -553,31 +1165,105 @@ export default function ResearchWorkbenchPage({
                 style={{
                   height: outputHeight,
                 }}
+                aria-label={
+                  bottomPanel === 'terminal'
+                    ? 'Terminal'
+                    : 'Output'
+                }
               >
                 <div className="rs-output-header">
-                  <span className="rs-output-label">Output</span>
+                  <div className="rs-bottom-tabs">
+                    <button
+                      type="button"
+                      className={
+                        bottomPanel === 'output'
+                          ? 'rs-bottom-tab-active'
+                          : ''
+                      }
+                      onClick={() =>
+                        setBottomPanel('output')
+                      }
+                      aria-pressed={
+                        bottomPanel === 'output'
+                      }
+                    >
+                      Output
+                    </button>
+
+                    <button
+                      type="button"
+                      className={
+                        bottomPanel === 'terminal'
+                          ? 'rs-bottom-tab-active'
+                          : ''
+                      }
+                      onClick={() =>
+                        setBottomPanel('terminal')
+                      }
+                      aria-pressed={
+                        bottomPanel === 'terminal'
+                      }
+                    >
+                      Terminal
+                    </button>
+                  </div>
 
                   <button
+                    type="button"
                     className="rs-icon-button"
-                    onClick={() => setOutputVisible(false)}
-                    aria-label="Close output panel"
-                    title="Close output panel"
+                    onClick={() =>
+                      setOutputVisible(false)
+                    }
+                    aria-label="Close bottom panel"
+                    title="Close bottom panel"
                   >
                     <X size={16} />
                   </button>
                 </div>
 
                 <div className="rs-output-content">
-                  <div>Research workspace initialized.</div>
+                  {bottomPanel === 'output' ? (
+                    <>
+                      <div>
+                        Research workspace initialized.
+                      </div>
 
-                  <div className="rs-output-muted">Project: {project.name}</div>
+                      <div className="rs-output-muted">
+                        Project: {project.name}
+                      </div>
 
-                  <div className="rs-output-muted">
-                    Python execution environment not connected.
-                  </div>
+                      <div className="rs-output-muted">
+                        Python execution environment not connected.
+                      </div>
 
-                  {workspace.saveError && (
-                    <div className="rs-save-error">{workspace.saveError}</div>
+                      {workspace.saveError && (
+                        <div className="rs-save-error">
+                          {workspace.saveError}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div
+                      className="rs-terminal-content"
+                      translate="no"
+                    >
+                      <div>
+                        QuantDesk Python environment
+                      </div>
+
+                      <div className="rs-output-muted">
+                        Project: {project.name}
+                      </div>
+
+                      <div className="rs-output-muted">
+                        Execution runtime not connected.
+                      </div>
+
+                      <div className="rs-output-muted">
+                        Terminal sessions will be available
+                        with the Strategy Runner.
+                      </div>
+                    </div>
                   )}
                 </div>
               </section>
@@ -586,25 +1272,29 @@ export default function ResearchWorkbenchPage({
         </section>
       </main>
 
-      {/* Application statusbar */}
-
       <footer className="rs-statusbar">
         <div className="rs-status-group">
           <span className="rs-status-dot" />
 
           <span>
-            {files.length} {files.length === 1 ? "file" : "files"}
+            {files.length}{' '}
+            {files.length === 1
+              ? 'file'
+              : 'files'}
           </span>
 
           <span
             className={`rs-save-status ${
-              workspace.saveError ? "rs-save-error" : ""
+              workspace.saveError
+                ? 'rs-save-error'
+                : ''
             }`}
             title={workspace.status}
             role="status"
           >
             {workspace.status}
           </span>
+
           {sessionSaveFailed && (
             <span
               className="rs-save-error"
@@ -616,24 +1306,66 @@ export default function ResearchWorkbenchPage({
           )}
 
           {focusMode && (
-            <span className="rs-focus-status">Focus mode · Esc to exit</span>
+            <span className="rs-focus-status">
+              Focus mode · Esc to exit
+            </span>
           )}
         </div>
 
         <div className="rs-status-group">
           <span>Spaces: 4</span>
-
           <span>UTF-8</span>
-
           <span>
-            {currentFile?.name.toLowerCase().endsWith(".py")
-              ? "Python"
-              : currentFile?.name.toLowerCase().endsWith(".md")
-                ? "Markdown"
-                : "Text"}
+            {currentFile?.name.toLowerCase().endsWith('.py')
+              ? 'Python'
+              : currentFile?.name.toLowerCase().endsWith('.md')
+                ? 'Markdown'
+                : 'Text'}
           </span>
         </div>
       </footer>
+
+      {tabMenu && !paletteMode && (
+        <EditorTabMenu
+          key={`${tabMenu.x}:${tabMenu.y}:${tabMenu.fileId}`}
+          position={tabMenu}
+          hasTabs={openTabs.length > 0}
+          onCreate={createFileFromTabMenu}
+          onClose={() => {
+            if (tabMenu.fileId) {
+              closeTab(tabMenu.fileId)
+            }
+          }}
+          onCloseOthers={() => {
+            if (tabMenu.fileId) {
+              closeOtherTabs(tabMenu.fileId)
+            }
+          }}
+          onCloseAll={closeAllTabs}
+          onSave={() => {
+            workspace.save()
+          }}
+          onDismiss={() =>
+            setTabMenu(null)
+          }
+        />
+      )}
+
+      {paletteMode && (
+        <CommandPalette
+          key={paletteMode}
+          mode={paletteMode}
+          items={
+            paletteMode === 'commands'
+              ? availableCommands
+              : quickOpenFiles
+          }
+          onPick={pickPaletteItem}
+          onDismiss={() =>
+            setPaletteMode(null)
+          }
+        />
+      )}
     </div>
-  );
+  )
 }

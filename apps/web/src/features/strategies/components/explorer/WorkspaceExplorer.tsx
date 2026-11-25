@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from 'react'
 
 import type {
@@ -91,7 +90,6 @@ export function WorkspaceExplorer({
   const [selectedId, setSelectedId] =
     useState<string | null>(activeFileId)
 
-
   const [draft, setDraft] =
     useState<Draft | null>(null)
 
@@ -102,7 +100,27 @@ export function WorkspaceExplorer({
   const [menu, setMenu] =
     useState<ContextMenu | null>(null)
 
-  const menuRef = useRef<HTMLDivElement>(null)
+  const menuRef =
+    useRef<HTMLDivElement>(null)
+
+  const draftInputRef =
+    useRef<HTMLInputElement>(null)
+
+  const submittingRef = useRef(false)
+
+  useEffect(() => {
+    if (!draft) return
+
+    const input = draftInputRef.current
+
+    if (!input) return
+
+    input.focus()
+
+    if (draft.mode === 'rename') {
+      input.select()
+    }
+  }, [draft])
 
   useEffect(() => {
     if (!menu) return
@@ -113,7 +131,8 @@ export function WorkspaceExplorer({
 
     function outside(event: PointerEvent) {
       if (
-        !menuRef.current?.contains(event.target as Node)
+        event.target instanceof Node &&
+        !menuRef.current?.contains(event.target)
       ) {
         setMenu(null)
       }
@@ -125,21 +144,37 @@ export function WorkspaceExplorer({
       }
     }
 
-    window.addEventListener('pointerdown', outside)
-    window.addEventListener('keydown', escape)
+    window.addEventListener(
+      'pointerdown',
+      outside,
+    )
+
+    window.addEventListener(
+      'keydown',
+      escape,
+    )
 
     return () => {
-      window.removeEventListener('pointerdown', outside)
-      window.removeEventListener('keydown', escape)
+      window.removeEventListener(
+        'pointerdown',
+        outside,
+      )
+
+      window.removeEventListener(
+        'keydown',
+        escape,
+      )
     }
   }, [menu])
+
+  useEffect(() => {
+    setSelectedId(activeFileId)
+  }, [activeFileId])
 
   function expandFolder(id: string) {
     setExpanded((previous) => {
       const next = new Set(previous)
-
       next.add(id)
-
       return next
     })
   }
@@ -177,10 +212,13 @@ export function WorkspaceExplorer({
     setMenu(null)
     setNotice('')
     setError('')
-    setName(kind === 'file' ? 'untitled.py' : '')
+    submittingRef.current = false
+    setName('')
     setRootExpanded(true)
 
-    if (parentId) expandFolder(parentId)
+    if (parentId) {
+      expandFolder(parentId)
+    }
 
     setDraft({
       mode: 'create',
@@ -193,6 +231,7 @@ export function WorkspaceExplorer({
     setMenu(null)
     setNotice('')
     setError('')
+    submittingRef.current = false
     setName(node.name)
 
     setDraft({
@@ -202,21 +241,35 @@ export function WorkspaceExplorer({
   }
 
   function cancelDraft() {
+    submittingRef.current = false
     setDraft(null)
+    setName('')
     setError('')
   }
 
   function submitDraft(event: FormEvent) {
     event.preventDefault()
+    event.stopPropagation()
 
-    if (!draft) return
+    if (!draft || submittingRef.current) {
+      return
+    }
+
+    const cleanName = name.trim()
+
+    if (!cleanName) {
+      setError('A name is required.')
+      return
+    }
+
+    submittingRef.current = true
 
     try {
       if (draft.mode === 'create') {
         const id = workspace.create(
           draft.kind,
           draft.parentId,
-          name,
+          cleanName,
         )
 
         setSelectedId(id)
@@ -227,12 +280,19 @@ export function WorkspaceExplorer({
           expandFolder(id)
         }
       } else {
-        workspace.rename(draft.id, name)
+        workspace.rename(
+          draft.id,
+          cleanName,
+        )
       }
 
       setDraft(null)
+      setName('')
       setError('')
+      setNotice('')
     } catch (exception) {
+      submittingRef.current = false
+
       setError(
         exception instanceof Error
           ? exception.message
@@ -254,15 +314,24 @@ export function WorkspaceExplorer({
   function deleteNode(node: WorkspaceNode) {
     setMenu(null)
 
-    const message = node.kind === 'folder'
-      ? `Delete "${node.name}" and all its contents?`
-      : `Delete "${node.name}"?`
+    const message =
+      node.kind === 'folder'
+        ? `Delete "${node.name}" and all its contents?`
+        : `Delete "${node.name}"?`
 
-    if (!window.confirm(message)) return
+    if (!window.confirm(message)) {
+      return
+    }
 
-    const ids = getSubtreeIds(nodes, node.id)
+    const ids = getSubtreeIds(
+      nodes,
+      node.id,
+    )
 
-    if (selectedId && ids.has(selectedId)) {
+    if (
+      selectedId &&
+      ids.has(selectedId)
+    ) {
       setSelectedId(null)
     }
 
@@ -276,7 +345,6 @@ export function WorkspaceExplorer({
 
     try {
       const id = workspace.duplicate(node.id)
-
       setSelectedId(id)
       onOpen(id)
       setNotice('')
@@ -289,17 +357,24 @@ export function WorkspaceExplorer({
     }
   }
 
-  async function copyPath(node: WorkspaceNode) {
+  async function copyPath(
+    node: WorkspaceNode,
+  ) {
     setMenu(null)
 
     try {
-      const path = getNodePath(nodes, node.id)
+      const path = getNodePath(
+        nodes,
+        node.id,
+      )
 
       await navigator.clipboard.writeText(path)
 
       setNotice('Relative path copied.')
     } catch {
-      setNotice('Clipboard access is unavailable.')
+      setNotice(
+        'Clipboard access is unavailable.',
+      )
     }
   }
 
@@ -316,46 +391,76 @@ export function WorkspaceExplorer({
       id,
       x: Math.max(
         4,
-        Math.min(event.clientX, window.innerWidth - 205),
+        Math.min(
+          event.clientX,
+          window.innerWidth - 205,
+        ),
       ),
       y: Math.max(
         4,
-        Math.min(event.clientY, window.innerHeight - 220),
+        Math.min(
+          event.clientY,
+          window.innerHeight - 220,
+        ),
       ),
     })
   }
 
   function renderDraft(depth: number) {
+    const placeholder =
+      draft?.mode === 'create'
+        ? draft.kind === 'file'
+          ? 'Enter filename, e.g. strategy.py'
+          : 'Enter folder name'
+        : 'Enter new name'
+
     return (
       <form
         className="rs-tree-draft"
-        style={{ paddingLeft: 12 + depth * 16 }}
+        style={{
+          paddingLeft: 12 + depth * 16,
+        }}
         onSubmit={submitDraft}
+        autoComplete="off"
       >
         <input
-          autoFocus
+          ref={draftInputRef}
+          type="text"
           value={name}
           maxLength={120}
-          placeholder="Enter a name"
+          required
+          placeholder={placeholder}
           aria-label="File or folder name"
           aria-invalid={Boolean(error)}
-          onFocus={(event) => {
-            event.currentTarget.select()
-          }}
+          spellCheck={false}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          data-gramm="false"
+          data-gramm_editor="false"
+          data-enable-grammarly="false"
           onChange={(event) => {
-            setName(event.target.value)
+            setName(event.currentTarget.value)
             setError('')
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) {
+              return
+            }
+
             if (event.key === 'Escape') {
               event.preventDefault()
+              event.stopPropagation()
               cancelDraft()
             }
           }}
         />
 
         {error && (
-          <span className="rs-tree-error" role="alert">
+          <span
+            className="rs-tree-error"
+            role="alert"
+          >
             {error}
           </span>
         )}
@@ -373,116 +478,205 @@ export function WorkspaceExplorer({
           draft.parentId === parentId &&
           renderDraft(depth)}
 
-        {getChildren(nodes, parentId).map((node) => {
-          const isFolder = node.kind === 'folder'
-          const isExpanded = expanded.has(node.id)
-          const isActive = node.id === activeFileId
-          const isSelected = node.id === selectedId
+        {getChildren(nodes, parentId).map(
+          (node) => {
+            const isFolder =
+              node.kind === 'folder'
 
-          return (
-            <div key={node.id}>
-              {draft?.mode === 'rename' &&
-              draft.id === node.id ? (
-                renderDraft(depth)
-              ) : (
-                <button
-                  className={[
-                    'rs-tree-row',
-                    isSelected ? 'rs-tree-selected' : '',
-                    isActive ? 'rs-tree-active' : '',
-                  ].join(' ')}
-                  style={{
-                    paddingLeft: 12 + depth * 16,
-                  }}
-                  title={getNodePath(nodes, node.id)}
-                  aria-expanded={
-                    isFolder ? isExpanded : undefined
-                  }
-                  aria-current={
-                    isActive ? 'true' : undefined
-                  }
-                  onClick={() => openNode(node)}
-                  onContextMenu={(event) =>
-                    showMenu(event, node.id)
-                  }
-                  onKeyDown={(event) => {
-                    if (event.key === 'F2') {
-                      event.preventDefault()
-                      beginRename(node)
+            const isExpanded =
+              expanded.has(node.id)
+
+            const isActive =
+              node.id === activeFileId
+
+            const isSelected =
+              node.id === selectedId
+
+            return (
+              <div key={node.id}>
+                {draft?.mode === 'rename' &&
+                draft.id === node.id ? (
+                  renderDraft(depth)
+                ) : (
+                  <button
+                    type="button"
+                    className={[
+                      'rs-tree-row',
+                      isSelected
+                        ? 'rs-tree-selected'
+                        : '',
+                      isActive
+                        ? 'rs-tree-active'
+                        : '',
+                    ].join(' ')}
+                    style={{
+                      paddingLeft:
+                        12 + depth * 16,
+                    }}
+                    data-node-id={node.id}
+                    title={getNodePath(
+                      nodes,
+                      node.id,
+                    )}
+                    aria-expanded={
+                      isFolder
+                        ? isExpanded
+                        : undefined
                     }
-
-                    if (event.key === 'Delete') {
-                      event.preventDefault()
-                      deleteNode(node)
+                    aria-current={
+                      isActive
+                        ? 'true'
+                        : undefined
                     }
-                  }}
-                >
-                  {isFolder ? (
-                    <>
-                      {isExpanded
-                        ? <ChevronDown size={14} />
-                        : <ChevronRight size={14} />}
+                    onClick={() =>
+                      openNode(node)
+                    }
+                    onContextMenu={(event) =>
+                      showMenu(
+                        event,
+                        node.id,
+                      )
+                    }
+                    onKeyDown={(event) => {
+                      if (
+                        event.nativeEvent.isComposing
+                      ) {
+                        return
+                      }
 
-                      {isExpanded
-                        ? <FolderOpen size={16} />
-                        : <Folder size={16} />}
-                    </>
-                  ) : (
-                    <>
-                      <span className="rs-tree-indent" />
-                      <WorkspaceFileIcon name={node.name} />
-                    </>
+                      if (event.key === 'F2') {
+                        event.preventDefault()
+                        event.stopPropagation()
+
+                        if (!event.repeat) {
+                          beginRename(node)
+                        }
+
+                        return
+                      }
+
+                      if (
+                        event.key === 'Delete'
+                      ) {
+                        event.preventDefault()
+                        event.stopPropagation()
+
+                        if (!event.repeat) {
+                          deleteNode(node)
+                        }
+                      }
+                    }}
+                  >
+                    {isFolder ? (
+                      <>
+                        {isExpanded
+                          ? <ChevronDown size={14} />
+                          : <ChevronRight size={14} />}
+
+                        {isExpanded
+                          ? <FolderOpen size={16} />
+                          : <Folder size={16} />}
+                      </>
+                    ) : (
+                      <>
+                        <span className="rs-tree-indent" />
+
+                        <WorkspaceFileIcon
+                          name={node.name}
+                        />
+                      </>
+                    )}
+
+                    <span className="rs-tree-name">
+                      {node.name}
+                    </span>
+
+                    {workspace.dirtyIds.has(
+                      node.id,
+                    ) && (
+                      <span
+                        className="rs-tree-dirty"
+                        title="Unsaved changes"
+                      />
+                    )}
+                  </button>
+                )}
+
+                {isFolder &&
+                  isExpanded &&
+                  renderChildren(
+                    node.id,
+                    depth + 1,
                   )}
-
-                  <span className="rs-tree-name">
-                    {node.name}
-                  </span>
-
-                  {workspace.dirtyIds.has(node.id) && (
-                    <span
-                      className="rs-tree-dirty"
-                      title="Unsaved changes"
-                    />
-                  )}
-                </button>
-              )}
-
-              {isFolder &&
-                isExpanded &&
-                renderChildren(node.id, depth + 1)}
-            </div>
-          )
-        })}
+              </div>
+            )
+          },
+        )}
       </>
     )
   }
 
   const menuNode = menu
-    ? nodes.find((node) => node.id === menu.id)
+    ? nodes.find(
+        (node) =>
+          node.id === menu.id,
+      )
     : undefined
 
   return (
-    <div className="rs-workspace-explorer">
+    <div
+      className="rs-workspace-explorer"
+      data-gramm="false"
+      data-gramm_editor="false"
+      data-enable-grammarly="false"
+      onContextMenu={(event) => {
+        const target = event.target
 
+        if (!(target instanceof Element)) {
+          return
+        }
+
+        const insideInteractive =
+          target.closest('.rs-tree-row') ||
+          target.closest('.rs-tree-root') ||
+          target.closest('.rs-context-menu') ||
+          target.closest('.rs-tree-draft') ||
+          target.closest('.rs-explorer-actions')
+
+        if (insideInteractive) {
+          return
+        }
+
+        showMenu(event as unknown as MouseEvent, null)
+      }}
+    >
       <div className="rs-explorer-heading">
         <span>Explorer</span>
 
         <div className="rs-explorer-actions">
           <button
+            type="button"
             title="New file"
             aria-label="New file"
             onClick={() =>
-              beginCreate('file', selectedParent())
+              beginCreate(
+                'file',
+                selectedParent(),
+              )
             }
           >
             <FilePlus2 size={17} />
           </button>
 
           <button
+            type="button"
             title="New folder"
             aria-label="New folder"
             onClick={() =>
-              beginCreate('folder', selectedParent())
+              beginCreate(
+                'folder',
+                selectedParent(),
+              )
             }
           >
             <FolderPlus size={17} />
@@ -491,11 +685,14 @@ export function WorkspaceExplorer({
       </div>
 
       <button
+        type="button"
         className="rs-tree-root"
         aria-expanded={rootExpanded}
         onClick={() => {
           setSelectedId(null)
-          setRootExpanded(!rootExpanded)
+          setRootExpanded(
+            (previous) => !previous,
+          )
         }}
         onContextMenu={(event) =>
           showMenu(event, null)
@@ -506,6 +703,7 @@ export function WorkspaceExplorer({
           : <ChevronRight size={15} />}
 
         <FolderOpen size={16} />
+
         <span>{projectName}</span>
       </button>
 
@@ -516,7 +714,10 @@ export function WorkspaceExplorer({
       )}
 
       {notice && (
-        <div className="rs-tree-notice" role="status">
+        <div
+          className="rs-tree-notice"
+          role="status"
+        >
           {notice}
         </div>
       )}
@@ -535,19 +736,28 @@ export function WorkspaceExplorer({
             event.preventDefault()
           }
         >
-          {(!menuNode || menuNode.kind === 'folder') && (
+          {(!menuNode ||
+            menuNode.kind === 'folder') && (
             <>
               <button
+                type="button"
                 onClick={() =>
-                  beginCreate('file', menuNode?.id ?? null)
+                  beginCreate(
+                    'file',
+                    menuNode?.id ?? null,
+                  )
                 }
               >
                 New file
               </button>
 
               <button
+                type="button"
                 onClick={() =>
-                  beginCreate('folder', menuNode?.id ?? null)
+                  beginCreate(
+                    'folder',
+                    menuNode?.id ?? null,
+                  )
                 }
               >
                 New folder
@@ -559,6 +769,7 @@ export function WorkspaceExplorer({
             <>
               {menuNode.kind === 'file' && (
                 <button
+                  type="button"
                   onClick={() => {
                     onOpen(menuNode.id)
                     setMenu(null)
@@ -569,7 +780,10 @@ export function WorkspaceExplorer({
               )}
 
               <button
-                onClick={() => beginRename(menuNode)}
+                type="button"
+                onClick={() =>
+                  beginRename(menuNode)
+                }
               >
                 Rename
                 <span>F2</span>
@@ -577,14 +791,20 @@ export function WorkspaceExplorer({
 
               {menuNode.kind === 'file' && (
                 <button
-                  onClick={() => duplicateNode(menuNode)}
+                  type="button"
+                  onClick={() =>
+                    duplicateNode(menuNode)
+                  }
                 >
                   Duplicate
                 </button>
               )}
 
               <button
-                onClick={() => void copyPath(menuNode)}
+                type="button"
+                onClick={() =>
+                  void copyPath(menuNode)
+                }
               >
                 Copy relative path
               </button>
@@ -592,8 +812,11 @@ export function WorkspaceExplorer({
               <div className="rs-context-divider" />
 
               <button
+                type="button"
                 className="rs-context-delete"
-                onClick={() => deleteNode(menuNode)}
+                onClick={() =>
+                  deleteNode(menuNode)
+                }
               >
                 Delete
                 <span>Del</span>
