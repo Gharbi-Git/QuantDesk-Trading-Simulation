@@ -21,7 +21,6 @@ import {
   getChildren,
   getNodePath,
   getSubtreeIds,
-  PROJECT_NAME,
 } from '../../types/workspace'
 
 import type {
@@ -36,6 +35,7 @@ import type {
 import './workspace-explorer.css'
 
 type Props = {
+  projectName: string
   workspace: ResearchWorkspace
   activeFileId: string | null
   onOpen: (id: string) => void
@@ -70,6 +70,7 @@ export function WorkspaceFileIcon({
 }
 
 export function WorkspaceExplorer({
+  projectName,
   workspace,
   activeFileId,
   onOpen,
@@ -500,7 +501,7 @@ export function WorkspaceExplorer({
           : <ChevronRight size={15} />}
 
         <FolderOpen size={16} />
-        <span>{PROJECT_NAME}</span>
+        <span>{projectName}</span>
       </button>
 
       {rootExpanded && (

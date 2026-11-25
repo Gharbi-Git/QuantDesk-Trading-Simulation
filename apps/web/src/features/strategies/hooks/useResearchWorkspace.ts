@@ -18,6 +18,7 @@ import type {
   NodeKind,
   WorkspaceNode,
 } from '../types/workspace'
+import { workspaceKey } from '../types/projects'
 
 function loadWorkspace(storageKey: string | null) {
   if (!storageKey) {
@@ -64,9 +65,10 @@ function loadWorkspace(storageKey: string | null) {
 
 export function useResearchWorkspace(
   ownerId: string | null,
+  projectId: string,
 ) {
   const storageKey = ownerId
-    ? `quantdesk.research.v1:${ownerId}`
+    ? workspaceKey(ownerId, projectId)
     : null
 
   const [initial] = useState(
