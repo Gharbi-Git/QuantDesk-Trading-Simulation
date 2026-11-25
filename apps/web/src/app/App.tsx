@@ -1,7 +1,7 @@
 import './styles/identity-upgrade.css'
 import './styles/quantdesk-luxury.css'
 import './styles/quantdesk-hero.css'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { HubConnectionBuilder } from '@microsoft/signalr'
 import { productName } from './config'
@@ -10,6 +10,10 @@ import { IdentityAdministration } from './IdentityAdministration'
 import { PlayerProfileEditor } from './PlayerProfileEditor'
 import { roleLabel } from './roleLabels'
 import type { PortfolioValuation, BalanceHistory, SettledTrade } from './PortfolioInsights'
+
+const ResearchStudioPage = lazy(
+  () => import('../features/strategies/pages/ResearchStudioPage'),
+)
 
 type Module = {
   code: string
@@ -59,12 +63,13 @@ type CashJournalRow = {
 
 type SessionStatus = 'loading' | 'authenticated' | 'anonymous' | 'error'
 type AccountStatus = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden'
-type View = 'overview' | 'portfolio' | 'profile' | 'modules' | 'administration'
+type View = 'overview' | 'portfolio' | 'research' | 'profile' | 'modules' | 'administration'
 type LiveStatus = 'Offline' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Connection failed' | 'Access limited' | 'Administration mode'
 
 const navigation: { id: View; label: string; symbol: string }[] = [
   { id: 'overview', label: 'Overview', symbol: '◫' },
   { id: 'portfolio', label: 'My portfolio', symbol: '▤' },
+  { id: 'research', label: 'Research Studio', symbol: '</>' },
   { id: 'profile', label: 'My profile', symbol: '◉' },
   { id: 'modules', label: 'Modules', symbol: '▦' },
   { id: 'administration', label: 'Administration', symbol: '⚙' },
@@ -105,6 +110,13 @@ function readViewFromHash(): View {
 
 function NavigationIcon({ view }: { view: View }) {
   const common = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true as const }
+  if (view === 'research') return (
+    <svg {...common}>
+      <path d="m8 6-6 6 6 6" />
+      <path d="m16 6 6 6-6 6" />
+      <path d="m14 4-4 16" />
+    </svg>
+  )
   if (view === 'overview') return <svg {...common}><rect x="3" y="3" width="7" height="8" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="15" width="7" height="6" rx="1.5" /></svg>
   if (view === 'portfolio') return <svg {...common}><path d="M3 18V5m0 13h18M6.5 14l4-4 3 2.5 5-7" /><path d="M15.5 5.5h3v3" /></svg>
   if (view === 'profile') return <svg {...common}><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.2-4.2 3-6 7-6s6.8 1.8 7 6" /></svg>
@@ -576,6 +588,18 @@ export function App() {
     </section>
   )
 
+  if (view === 'research' && isAuthenticated && user?.isPlayer) {
+    return (
+      <Suspense fallback={<div role="status">Loading Research Studio...</div>}>
+        <ResearchStudioPage
+          key={user.quantDeskUserId ?? 'local-research'}
+          ownerId={user.quantDeskUserId}
+          onExit={() => navigate('overview')}
+        />
+      </Suspense>
+    )
+  }
+
   return (
     <div className={`app-shell luxury-shell ${sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed'}`}>
       <aside className="sidebar" aria-label="Main sidebar">
@@ -594,7 +618,11 @@ export function App() {
         </div>
         <div className="sidebar-section-label">WORKSPACE</div>
         <nav className="navigation" aria-label="Main navigation">
-          {navigation.filter(item => item.id !== 'administration' || user?.isAdmin).map((item) => (
+          {navigation.filter(item => {
+            if (item.id === 'administration') return user?.isAdmin
+            if (item.id === 'research') return isAuthenticated && user?.isPlayer
+            return true
+          }).map((item) => (
             <button key={item.id} type="button"
               className={view === item.id ? 'nav-item active' : 'nav-item'}
                 title={sidebarExpanded ? undefined : item.label}
@@ -866,6 +894,13 @@ export function App() {
               </div>
             </section>
           )}
+          {view === 'research' &&
+            (sessionStatus === 'authenticated' || sessionStatus === 'anonymous') &&
+            !(isAuthenticated && user?.isPlayer) && (
+              <div className="alert">
+                Research Studio is available to authenticated players.
+              </div>
+            )}
         </main>
       </div>
     </div>
