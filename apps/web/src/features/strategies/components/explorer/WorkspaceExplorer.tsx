@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+
+import {
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import type {
   Dispatch,
+  DragEvent,
   FormEvent,
   MouseEvent,
   SetStateAction,
@@ -24,6 +30,10 @@ import {
   getSubtreeIds,
 } from '../../types/workspace'
 
+import {
+  validateWorkspaceMove,
+} from '../../types/workspaceMoves'
+
 import type {
   NodeKind,
   WorkspaceNode,
@@ -34,6 +44,7 @@ import type {
 } from '../../hooks/useResearchWorkspace'
 
 import './workspace-explorer.css'
+import './workspace-drag-drop.css'
 
 type Props = {
   projectName: string
@@ -62,6 +73,10 @@ type ContextMenu = {
   id: string | null
   x: number
   y: number
+}
+
+type DropTarget = {
+  parentId: string | null
 }
 
 export function WorkspaceFileIcon({
@@ -108,6 +123,19 @@ export function WorkspaceExplorer({
 
   const submittingRef = useRef(false)
 
+  // Explorer drag-and-drop state
+
+  const dragSourceRef =
+    useRef<string | null>(null)
+
+  const [draggedNodeId, setDraggedNodeId] =
+    useState<string | null>(null)
+
+  const [dropTarget, setDropTarget] =
+    useState<DropTarget | null>(null)
+
+  // Focus filename inputs once when opened.
+
   useEffect(() => {
     if (!draft) return
 
@@ -121,6 +149,14 @@ export function WorkspaceExplorer({
       input.select()
     }
   }, [draft])
+
+  // Synchronize selection with the active editor.
+
+  useEffect(() => {
+    setSelectedId(activeFileId)
+  }, [activeFileId])
+
+  // Context menu lifecycle.
 
   useEffect(() => {
     if (!menu) return
@@ -167,9 +203,7 @@ export function WorkspaceExplorer({
     }
   }, [menu])
 
-  useEffect(() => {
-    setSelectedId(activeFileId)
-  }, [activeFileId])
+  // Folder expansion.
 
   function expandFolder(id: string) {
     setExpanded((previous) => {
@@ -205,6 +239,8 @@ export function WorkspaceExplorer({
       : selected.parentId
   }
 
+  // Create and rename operations.
+
   function beginCreate(
     kind: NodeKind,
     parentId: string | null,
@@ -212,7 +248,9 @@ export function WorkspaceExplorer({
     setMenu(null)
     setNotice('')
     setError('')
+
     submittingRef.current = false
+
     setName('')
     setRootExpanded(true)
 
@@ -231,7 +269,9 @@ export function WorkspaceExplorer({
     setMenu(null)
     setNotice('')
     setError('')
+
     submittingRef.current = false
+
     setName(node.name)
 
     setDraft({
@@ -242,6 +282,7 @@ export function WorkspaceExplorer({
 
   function cancelDraft() {
     submittingRef.current = false
+
     setDraft(null)
     setName('')
     setError('')
@@ -301,6 +342,8 @@ export function WorkspaceExplorer({
     }
   }
 
+  // Open files and folders.
+
   function openNode(node: WorkspaceNode) {
     setSelectedId(node.id)
 
@@ -310,6 +353,8 @@ export function WorkspaceExplorer({
       onOpen(node.id)
     }
   }
+
+  // Delete files and folders.
 
   function deleteNode(node: WorkspaceNode) {
     setMenu(null)
@@ -337,14 +382,20 @@ export function WorkspaceExplorer({
 
     cancelDraft()
     onDelete(node.id)
+
     setNotice(`${node.name} deleted.`)
   }
+
+  // Duplicate files.
 
   function duplicateNode(node: WorkspaceNode) {
     setMenu(null)
 
     try {
-      const id = workspace.duplicate(node.id)
+      const id = workspace.duplicate(
+        node.id,
+      )
+
       setSelectedId(id)
       onOpen(id)
       setNotice('')
@@ -357,6 +408,8 @@ export function WorkspaceExplorer({
     }
   }
 
+  // Copy relative paths.
+
   async function copyPath(
     node: WorkspaceNode,
   ) {
@@ -368,7 +421,9 @@ export function WorkspaceExplorer({
         node.id,
       )
 
-      await navigator.clipboard.writeText(path)
+      await navigator.clipboard.writeText(
+        path,
+      )
 
       setNotice('Relative path copied.')
     } catch {
@@ -377,6 +432,8 @@ export function WorkspaceExplorer({
       )
     }
   }
+
+  // Explorer context menu.
 
   function showMenu(
     event: MouseEvent,
@@ -389,6 +446,7 @@ export function WorkspaceExplorer({
 
     setMenu({
       id,
+
       x: Math.max(
         4,
         Math.min(
@@ -396,6 +454,7 @@ export function WorkspaceExplorer({
           window.innerWidth - 205,
         ),
       ),
+
       y: Math.max(
         4,
         Math.min(
@@ -405,6 +464,230 @@ export function WorkspaceExplorer({
       ),
     })
   }
+
+  // ----------------------------------------
+  // Explorer drag-and-drop
+  // ----------------------------------------
+
+  function clearDrag() {
+    dragSourceRef.current = null
+
+    setDraggedNodeId(null)
+    setDropTarget(null)
+  }
+
+  function startNodeDrag(
+    event: DragEvent<HTMLButtonElement>,
+    node: WorkspaceNode,
+  ) {
+    if (draft) {
+      event.preventDefault()
+      return
+    }
+
+    event.stopPropagation()
+
+    setMenu(null)
+    setNotice('')
+
+    dragSourceRef.current = node.id
+
+    setDraggedNodeId(node.id)
+    setSelectedId(node.id)
+    setDropTarget(null)
+
+    event.dataTransfer.effectAllowed = 'move'
+
+    event.dataTransfer.setData(
+      'application/x-quantdesk-workspace-node',
+      node.id,
+    )
+  }
+
+  // Resolve the drop destination from the
+  // actual Explorer element under the mouse.
+  //
+  // null      = project root
+  // undefined = invalid destination
+  // string    = destination folder ID
+
+  function resolveDropDestination(
+    target: EventTarget | null,
+  ): string | null | undefined {
+    if (!(target instanceof Element)) {
+      return undefined
+    }
+
+    if (
+      target.closest(
+        '.rs-context-menu, .rs-tree-draft, .rs-explorer-actions, .rs-explorer-heading',
+      )
+    ) {
+      return undefined
+    }
+
+    const row =
+      target.closest<HTMLElement>(
+        '[data-node-id]',
+      )
+
+    if (row) {
+      const destination = nodes.find(
+        (node) =>
+          node.id === row.dataset.nodeId,
+      )
+
+      return destination?.kind === 'folder'
+        ? destination.id
+        : undefined
+    }
+
+    // Dropping on the project root or on
+    // blank Explorer space moves to the root.
+
+    return null
+  }
+
+  function handleDragOver(
+    event: DragEvent<HTMLDivElement>,
+  ) {
+    const sourceId =
+      dragSourceRef.current
+
+    // Ignore editor-tab dragging and
+    // external operating-system files.
+
+    if (!sourceId) return
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    const destination =
+      resolveDropDestination(event.target)
+
+    if (destination === undefined) {
+      event.dataTransfer.dropEffect = 'none'
+      setDropTarget(null)
+      return
+    }
+
+    const source = nodes.find(
+      (node) => node.id === sourceId,
+    )
+
+    const validationError =
+      validateWorkspaceMove(
+        nodes,
+        sourceId,
+        destination,
+      )
+
+    if (
+      validationError ||
+      source?.parentId === destination
+    ) {
+      event.dataTransfer.dropEffect = 'none'
+      setDropTarget(null)
+      return
+    }
+
+    event.dataTransfer.dropEffect = 'move'
+
+    setDropTarget((previous) =>
+      previous?.parentId === destination
+        ? previous
+        : { parentId: destination },
+    )
+  }
+
+  function handleDragLeave(
+    event: DragEvent<HTMLDivElement>,
+  ) {
+    const related = event.relatedTarget
+
+    // Do not clear highlighting when moving
+    // between children of the Explorer.
+
+    if (
+      related instanceof Node &&
+      event.currentTarget.contains(related)
+    ) {
+      return
+    }
+
+    setDropTarget(null)
+  }
+
+  function handleDrop(
+    event: DragEvent<HTMLDivElement>,
+  ) {
+    const sourceId =
+      dragSourceRef.current
+
+    if (!sourceId) return
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    const destination =
+      resolveDropDestination(event.target)
+
+    try {
+      if (destination === undefined) {
+        return
+      }
+
+      const source = nodes.find(
+        (node) => node.id === sourceId,
+      )
+
+      if (!source) return
+
+      const moved = workspace.move(
+        sourceId,
+        destination,
+      )
+
+      if (!moved) return
+
+      // Make the moved item visible.
+
+      setRootExpanded(true)
+
+      if (destination !== null) {
+        expandFolder(destination)
+      }
+
+      setSelectedId(sourceId)
+
+      const destinationPath =
+        destination === null
+          ? projectName
+          : `${projectName}/${getNodePath(
+              nodes,
+              destination,
+            )}`
+
+      setNotice(
+        `Moved ${source.name} to ${destinationPath}.`,
+      )
+
+      // Do not call onOpen or change file IDs.
+      // Existing editor sessions remain intact.
+    } catch (exception) {
+      setNotice(
+        exception instanceof Error
+          ? exception.message
+          : 'Unable to move the selected item.',
+      )
+    } finally {
+      clearDrag()
+    }
+  }
+
+  // ----------------------------------------
+  // Filename inputs
+  // ----------------------------------------
 
   function renderDraft(depth: number) {
     const placeholder =
@@ -444,13 +727,16 @@ export function WorkspaceExplorer({
             setError('')
           }}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) {
+            if (
+              event.nativeEvent.isComposing
+            ) {
               return
             }
 
             if (event.key === 'Escape') {
               event.preventDefault()
               event.stopPropagation()
+
               cancelDraft()
             }
           }}
@@ -467,6 +753,10 @@ export function WorkspaceExplorer({
       </form>
     )
   }
+
+  // ----------------------------------------
+  // Recursive file tree
+  // ----------------------------------------
 
   function renderChildren(
     parentId: string | null,
@@ -492,21 +782,41 @@ export function WorkspaceExplorer({
             const isSelected =
               node.id === selectedId
 
+            const isDragging =
+              draggedNodeId === node.id
+
+            const isDropTarget =
+              isFolder &&
+              dropTarget?.parentId === node.id
+
             return (
               <div key={node.id}>
                 {draft?.mode === 'rename' &&
                 draft.id === node.id ? (
+
                   renderDraft(depth)
+
                 ) : (
                   <button
                     type="button"
+                    draggable={!draft}
                     className={[
                       'rs-tree-row',
+
                       isSelected
                         ? 'rs-tree-selected'
                         : '',
+
                       isActive
                         ? 'rs-tree-active'
+                        : '',
+
+                      isDragging
+                        ? 'rs-tree-dragging'
+                        : '',
+
+                      isDropTarget
+                        ? 'rs-tree-drop-target'
                         : '',
                     ].join(' ')}
                     style={{
@@ -528,14 +838,18 @@ export function WorkspaceExplorer({
                         ? 'true'
                         : undefined
                     }
+                    onDragStart={(event) =>
+                      startNodeDrag(
+                        event,
+                        node,
+                      )
+                    }
+                    onDragEnd={clearDrag}
                     onClick={() =>
                       openNode(node)
                     }
                     onContextMenu={(event) =>
-                      showMenu(
-                        event,
-                        node.id,
-                      )
+                      showMenu(event, node.id)
                     }
                     onKeyDown={(event) => {
                       if (
@@ -555,9 +869,7 @@ export function WorkspaceExplorer({
                         return
                       }
 
-                      if (
-                        event.key === 'Delete'
-                      ) {
+                      if (event.key === 'Delete') {
                         event.preventDefault()
                         event.stopPropagation()
 
@@ -587,13 +899,14 @@ export function WorkspaceExplorer({
                       </>
                     )}
 
-                    <span className="rs-tree-name">
+                    <span
+                      className="rs-tree-name"
+                      translate="no"
+                    >
                       {node.name}
                     </span>
 
-                    {workspace.dirtyIds.has(
-                      node.id,
-                    ) && (
+                    {workspace.dirtyIds.has(node.id) && (
                       <span
                         className="rs-tree-dirty"
                         title="Unsaved changes"
@@ -618,17 +931,30 @@ export function WorkspaceExplorer({
 
   const menuNode = menu
     ? nodes.find(
-        (node) =>
-          node.id === menu.id,
+        (node) => node.id === menu.id,
       )
     : undefined
 
+  const rootIsDropTarget =
+    dropTarget !== null &&
+    dropTarget.parentId === null
+
   return (
     <div
-      className="rs-workspace-explorer"
+      className={[
+        'rs-workspace-explorer',
+
+        draggedNodeId
+          ? 'rs-explorer-drag-active'
+          : '',
+      ].join(' ')}
       data-gramm="false"
       data-gramm_editor="false"
       data-enable-grammarly="false"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      onDragEnd={clearDrag}
       onContextMenu={(event) => {
         const target = event.target
 
@@ -647,9 +973,11 @@ export function WorkspaceExplorer({
           return
         }
 
-        showMenu(event as unknown as MouseEvent, null)
+        showMenu(event, null)
       }}
     >
+      {/* Explorer heading */}
+
       <div className="rs-explorer-heading">
         <span>Explorer</span>
 
@@ -684,12 +1012,21 @@ export function WorkspaceExplorer({
         </div>
       </div>
 
+      {/* Project root: also a drop destination */}
+
       <button
         type="button"
-        className="rs-tree-root"
+        className={[
+          'rs-tree-root',
+
+          rootIsDropTarget
+            ? 'rs-tree-drop-target'
+            : '',
+        ].join(' ')}
         aria-expanded={rootExpanded}
         onClick={() => {
           setSelectedId(null)
+
           setRootExpanded(
             (previous) => !previous,
           )
@@ -704,14 +1041,20 @@ export function WorkspaceExplorer({
 
         <FolderOpen size={16} />
 
-        <span>{projectName}</span>
+        <span translate="no">
+          {projectName}
+        </span>
       </button>
+
+      {/* Workspace tree */}
 
       {rootExpanded && (
         <div className="rs-tree-content">
           {renderChildren(null, 0)}
         </div>
       )}
+
+      {/* Operation feedback */}
 
       {notice && (
         <div
@@ -721,6 +1064,8 @@ export function WorkspaceExplorer({
           {notice}
         </div>
       )}
+
+      {/* Explorer context menu */}
 
       {menu && (
         <div

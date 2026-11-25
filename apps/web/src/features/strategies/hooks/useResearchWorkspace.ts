@@ -13,6 +13,7 @@ import {
   isValidWorkspace,
   validateName,
 } from '../types/workspace'
+import { moveWorkspaceNode } from '../types/workspaceMoves'
 
 import type {
   NodeKind,
@@ -329,20 +330,38 @@ export function useResearchWorkspace(
         : hasStoredWorkspace
           ? 'Saved locally'
           : 'Sample workspace'
-
-  return {
+  function move(
+  id: string,
+  targetParentId: string | null,
+): boolean {
+  const next = moveWorkspaceNode(
     nodes,
-    dirty,
-    dirtyIds,
-    saveError,
-    status,
-    save,
-    create,
-    rename,
-    updateFile,
-    remove,
-    duplicate,
+    id,
+    targetParentId,
+  )
+
+  if (next === nodes) {
+    return false
   }
+
+  setNodes(next)
+
+  return true
+}
+  return {
+  nodes,
+  dirty,
+  dirtyIds,
+  saveError,
+  status,
+  save,
+  create,
+  rename,
+  updateFile,
+  remove,
+  duplicate,
+  move,
+}
 }
 
 export type ResearchWorkspace =
