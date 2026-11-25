@@ -1,6 +1,5 @@
-
-import { useState } from 'react'
-import type { FormEvent } from 'react'
+import { useState } from "react";
+import type { FormEvent } from "react";
 
 import {
   ArrowLeft,
@@ -12,8 +11,12 @@ import {
   Search,
   Trash2,
   X,
-} from 'lucide-react'
-
+} from "lucide-react";
+import {
+  getProjectActivity,
+  sortRecentProjects,
+  removeProjectSession,
+} from "../../types/session";
 import {
   createProject,
   duplicateProjectName,
@@ -23,171 +26,162 @@ import {
   saveProjects,
   validateProjectName,
   workspaceKey,
-} from '../../types/projects'
+} from "../../types/projects";
 
-import type {
-  ProjectTemplate,
-  ResearchProject,
-} from '../../types/projects'
+import type { ProjectTemplate, ResearchProject } from "../../types/projects";
 
-import './project-manager.css'
+import "./project-manager.css";
 
 type Props = {
-  ownerId: string
-  onOpen: (project: ResearchProject) => void
-  onExit: () => void
+  ownerId: string;
+  onOpen: (project: ResearchProject) => void;
+  onExit: () => void;
+};
+
+type Draft = { mode: "create" } | { mode: "rename"; id: string };
+function formatActivityDate(value: string | null): string {
+  if (!value) return "—";
+
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
 }
-
-type Draft =
-  | { mode: 'create' }
-  | { mode: 'rename'; id: string }
-
 function errorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
-    : 'The operation could not be completed.'
+    : "The operation could not be completed.";
 }
 
 function initialize(ownerId: string) {
   try {
     return {
       projects: loadProjects(localStorage, ownerId),
-      error: '',
-    }
+      error: "",
+    };
   } catch (error) {
     return {
       projects: [],
       error: errorMessage(error),
-    }
+    };
   }
 }
 
-export function ProjectManager({
-  ownerId,
-  onOpen,
-  onExit,
-}: Props) {
-  const [initial] = useState(
-    () => initialize(ownerId),
-  )
+export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
+  const [initial] = useState(() => initialize(ownerId));
 
-  const [projects, setProjects] =
-    useState(initial.projects)
+  const [projects, setProjects] = useState(initial.projects);
 
-  const [query, setQuery] = useState('')
-  const [error, setError] = useState(initial.error)
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState(initial.error);
 
-  const [draft, setDraft] =
-    useState<Draft | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null);
 
-  const [name, setName] = useState('')
+  const [name, setName] = useState("");
 
-  const [template, setTemplate] =
-    useState<ProjectTemplate>('blank')
+  const [template, setTemplate] = useState<ProjectTemplate>("blank");
 
-  const blocked = Boolean(initial.error)
+  const blocked = Boolean(initial.error);
 
-  const filteredProjects = projects.filter(
-    (project) =>
-      project.name.toLowerCase().includes(
-        query.trim().toLowerCase(),
-      ),
-  )
+  const orderedProjects = blocked
+    ? []
+    : sortRecentProjects(projects, localStorage, ownerId);
+
+  const projectActivity = new Map(
+    orderedProjects.map((project) => [
+      project.id,
+      getProjectActivity(localStorage, ownerId, project.id),
+    ]),
+  );
+
+  const resumeProject = orderedProjects.find(
+    (project) => projectActivity.get(project.id)?.lastOpenedAt,
+  );
+
+  const filteredProjects = orderedProjects.filter((project) =>
+    project.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
 
   function beginCreate() {
-    setError('')
-    setName('')
-    setTemplate('blank')
-    setDraft({ mode: 'create' })
+    setError("");
+    setName("");
+    setTemplate("blank");
+    setDraft({ mode: "create" });
   }
 
   function beginRename(project: ResearchProject) {
-    setError('')
-    setName(project.name)
+    setError("");
+    setName(project.name);
 
     setDraft({
-      mode: 'rename',
+      mode: "rename",
       id: project.id,
-    })
+    });
   }
 
   function cancelDraft() {
-    setDraft(null)
-    setError('')
+    setDraft(null);
+    setError("");
   }
 
   function persist(next: ResearchProject[]) {
-    saveProjects(localStorage, ownerId, next)
-    setProjects(next)
+    saveProjects(localStorage, ownerId, next);
+    setProjects(next);
   }
 
   function submit(event: FormEvent) {
-    event.preventDefault()
+    event.preventDefault();
 
-    if (!draft || blocked) return
+    if (!draft || blocked) return;
 
     try {
-      if (draft.mode === 'create') {
+      if (draft.mode === "create") {
         const next = createProject(
           localStorage,
           ownerId,
           projects,
           name,
           template,
-        )
+        );
 
-        setProjects(next)
-        setDraft(null)
-        setError('')
+        setProjects(next);
+        setDraft(null);
+        setError("");
 
-        onOpen(next[next.length - 1])
+        onOpen(next[next.length - 1]);
       } else {
-        const newName = validateProjectName(
-          projects,
-          name,
-          draft.id,
-        )
+        const newName = validateProjectName(projects, name, draft.id);
 
         persist(
           projects.map((project) =>
-            project.id === draft.id
-              ? { ...project, name: newName }
-              : project,
+            project.id === draft.id ? { ...project, name: newName } : project,
           ),
-        )
+        );
 
-        cancelDraft()
+        cancelDraft();
       }
     } catch (exception) {
-      setError(errorMessage(exception))
+      setError(errorMessage(exception));
     }
   }
 
   function open(project: ResearchProject) {
     try {
       // Validate stored files before mounting the editor.
-      readProjectNodes(
-        localStorage,
-        ownerId,
-        project,
-      )
+      readProjectNodes(localStorage, ownerId, project);
 
-      setError('')
-      onOpen(project)
+      setError("");
+      onOpen(project);
     } catch (exception) {
-      setError(errorMessage(exception))
+      setError(errorMessage(exception));
     }
   }
 
   function duplicate(project: ResearchProject) {
-    if (blocked) return
+    if (blocked) return;
 
     try {
-      const nodes = readProjectNodes(
-        localStorage,
-        ownerId,
-        project,
-      )
+      const nodes = readProjectNodes(localStorage, ownerId, project);
 
       const next = createProject(
         localStorage,
@@ -196,60 +190,49 @@ export function ProjectManager({
         duplicateProjectName(projects, project.name),
         project.template,
         nodes,
-      )
+      );
 
-      setProjects(next)
-      setError('')
+      setProjects(next);
+      setError("");
     } catch (exception) {
-      setError(errorMessage(exception))
+      setError(errorMessage(exception));
     }
   }
 
   function remove(project: ResearchProject) {
-    if (blocked) return
+    if (blocked) return;
 
     if (
-      !window.confirm(
-        `Permanently delete "${project.name}" and all its files?`,
-      )
+      !window.confirm(`Permanently delete "${project.name}" and all its files?`)
     ) {
-      return
+      return;
     }
 
     try {
       // Update the catalog first.
-      persist(
-        projects.filter(
-          (item) => item.id !== project.id,
-        ),
-      )
+      persist(projects.filter((item) => item.id !== project.id));
 
-      setDraft(null)
-      setError('')
+      setDraft(null);
+      setError("");
     } catch (exception) {
-      setError(errorMessage(exception))
-      return
+      setError(errorMessage(exception));
+      return;
     }
 
     try {
-      localStorage.removeItem(
-        workspaceKey(ownerId, project.id),
-      )
+      localStorage.removeItem(workspaceKey(ownerId, project.id));
+      removeProjectSession(localStorage, ownerId, project.id);
     } catch {
       setError(
-        'Project removed from the catalog, but stored files could not be cleared.',
-      )
+  'Project removed from the catalog, but some local data could not be cleared.',
+)
     }
   }
 
   return (
     <div className="research-studio">
-
       <header className="rs-titlebar">
-        <button
-          className="rs-back-button"
-          onClick={onExit}
-        >
+        <button className="rs-back-button" onClick={onExit}>
           <ArrowLeft size={16} />
           QuantDesk
         </button>
@@ -260,13 +243,10 @@ export function ProjectManager({
 
       <main className="rp-main">
         <div className="rp-content">
-
           <div className="rp-heading">
             <div>
               <h1>Research projects</h1>
-              <p>
-                Open an existing workspace or start a new experiment.
-              </p>
+              <p>Open an existing workspace or start a new experiment.</p>
             </div>
 
             <button
@@ -278,75 +258,80 @@ export function ProjectManager({
               New project
             </button>
           </div>
+          {resumeProject && (
+            <div className="rp-resume">
+              <div className="rp-resume-details">
+                <FolderOpen size={22} />
 
+                <div>
+                  <span className="rp-resume-label">Last opened project</span>
+
+                  <strong>{resumeProject.name}</strong>
+                </div>
+              </div>
+
+              <button
+                className="rp-secondary"
+                onClick={() => open(resumeProject)}
+              >
+                Resume workspace
+                <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
           {draft && (
             <form
               className="rp-form"
               onSubmit={submit}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  cancelDraft()
+                if (event.key === "Escape") {
+                  cancelDraft();
                 }
               }}
             >
               <div className="rp-form-heading">
                 <strong>
-                  {draft.mode === 'create'
-                    ? 'Create a research project'
-                    : 'Rename project'}
+                  {draft.mode === "create"
+                    ? "Create a research project"
+                    : "Rename project"}
                 </strong>
 
-                <button
-                  type="button"
-                  onClick={cancelDraft}
-                  aria-label="Cancel"
-                >
+                <button type="button" onClick={cancelDraft} aria-label="Cancel">
                   <X size={17} />
                 </button>
               </div>
 
               <label>
                 Project name
-
                 <input
                   autoFocus
                   value={name}
                   maxLength={80}
                   required
                   placeholder="e.g. options-pricing"
-                  onChange={(event) =>
-                    setName(event.target.value)
-                  }
+                  onChange={(event) => setName(event.target.value)}
                 />
               </label>
 
-              {draft.mode === 'create' && (
+              {draft.mode === "create" && (
                 <label>
                   Project template
-
                   <select
                     value={template}
                     onChange={(event) =>
-                      setTemplate(
-                        event.target.value as ProjectTemplate,
-                      )
+                      setTemplate(event.target.value as ProjectTemplate)
                     }
                   >
                     {projectTemplates.map((item) => (
-                      <option
-                        value={item.id}
-                        key={item.id}
-                      >
+                      <option value={item.id} key={item.id}>
                         {item.label}
                       </option>
                     ))}
                   </select>
-
                   <small>
                     {
-                      projectTemplates.find(
-                        (item) => item.id === template,
-                      )?.description
+                      projectTemplates.find((item) => item.id === template)
+                        ?.description
                     }
                   </small>
                 </label>
@@ -361,13 +346,8 @@ export function ProjectManager({
                   Cancel
                 </button>
 
-                <button
-                  type="submit"
-                  className="rp-primary"
-                >
-                  {draft.mode === 'create'
-                    ? 'Create project'
-                    : 'Save name'}
+                <button type="submit" className="rp-primary">
+                  {draft.mode === "create" ? "Create project" : "Save name"}
                 </button>
               </div>
             </form>
@@ -387,14 +367,12 @@ export function ProjectManager({
                 value={query}
                 placeholder="Search projects"
                 aria-label="Search projects"
-                onChange={(event) =>
-                  setQuery(event.target.value)
-                }
+                onChange={(event) => setQuery(event.target.value)}
               />
 
               {query && (
                 <button
-                  onClick={() => setQuery('')}
+                  onClick={() => setQuery("")}
                   aria-label="Clear project search"
                 >
                   <X size={14} />
@@ -403,10 +381,8 @@ export function ProjectManager({
             </div>
 
             <span>
-              {filteredProjects.length}{' '}
-              {filteredProjects.length === 1
-                ? 'project'
-                : 'projects'}
+              {filteredProjects.length}{" "}
+              {filteredProjects.length === 1 ? "project" : "projects"}
             </span>
           </div>
 
@@ -416,6 +392,8 @@ export function ProjectManager({
                 <tr>
                   <th scope="col">Name</th>
                   <th scope="col">Template</th>
+                  <th scope="col">Last opened</th>
+                  <th scope="col">Last saved</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
@@ -436,12 +414,21 @@ export function ProjectManager({
                     <td>
                       {
                         projectTemplates.find(
-                          (item) =>
-                            item.id === project.template,
+                          (item) => item.id === project.template,
                         )?.label
                       }
                     </td>
+                    <td className="rp-date">
+                      {formatActivityDate(
+                        projectActivity.get(project.id)?.lastOpenedAt ?? null,
+                      )}
+                    </td>
 
+                    <td className="rp-date">
+                      {formatActivityDate(
+                        projectActivity.get(project.id)?.lastModifiedAt ?? null,
+                      )}
+                    </td>
                     <td>
                       <div className="rp-row-actions">
                         <button
@@ -490,22 +477,18 @@ export function ProjectManager({
 
               <p>
                 {query
-                  ? 'No matching research projects.'
-                  : 'No research projects yet.'}
+                  ? "No matching research projects."
+                  : "No research projects yet."}
               </p>
 
               {!query && (
-                <button
-                  className="rp-secondary"
-                  onClick={beginCreate}
-                >
+                <button className="rp-secondary" onClick={beginCreate}>
                   <Plus size={15} />
                   Create your first project
                 </button>
               )}
             </div>
           )}
-
         </div>
       </main>
 
@@ -518,7 +501,6 @@ export function ProjectManager({
 
         <span>QuantDesk Research Studio</span>
       </footer>
-
     </div>
-  )
+  );
 }

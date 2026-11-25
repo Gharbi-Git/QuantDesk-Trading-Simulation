@@ -1,5 +1,4 @@
-
-import { useEffect, useState } from 'react'
+import { useEffect, useState } from "react";
 
 import {
   ArrowLeft,
@@ -15,236 +14,184 @@ import {
   Save,
   Search,
   X,
-} from 'lucide-react'
+} from "lucide-react";
 
-import { PythonEditor } from '../components/editor/PythonEditor'
+import { SessionPythonEditor } from "../components/editor/SessionPythonEditor";
+import { useWorkbenchSession } from "../hooks/useWorkbenchSession";
 
 import {
   WorkspaceExplorer,
   WorkspaceFileIcon,
-} from '../components/explorer/WorkspaceExplorer'
+} from "../components/explorer/WorkspaceExplorer";
 
-import { ResizeHandle } from '../components/workbench/ResizeHandle'
-import { useResearchWorkspace } from '../hooks/useResearchWorkspace'
+import { ResizeHandle } from "../components/workbench/ResizeHandle";
+import { useResearchWorkspace } from "../hooks/useResearchWorkspace";
 
-import {
-  getNodePath,
-  isFile,
-} from '../types/workspace'
+import { getNodePath, isFile } from "../types/workspace";
 
-import type { ResearchProject } from '../types/projects'
+import type { ResearchProject } from "../types/projects";
 
-import './research-studio.css'
+import "./research-studio.css";
 
-type Activity = 'explorer' | 'search'
+type Activity = "explorer" | "search";
 
 type ResearchWorkbenchProps = {
-  ownerId: string
-  project: ResearchProject
-  onExit: () => void
-}
+  ownerId: string;
+  project: ResearchProject;
+  onExit: () => void;
+};
 
 export default function ResearchWorkbenchPage({
   ownerId,
   project,
   onExit,
 }: ResearchWorkbenchProps) {
-  const workspace = useResearchWorkspace(
-    ownerId,
-    project.id,
-  )
+  const workspace = useResearchWorkspace(ownerId, project.id);
 
-  const files = workspace.nodes.filter(isFile)
+  const files = workspace.nodes.filter(isFile);
 
-  const [openTabs, setOpenTabs] = useState<string[]>(
-    () => files[0] ? [files[0].id] : [],
-  )
+  const {
+    openTabs,
+    setOpenTabs,
+    activeFileId,
+    setActiveFileId,
+    activity,
+    setActivity,
+    expanded,
+    setExpanded,
+    rootExpanded,
+    setRootExpanded,
+    sidebarVisible,
+    setSidebarVisible,
+    outputVisible,
+    setOutputVisible,
+    sidebarWidth,
+    setSidebarWidth,
+    outputHeight,
+    setOutputHeight,
+    sessionSaveFailed,
+  } = useWorkbenchSession(ownerId, project.id, workspace.nodes);
 
-  const [activeFileId, setActiveFileId] =
-    useState<string | null>(
-      () => files[0]?.id ?? null,
-    )
+  const [focusMode, setFocusMode] = useState(false);
 
-  const [activity, setActivity] =
-    useState<Activity>('explorer')
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const [sidebarVisible, setSidebarVisible] =
-    useState(true)
+  const currentFile = files.find((file) => file.id === activeFileId);
 
-  const [outputVisible, setOutputVisible] =
-    useState(true)
+  const showSidebar = sidebarVisible && !focusMode;
 
-  const [sidebarWidth, setSidebarWidth] =
-    useState(240)
+  const showOutput = outputVisible && !focusMode;
 
-  const [outputHeight, setOutputHeight] =
-    useState(190)
-
-  const [focusMode, setFocusMode] =
-    useState(false)
-
-  const [searchQuery, setSearchQuery] =
-    useState('')
-
-  const currentFile = files.find(
-    (file) => file.id === activeFileId,
-  )
-
-  const showSidebar =
-    sidebarVisible && !focusMode
-
-  const showOutput =
-    outputVisible && !focusMode
-
-  const query =
-    searchQuery.trim().toLowerCase()
+  const query = searchQuery.trim().toLowerCase();
 
   const searchResults = query
     ? files
         .map((file) => {
-          const path = getNodePath(
-            workspace.nodes,
-            file.id,
-          )
+          const path = getNodePath(workspace.nodes, file.id);
 
           const lines = file.content
-            .split('\n')
+            .split("\n")
             .map((text, index) => ({
               text,
               number: index + 1,
             }))
-            .filter((line) =>
-              line.text.toLowerCase().includes(query),
-            )
+            .filter((line) => line.text.toLowerCase().includes(query));
 
           return {
             file,
             path,
             lines,
-          }
+          };
         })
         .filter(
           (result) =>
             result.path.toLowerCase().includes(query) ||
             result.lines.length > 0,
         )
-    : []
+    : [];
 
-  const saveWorkspace = workspace.save
+  const saveWorkspace = workspace.save;
 
   useEffect(() => {
     function keyboardShortcuts(event: KeyboardEvent) {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === 's'
-      ) {
-        event.preventDefault()
-        event.stopPropagation()
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        event.stopPropagation();
 
-        saveWorkspace()
+        saveWorkspace();
       }
 
-      if (
-        event.key === 'Escape' &&
-        focusMode
-      ) {
-        setFocusMode(false)
+      if (event.key === "Escape" && focusMode) {
+        setFocusMode(false);
       }
     }
 
-    window.addEventListener(
-      'keydown',
-      keyboardShortcuts,
-      true,
-    )
+    window.addEventListener("keydown", keyboardShortcuts, true);
 
     return () => {
-      window.removeEventListener(
-        'keydown',
-        keyboardShortcuts,
-        true,
-      )
-    }
-  }, [saveWorkspace, focusMode])
+      window.removeEventListener("keydown", keyboardShortcuts, true);
+    };
+  }, [saveWorkspace, focusMode]);
 
   function selectActivity(next: Activity) {
-    setFocusMode(false)
+    setFocusMode(false);
 
-    if (
-      showSidebar &&
-      activity === next
-    ) {
-      setSidebarVisible(false)
-      return
+    if (showSidebar && activity === next) {
+      setSidebarVisible(false);
+      return;
     }
 
-    setActivity(next)
-    setSidebarVisible(true)
+    setActivity(next);
+    setSidebarVisible(true);
   }
 
   function openFile(id: string) {
     setOpenTabs((previous) =>
-      previous.includes(id)
-        ? previous
-        : [...previous, id],
-    )
+      previous.includes(id) ? previous : [...previous, id],
+    );
 
-    setActiveFileId(id)
+    setActiveFileId(id);
   }
 
   function closeTab(id: string) {
-    const remaining = openTabs.filter(
-      (tab) => tab !== id,
-    )
+    const remaining = openTabs.filter((tab) => tab !== id);
 
-    setOpenTabs(remaining)
+    setOpenTabs(remaining);
 
     if (activeFileId === id) {
-      setActiveFileId(
-        remaining.at(-1) ?? null,
-      )
+      setActiveFileId(remaining.at(-1) ?? null);
     }
   }
 
   function deleteNode(id: string) {
-    const removed = workspace.remove(id)
+    const removed = workspace.remove(id);
 
-    const remaining = openTabs.filter(
-      (tab) => !removed.has(tab),
-    )
+    const remaining = openTabs.filter((tab) => !removed.has(tab));
 
-    setOpenTabs(remaining)
+    setOpenTabs(remaining);
 
-    if (
-      activeFileId &&
-      removed.has(activeFileId)
-    ) {
-      setActiveFileId(
-        remaining.at(-1) ?? null,
-      )
+    setExpanded(
+      (previous) =>
+        new Set([...previous].filter((folderId) => !removed.has(folderId))),
+    );
+
+    if (activeFileId && removed.has(activeFileId)) {
+      setActiveFileId(remaining.at(-1) ?? null);
     }
   }
 
   function exitStudio() {
-    if (
-      workspace.dirty &&
-      !workspace.save()
-    ) {
-      if (
-        !window.confirm(
-          'Your changes could not be saved. Leave anyway?',
-        )
-      ) {
-        return
+    if (workspace.dirty && !workspace.save()) {
+      if (!window.confirm("Your changes could not be saved. Leave anyway?")) {
+        return;
       }
     }
 
-    onExit()
+    onExit();
   }
 
   return (
     <div className="research-studio">
-
       {/* Application titlebar */}
 
       <header className="rs-titlebar">
@@ -259,39 +206,27 @@ export default function ResearchWorkbenchPage({
 
         <span className="rs-title-divider" />
 
-        <span className="rs-title">
-          Research Studio
-        </span>
+        <span className="rs-title">Research Studio</span>
 
-        <span className="rs-title-end">
-          {project.name}
-        </span>
+        <span className="rs-title-end">{project.name}</span>
       </header>
 
       {/* Workspace toolbar */}
 
       <div className="rs-toolbar">
         <div className="rs-toolbar-group">
-
           <FolderOpen size={17} />
 
-          <span
-            className="rs-project-name"
-            title={project.name}
-          >
+          <span className="rs-project-name" title={project.name}>
             {project.name}
           </span>
 
           <span className="rs-toolbar-separator" />
 
-          <span className="rs-environment">
-            Python workspace
-          </span>
-
+          <span className="rs-environment">Python workspace</span>
         </div>
 
         <div className="rs-toolbar-group">
-
           <button
             className="rs-tool-button"
             onClick={() => workspace.save()}
@@ -322,33 +257,23 @@ export default function ResearchWorkbenchPage({
           <span className="rs-toolbar-separator" />
 
           <button
-            className={`rs-tool-button ${
-              focusMode ? 'rs-selected' : ''
-            }`}
-            onClick={() =>
-              setFocusMode(!focusMode)
-            }
+            className={`rs-tool-button ${focusMode ? "rs-selected" : ""}`}
+            onClick={() => setFocusMode(!focusMode)}
             title="Toggle focus mode"
             aria-pressed={focusMode}
           >
-            {focusMode
-              ? <Minimize2 size={16} />
-              : <Maximize2 size={16} />}
+            {focusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
 
             <span className="rs-focus-label">
-              {focusMode
-                ? 'Exit focus'
-                : 'Focus'}
+              {focusMode ? "Exit focus" : "Focus"}
             </span>
           </button>
 
           <button
-            className={`rs-icon-button ${
-              showSidebar ? 'rs-selected' : ''
-            }`}
+            className={`rs-icon-button ${showSidebar ? "rs-selected" : ""}`}
             onClick={() => {
-              setFocusMode(false)
-              setSidebarVisible(!showSidebar)
+              setFocusMode(false);
+              setSidebarVisible(!showSidebar);
             }}
             title="Toggle sidebar"
             aria-label="Toggle sidebar"
@@ -358,12 +283,10 @@ export default function ResearchWorkbenchPage({
           </button>
 
           <button
-            className={`rs-icon-button ${
-              showOutput ? 'rs-selected' : ''
-            }`}
+            className={`rs-icon-button ${showOutput ? "rs-selected" : ""}`}
             onClick={() => {
-              setFocusMode(false)
-              setOutputVisible(!showOutput)
+              setFocusMode(false);
+              setOutputVisible(!showOutput);
             }}
             title="Toggle output"
             aria-label="Toggle output"
@@ -371,63 +294,41 @@ export default function ResearchWorkbenchPage({
           >
             <PanelBottom size={18} />
           </button>
-
         </div>
       </div>
 
       {/* Main workbench */}
 
       <main className="rs-workbench">
-
         {/* Activity bar */}
 
         {!focusMode && (
-          <nav
-            className="rs-activity-bar"
-            aria-label="Research tools"
-          >
+          <nav className="rs-activity-bar" aria-label="Research tools">
             <button
               className={`rs-activity-button ${
-                activity === 'explorer' && showSidebar
-                  ? 'rs-activity-active'
-                  : ''
+                activity === "explorer" && showSidebar
+                  ? "rs-activity-active"
+                  : ""
               }`}
-              onClick={() =>
-                selectActivity('explorer')
-              }
+              onClick={() => selectActivity("explorer")}
               title="Explorer"
               aria-label="Explorer"
-              aria-pressed={
-                activity === 'explorer' && showSidebar
-              }
+              aria-pressed={activity === "explorer" && showSidebar}
             >
-              <Files
-                size={23}
-                strokeWidth={1.5}
-              />
+              <Files size={23} strokeWidth={1.5} />
             </button>
 
             <button
               className={`rs-activity-button ${
-                activity === 'search' && showSidebar
-                  ? 'rs-activity-active'
-                  : ''
+                activity === "search" && showSidebar ? "rs-activity-active" : ""
               }`}
-              onClick={() =>
-                selectActivity('search')
-              }
+              onClick={() => selectActivity("search")}
               title="Search workspace"
               aria-label="Search workspace"
-              aria-pressed={
-                activity === 'search' && showSidebar
-              }
+              aria-pressed={activity === "search" && showSidebar}
             >
-              <Search
-                size={23}
-                strokeWidth={1.5}
-              />
+              <Search size={23} strokeWidth={1.5} />
             </button>
-
           </nav>
         )}
 
@@ -442,42 +343,37 @@ export default function ResearchWorkbenchPage({
                 flexBasis: sidebarWidth,
               }}
             >
-              {activity === 'explorer' ? (
+              {activity === "explorer" ? (
                 <WorkspaceExplorer
                   projectName={project.name}
                   workspace={workspace}
                   activeFileId={activeFileId}
+                  expanded={expanded}
+                  setExpanded={setExpanded}
+                  rootExpanded={rootExpanded}
+                  setRootExpanded={setRootExpanded}
                   onOpen={openFile}
                   onDelete={deleteNode}
                 />
               ) : (
                 <>
-                  <div className="rs-panel-heading">
-                    Search
-                  </div>
+                  <div className="rs-panel-heading">Search</div>
 
                   <div className="rs-search-panel">
-
                     <div className="rs-search-input">
                       <Search size={15} />
 
                       <input
                         autoFocus
                         value={searchQuery}
-                        onChange={(event) =>
-                          setSearchQuery(
-                            event.target.value,
-                          )
-                        }
+                        onChange={(event) => setSearchQuery(event.target.value)}
                         placeholder="Search in files"
                         aria-label="Search in files"
                       />
 
                       {searchQuery && (
                         <button
-                          onClick={() =>
-                            setSearchQuery('')
-                          }
+                          onClick={() => setSearchQuery("")}
                           aria-label="Clear search"
                         >
                           <X size={14} />
@@ -489,31 +385,22 @@ export default function ResearchWorkbenchPage({
                       {query
                         ? `${searchResults.length} ${
                             searchResults.length === 1
-                              ? 'matching file'
-                              : 'matching files'
+                              ? "matching file"
+                              : "matching files"
                           }`
-                        : 'Search filenames and source code.'}
+                        : "Search filenames and source code."}
                     </p>
 
                     {searchResults.map((result) => (
-                      <div
-                        key={result.file.id}
-                        className="rs-search-result"
-                      >
+                      <div key={result.file.id} className="rs-search-result">
                         <button
                           className="rs-search-file"
                           title={result.path}
-                          onClick={() =>
-                            openFile(result.file.id)
-                          }
+                          onClick={() => openFile(result.file.id)}
                         >
-                          <WorkspaceFileIcon
-                            name={result.file.name}
-                          />
+                          <WorkspaceFileIcon name={result.file.name} />
 
-                          <span>
-                            {result.path}
-                          </span>
+                          <span>{result.path}</span>
 
                           <span className="rs-search-count">
                             {result.lines.length}
@@ -525,9 +412,7 @@ export default function ResearchWorkbenchPage({
                             className="rs-search-line"
                             key={line.number}
                             title={`Open ${result.path}`}
-                            onClick={() =>
-                              openFile(result.file.id)
-                            }
+                            onClick={() => openFile(result.file.id)}
                           >
                             <span className="rs-line-number">
                               {line.number}
@@ -538,10 +423,8 @@ export default function ResearchWorkbenchPage({
                             </span>
                           </button>
                         ))}
-
                       </div>
                     ))}
-
                   </div>
                 </>
               )}
@@ -555,52 +438,38 @@ export default function ResearchWorkbenchPage({
               max={480}
               onResize={setSidebarWidth}
             />
-
           </>
         )}
 
         {/* Editor work area */}
 
         <section className="rs-editor-area">
-
           {/* Open file tabs */}
 
           <div className="rs-tabs">
             {openTabs.map((id) => {
-              const file = files.find(
-                (item) => item.id === id,
-              )
+              const file = files.find((item) => item.id === id);
 
-              if (!file) return null
+              if (!file) return null;
 
               return (
                 <div
                   key={id}
                   className={`rs-tab ${
-                    id === activeFileId
-                      ? 'rs-tab-active'
-                      : ''
+                    id === activeFileId ? "rs-tab-active" : ""
                   }`}
                 >
                   <button
                     className="rs-tab-name"
-                    title={getNodePath(
-                      workspace.nodes,
-                      id,
-                    )}
+                    title={getNodePath(workspace.nodes, id)}
                     onClick={() => openFile(id)}
                   >
-                    <WorkspaceFileIcon
-                      name={file.name}
-                    />
+                    <WorkspaceFileIcon name={file.name} />
 
                     <span>{file.name}</span>
 
                     {workspace.dirtyIds.has(id) && (
-                      <span
-                        className="rs-tab-dirty"
-                        title="Unsaved changes"
-                      />
+                      <span className="rs-tab-dirty" title="Unsaved changes" />
                     )}
                   </button>
 
@@ -612,9 +481,8 @@ export default function ResearchWorkbenchPage({
                   >
                     <X size={14} />
                   </button>
-
                 </div>
-              )
+              );
             })}
           </div>
 
@@ -625,16 +493,9 @@ export default function ResearchWorkbenchPage({
               <span>{project.name}</span>
               <span>/</span>
 
-              <WorkspaceFileIcon
-                name={currentFile.name}
-              />
+              <WorkspaceFileIcon name={currentFile.name} />
 
-              <span>
-                {getNodePath(
-                  workspace.nodes,
-                  currentFile.id,
-                )}
-              </span>
+              <span>{getNodePath(workspace.nodes, currentFile.id)}</span>
             </div>
           )}
 
@@ -642,39 +503,34 @@ export default function ResearchWorkbenchPage({
 
           <div className="rs-editor">
             {currentFile ? (
-              <PythonEditor
-                fileId={`${ownerId}/${project.id}/${currentFile.id}`}
+              <SessionPythonEditor
+                key={currentFile.id}
+                ownerId={ownerId}
+                projectId={project.id}
+                fileId={currentFile.id}
                 filename={currentFile.name}
                 value={currentFile.content}
                 onChange={(content) =>
-                  workspace.updateFile(
-                    currentFile.id,
-                    content,
-                  )
+                  workspace.updateFile(currentFile.id, content)
                 }
               />
             ) : (
               <div className="rs-empty-editor">
-
-                <FileCode2
-                  size={42}
-                  strokeWidth={1}
-                />
+                <FileCode2 size={42} strokeWidth={1} />
 
                 <p>No file is open.</p>
 
                 <button
                   className="rs-tool-button"
                   onClick={() => {
-                    setFocusMode(false)
-                    setActivity('explorer')
-                    setSidebarVisible(true)
+                    setFocusMode(false);
+                    setActivity("explorer");
+                    setSidebarVisible(true);
                   }}
                 >
                   <FolderOpen size={16} />
                   Open explorer
                 </button>
-
               </div>
             )}
           </div>
@@ -699,15 +555,11 @@ export default function ResearchWorkbenchPage({
                 }}
               >
                 <div className="rs-output-header">
-                  <span className="rs-output-label">
-                    Output
-                  </span>
+                  <span className="rs-output-label">Output</span>
 
                   <button
                     className="rs-icon-button"
-                    onClick={() =>
-                      setOutputVisible(false)
-                    }
+                    onClick={() => setOutputVisible(false)}
                     aria-label="Close output panel"
                     title="Close output panel"
                   >
@@ -716,85 +568,72 @@ export default function ResearchWorkbenchPage({
                 </div>
 
                 <div className="rs-output-content">
+                  <div>Research workspace initialized.</div>
 
-                  <div>
-                    Research workspace initialized.
-                  </div>
-
-                  <div className="rs-output-muted">
-                    Project: {project.name}
-                  </div>
+                  <div className="rs-output-muted">Project: {project.name}</div>
 
                   <div className="rs-output-muted">
                     Python execution environment not connected.
                   </div>
 
                   {workspace.saveError && (
-                    <div className="rs-save-error">
-                      {workspace.saveError}
-                    </div>
+                    <div className="rs-save-error">{workspace.saveError}</div>
                   )}
-
                 </div>
               </section>
             </>
           )}
-
         </section>
-
       </main>
 
       {/* Application statusbar */}
 
       <footer className="rs-statusbar">
-
         <div className="rs-status-group">
-
           <span className="rs-status-dot" />
 
           <span>
-            {files.length}{' '}
-            {files.length === 1 ? 'file' : 'files'}
+            {files.length} {files.length === 1 ? "file" : "files"}
           </span>
 
           <span
             className={`rs-save-status ${
-              workspace.saveError
-                ? 'rs-save-error'
-                : ''
+              workspace.saveError ? "rs-save-error" : ""
             }`}
             title={workspace.status}
             role="status"
           >
             {workspace.status}
           </span>
-
-          {focusMode && (
-            <span className="rs-focus-status">
-              Focus mode · Esc to exit
+          {sessionSaveFailed && (
+            <span
+              className="rs-save-error"
+              role="status"
+              title="The workspace layout could not be saved."
+            >
+              Session not saved
             </span>
           )}
 
+          {focusMode && (
+            <span className="rs-focus-status">Focus mode · Esc to exit</span>
+          )}
         </div>
 
         <div className="rs-status-group">
-
           <span>Spaces: 4</span>
 
           <span>UTF-8</span>
 
           <span>
-            {currentFile?.name.toLowerCase().endsWith('.py')
-              ? 'Python'
-              : currentFile?.name.toLowerCase().endsWith('.md')
-                ? 'Markdown'
-                : 'Text'}
+            {currentFile?.name.toLowerCase().endsWith(".py")
+              ? "Python"
+              : currentFile?.name.toLowerCase().endsWith(".md")
+                ? "Markdown"
+                : "Text"}
           </span>
-
         </div>
-
       </footer>
-
     </div>
-  )
+  );
 }

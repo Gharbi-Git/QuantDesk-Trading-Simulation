@@ -2,8 +2,10 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type {
+  Dispatch,
   FormEvent,
   MouseEvent,
+  SetStateAction,
 } from 'react'
 
 import {
@@ -38,6 +40,10 @@ type Props = {
   projectName: string
   workspace: ResearchWorkspace
   activeFileId: string | null
+  expanded: Set<string>
+  setExpanded: Dispatch<SetStateAction<Set<string>>>
+  rootExpanded: boolean
+  setRootExpanded: Dispatch<SetStateAction<boolean>>
   onOpen: (id: string) => void
   onDelete: (id: string) => void
 }
@@ -73,6 +79,10 @@ export function WorkspaceExplorer({
   projectName,
   workspace,
   activeFileId,
+  expanded,
+  setExpanded,
+  rootExpanded,
+  setRootExpanded,
   onOpen,
   onDelete,
 }: Props) {
@@ -81,11 +91,6 @@ export function WorkspaceExplorer({
   const [selectedId, setSelectedId] =
     useState<string | null>(activeFileId)
 
-  const [expanded, setExpanded] =
-    useState<Set<string>>(new Set())
-
-  const [rootExpanded, setRootExpanded] =
-    useState(true)
 
   const [draft, setDraft] =
     useState<Draft | null>(null)
