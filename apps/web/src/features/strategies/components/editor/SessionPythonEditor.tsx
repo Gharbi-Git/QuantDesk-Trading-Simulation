@@ -1,11 +1,16 @@
 
-import { useEffect, useState } from 'react'
+import {
+  useEffect,
+  useState,
+} from 'react'
 
 import type {
   OnMount,
 } from '@monaco-editor/react'
 
-import { PythonEditor } from './PythonEditor'
+import {
+  PythonEditor,
+} from './PythonEditor'
 
 import {
   loadEditorView,
@@ -21,28 +26,96 @@ import type {
   EditorNavigation,
 } from '../../types/editorTabs'
 
+import type {
+  GroupId,
+} from '../../types/editorGroups'
+
 type StandaloneEditor =
   Parameters<OnMount>[0]
+
+type TextModel = NonNullable<
+  ReturnType<StandaloneEditor['getModel']>
+>
+
+// Multiple editor groups may reference
+// the same Monaco document.
+
+const modelReferences =
+  new WeakMap<TextModel, number>()
+
+function retainModel(model: TextModel) {
+  modelReferences.set(
+    model,
+    (modelReferences.get(model) ?? 0) + 1,
+  )
+
+  let released = false
+
+  return () => {
+    if (released) return
+
+    released = true
+
+    const remaining = Math.max(
+      0,
+      (modelReferences.get(model) ?? 1) - 1,
+    )
+
+    modelReferences.set(
+      model,
+      remaining,
+    )
+
+    // Wait until the editor has detached
+    // from the shared document before disposal.
+
+    window.setTimeout(() => {
+      if (
+        (modelReferences.get(model) ?? 0) === 0 &&
+        !model.isDisposed() &&
+        !model.isAttachedToEditor()
+      ) {
+        model.dispose()
+
+        modelReferences.delete(model)
+      }
+    }, 0)
+  }
+}
 
 type Props = {
   ownerId: string
   projectId: string
+  groupId: GroupId
   fileId: string
   filename: string
   value: string
-  onChange: (value: string) => void
+
+  onChange: (
+    value: string,
+  ) => void
+
   navigation: EditorNavigation | null
+
   onNavigationHandled: (
     navigation: EditorNavigation,
   ) => void
+
   onCursorChange: (
     cursor: EditorCursor,
+  ) => void
+
+  onFocus: () => void
+
+  onRegisterFocus: (
+    focus: (() => void) | null,
   ) => void
 }
 
 export function SessionPythonEditor({
   ownerId,
   projectId,
+  groupId,
   fileId,
   filename,
   value,
@@ -50,9 +123,24 @@ export function SessionPythonEditor({
   navigation,
   onNavigationHandled,
   onCursorChange,
+  onFocus,
+  onRegisterFocus,
 }: Props) {
   const [readyEditor, setReadyEditor] =
     useState<StandaloneEditor | null>(null)
+
+  // The primary group retains the existing
+  // editor-view storage keys.
+  //
+  // Secondary editors have independent
+  // cursor and scroll positions.
+
+  const viewId =
+    groupId === 'primary'
+      ? fileId
+      : `secondary:${fileId}`
+
+  // Monaco editor initialization.
 
   const handleMount: OnMount = (
     editor,
@@ -60,17 +148,26 @@ export function SessionPythonEditor({
   ) => {
     let latest: EditorView | null = null
 
-    let lastPublishedCursor:
-      EditorCursor | null = null
+    let lastCursor: EditorCursor | null = null
 
     let timer: number | undefined
 
     let initialized = false
     let disposed = false
 
+    const model = editor.getModel()
+
+    const releaseModel =
+      model
+        ? retainModel(model)
+        : () => {}
+
+    // Persist the current editor view.
+
     function flush() {
       if (timer !== undefined) {
         window.clearTimeout(timer)
+
         timer = undefined
       }
 
@@ -81,37 +178,16 @@ export function SessionPythonEditor({
           localStorage,
           ownerId,
           projectId,
-          fileId,
+          viewId,
           latest,
         )
       } catch {
-        // Editor persistence is optional.
+        // Editor view persistence is optional.
       }
     }
 
-    function publishCursor(
-      lineNumber: number,
-      column: number,
-    ) {
-      if (
-        lastPublishedCursor?.lineNumber ===
-          lineNumber &&
-        lastPublishedCursor?.column ===
-          column
-      ) {
-        return
-      }
-
-      lastPublishedCursor = {
-        fileId,
-        lineNumber,
-        column,
-      }
-
-      onCursorChange(
-        lastPublishedCursor,
-      )
-    }
+    // Capture independent cursor and
+    // scroll positions for this editor.
 
     function capture() {
       if (
@@ -129,73 +205,100 @@ export function SessionPythonEditor({
       latest = {
         lineNumber: position.lineNumber,
         column: position.column,
-        scrollTop: editor.getScrollTop(),
-        scrollLeft: editor.getScrollLeft(),
+
+        scrollTop:
+          editor.getScrollTop(),
+
+        scrollLeft:
+          editor.getScrollLeft(),
       }
 
-      publishCursor(
-        position.lineNumber,
-        position.column,
-      )
+      // Only publish when cursor coordinates
+      // actually change.
 
-      if (timer !== undefined) {
-        return
-      }
-
-      timer = window.setTimeout(
-        flush,
-        250,
-      )
-    }
-
-    function restore() {
-      if (disposed) return
-
-      try {
-        const view = loadEditorView(
-          localStorage,
-          ownerId,
-          projectId,
+      if (
+        lastCursor?.lineNumber !==
+          position.lineNumber ||
+        lastCursor?.column !==
+          position.column
+      ) {
+        lastCursor = {
           fileId,
-        )
 
-        const model = editor.getModel()
+          lineNumber:
+            position.lineNumber,
 
-        if (view && model) {
-          const position =
-            model.validatePosition({
-              lineNumber: view.lineNumber,
-              column: view.column,
-            })
-
-          editor.setPosition(position)
-
-          editor.setScrollPosition(
-            {
-              scrollTop: view.scrollTop,
-              scrollLeft: view.scrollLeft,
-            },
-            monaco.editor.ScrollType.Immediate,
-          )
+          column:
+            position.column,
         }
-      } catch {
-        // Fall back to the default editor view.
+
+        onCursorChange(lastCursor)
       }
 
-      initialized = true
+      // Avoid writing to localStorage
+      // on every cursor or scroll event.
 
-      capture()
-
-      setReadyEditor(editor)
+      if (timer === undefined) {
+        timer = window.setTimeout(
+          flush,
+          250,
+        )
+      }
     }
 
-    // Restore the saved view before applying
-    // any newly requested navigation.
+    // Restore the previous editor view
+    // before accepting navigation requests.
 
     const frame =
-      window.requestAnimationFrame(
-        restore,
-      )
+      window.requestAnimationFrame(() => {
+        if (disposed) return
+
+        try {
+          const view = loadEditorView(
+            localStorage,
+            ownerId,
+            projectId,
+            viewId,
+          )
+
+          const currentModel =
+            editor.getModel()
+
+          if (view && currentModel) {
+            const position =
+              currentModel.validatePosition({
+                lineNumber:
+                  view.lineNumber,
+
+                column:
+                  view.column,
+              })
+
+            editor.setPosition(position)
+
+            editor.setScrollPosition(
+              {
+                scrollTop:
+                  view.scrollTop,
+
+                scrollLeft:
+                  view.scrollLeft,
+              },
+              monaco.editor.ScrollType.Immediate,
+            )
+          }
+        } catch {
+          // Fall back to the default view.
+        }
+
+        initialized = true
+
+        capture()
+
+        setReadyEditor(editor)
+      })
+
+    // Monaco subscriptions.
 
     const cursorSubscription =
       editor.onDidChangeCursorPosition(
@@ -207,10 +310,19 @@ export function SessionPythonEditor({
         capture,
       )
 
+    const focusSubscription =
+      editor.onDidFocusEditorWidget(
+        onFocus,
+      )
+
     window.addEventListener(
       'pagehide',
       flush,
     )
+
+    // Clean up this editor view without
+    // destroying a model still used by
+    // another editor group.
 
     editor.onDidDispose(() => {
       disposed = true
@@ -221,16 +333,45 @@ export function SessionPythonEditor({
 
       cursorSubscription.dispose()
       scrollSubscription.dispose()
+      focusSubscription.dispose()
 
       window.removeEventListener(
         'pagehide',
         flush,
       )
+
+      releaseModel()
     })
   }
 
-  // Navigation runs only after Monaco has
-  // mounted and restored its previous view.
+  // Register the editor focus function
+  // with the parent workbench.
+  //
+  // This supports:
+  // - Focus Other Editor Group
+  // - Focusing newly created split editors
+  // - Focusing the destination of moved tabs
+  // - Focusing a surviving editor group
+
+  useEffect(() => {
+    if (!readyEditor) return
+
+    onRegisterFocus(() => {
+      if (readyEditor.getModel()) {
+        readyEditor.focus()
+      }
+    })
+
+    return () => {
+      onRegisterFocus(null)
+    }
+  }, [
+    readyEditor,
+    onRegisterFocus,
+  ])
+
+  // Apply exact file, line and column
+  // navigation after restoration.
 
   useEffect(() => {
     if (
@@ -257,23 +398,13 @@ export function SessionPythonEditor({
               navigation.column,
           })
 
-        readyEditor.setPosition(
-          position,
-        )
+        readyEditor.setPosition(position)
 
         readyEditor.revealPositionInCenter(
           position,
         )
 
         readyEditor.focus()
-
-        onCursorChange({
-          fileId,
-          lineNumber:
-            position.lineNumber,
-          column:
-            position.column,
-        })
 
         onNavigationHandled(
           navigation,
@@ -287,9 +418,16 @@ export function SessionPythonEditor({
     readyEditor,
     navigation,
     fileId,
-    onCursorChange,
     onNavigationHandled,
   ])
+
+  // Important:
+  //
+  // groupId is intentionally excluded
+  // from the Monaco document identity.
+  //
+  // Two groups displaying the same file
+  // must use the same document model.
 
   return (
     <PythonEditor

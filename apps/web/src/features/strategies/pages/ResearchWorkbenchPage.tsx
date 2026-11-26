@@ -1,5 +1,6 @@
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -9,16 +10,16 @@ import {
 import {
   ArrowLeft,
   ChartLine,
+  Columns2,
   Command,
-  FileCode2,
   Files,
   FolderOpen,
   Maximize2,
   Minimize2,
   PanelBottom,
   PanelLeft,
-  Pin,
   Play,
+  Rows2,
   Save,
   Search,
   SquareTerminal,
@@ -26,11 +27,28 @@ import {
 } from 'lucide-react'
 
 import { CommandPalette } from '../components/commands/CommandPalette'
-
 import { EditorTabMenu } from '../components/workbench/EditorTabMenu'
-import type { TabMenuPosition } from '../components/workbench/EditorTabMenu'
-
 import { GoToLineDialog } from '../components/workbench/GoToLineDialog'
+
+import { EditorGroupPane } from '../components/groups/EditorGroupPane'
+
+import type {
+  GroupTabMenu,
+  TabDrag,
+} from '../components/groups/EditorGroupPane'
+
+import { GroupDivider } from '../components/groups/GroupDivider'
+
+import {
+  WorkspaceExplorer,
+  WorkspaceFileIcon,
+} from '../components/explorer/WorkspaceExplorer'
+
+import { ResizeHandle } from '../components/workbench/ResizeHandle'
+
+import { useEditorGroups } from '../hooks/useEditorGroups'
+import { useWorkbenchSession } from '../hooks/useWorkbenchSession'
+import { useResearchWorkspace } from '../hooks/useResearchWorkspace'
 
 import {
   getAdjacentTab,
@@ -45,19 +63,9 @@ import type {
 } from '../types/commands'
 
 import {
-  emptyTabState,
-  getActiveAfterClose,
   getAncestorFolderIds,
   getClosableTabs,
   getReopenCandidate,
-  loadEditorTabs,
-  moveEditorTab,
-  orderEditorTabs,
-  recordClosedTabs,
-  recordOpenedTab,
-  removeDeletedTabs,
-  saveEditorTabs,
-  togglePinnedTab,
 } from '../types/editorTabs'
 
 import type {
@@ -67,17 +75,22 @@ import type {
   EditorPosition,
 } from '../types/editorTabs'
 
-import { SessionPythonEditor } from '../components/editor/SessionPythonEditor'
-
-import { useWorkbenchSession } from '../hooks/useWorkbenchSession'
-
 import {
-  WorkspaceExplorer,
-  WorkspaceFileIcon,
-} from '../components/explorer/WorkspaceExplorer'
+  activateEditorGroup,
+  closeGroupTabs,
+  mergeEditorGroup,
+  moveGroupTab,
+  openGroupFile,
+  pinGroupTab,
+  removeGroupFiles,
+  splitEditorGroup,
+} from '../types/editorGroups'
 
-import { ResizeHandle } from '../components/workbench/ResizeHandle'
-import { useResearchWorkspace } from '../hooks/useResearchWorkspace'
+import type {
+  EditorGroup,
+  GroupId,
+  SplitDirection,
+} from '../types/editorGroups'
 
 import {
   getNodePath,
@@ -90,26 +103,27 @@ import type {
 
 import './research-studio.css'
 import '../components/workbench/advanced-editor.css'
+import '../components/groups/editor-groups.css'
 
 type Activity = 'explorer' | 'search'
+
 type BottomPanel = 'output' | 'terminal'
 
-type ResearchWorkbenchProps = {
+type Props = {
   ownerId: string
   project: ResearchProject
   onExit: () => void
 }
 
-type DropTarget = {
-  id: string
-  side: DropSide
+type GroupNavigation = EditorNavigation & {
+  groupId: GroupId
 }
 
 export default function ResearchWorkbenchPage({
   ownerId,
   project,
   onExit,
-}: ResearchWorkbenchProps) {
+}: Props) {
   const workspace = useResearchWorkspace(
     ownerId,
     project.id,
@@ -117,13 +131,17 @@ export default function ResearchWorkbenchPage({
 
   const files = workspace.nodes.filter(isFile)
 
-  // Persistent workbench session
+  const fileIds = files.map(
+    (file) => file.id,
+  )
+
+  // ----------------------------------------
+  // Persistent workbench layout
+  // ----------------------------------------
 
   const {
-    openTabs,
-    setOpenTabs,
-    activeFileId,
-    setActiveFileId,
+    openTabs: legacyTabs,
+    activeFileId: legacyActiveFileId,
     activity,
     setActivity,
     expanded,
@@ -145,48 +163,40 @@ export default function ResearchWorkbenchPage({
     workspace.nodes,
   )
 
-  // Persistent editor tab metadata
+  // ----------------------------------------
+  // Independent editor groups
+  // ----------------------------------------
 
-  const [tabState, setTabState] =
-    useState(() => {
-      try {
-        return loadEditorTabs(
-          localStorage,
-          ownerId,
-          project.id,
-          files.map((file) => file.id),
-          openTabs,
-        )
-      } catch {
-        return emptyTabState()
-      }
-    })
-
-  const [
-    tabStateSaveFailed,
-    setTabStateSaveFailed,
-  ] = useState(false)
-
-  useEffect(() => {
-    try {
-      const saved = saveEditorTabs(
-        localStorage,
-        ownerId,
-        project.id,
-        tabState,
-      )
-
-      setTabStateSaveFailed(!saved)
-    } catch {
-      setTabStateSaveFailed(true)
-    }
-  }, [
+  const {
+    state: editorGroups,
+    setState: setEditorGroups,
+    saveFailed: groupSaveFailed,
+  } = useEditorGroups(
     ownerId,
     project.id,
-    tabState,
-  ])
+    fileIds,
+    legacyTabs,
+    legacyActiveFileId,
+  )
 
+  const groups = editorGroups.groups
+
+  const activeGroup =
+    groups.find(
+      (group) =>
+        group.id === editorGroups.activeGroupId,
+    ) ?? groups[0]
+
+  const split = groups.length === 2
+
+  const currentFile = files.find(
+    (file) =>
+      file.id === activeGroup.activeFileId,
+  )
+
+  // ----------------------------------------
   // Temporary interface state
+  // ----------------------------------------
 
   const [focusMode, setFocusMode] =
     useState(false)
@@ -201,25 +211,23 @@ export default function ResearchWorkbenchPage({
     useState<PaletteMode | null>(null)
 
   const [tabMenu, setTabMenu] =
-    useState<TabMenuPosition | null>(null)
+    useState<GroupTabMenu | null>(null)
 
   const [goToLineOpen, setGoToLineOpen] =
     useState(false)
 
   const [navigation, setNavigation] =
-    useState<EditorNavigation | null>(null)
+    useState<GroupNavigation | null>(null)
 
-  const [cursor, setCursor] =
-    useState<EditorCursor | null>(null)
+  const [cursors, setCursors] = useState<
+    Partial<Record<GroupId, EditorCursor>>
+  >({})
+
+  const [drag, setDrag] =
+    useState<TabDrag | null>(null)
 
   const [revealRequest, setRevealRequest] =
     useState<{ id: string } | null>(null)
-
-  const [draggedTabId, setDraggedTabId] =
-    useState<string | null>(null)
-
-  const [dropTarget, setDropTarget] =
-    useState<DropTarget | null>(null)
 
   const searchInputRef =
     useRef<HTMLInputElement>(null)
@@ -227,11 +235,16 @@ export default function ResearchWorkbenchPage({
   const explorerRef =
     useRef<HTMLElement>(null)
 
-  // Derived workbench state
+  const editorFocus = useRef<
+    Partial<Record<GroupId, () => void>>
+  >({})
 
-  const currentFile = files.find(
-    (file) => file.id === activeFileId,
-  )
+  const pendingFocus =
+    useRef<GroupId | null>(null)
+
+  // ----------------------------------------
+  // Derived workbench state
+  // ----------------------------------------
 
   const showSidebar =
     sidebarVisible && !focusMode
@@ -239,126 +252,417 @@ export default function ResearchWorkbenchPage({
   const showOutput =
     outputVisible && !focusMode
 
-  const visibleTabs = orderEditorTabs(
-    openTabs.filter(
-      (id) => files.some(
-        (file) => file.id === id,
-      ),
-    ),
-    tabState.pinnedIds,
-  )
+  const activeCursor =
+    cursors[activeGroup.id]
 
-  const pinnedIds =
-    new Set(tabState.pinnedIds)
+  const displayedCursor =
+    activeCursor?.fileId === currentFile?.id
+      ? activeCursor
+      : undefined
+
+  const lineCount =
+    currentFile?.content
+      .split(/\r\n|\r|\n/).length ?? 1
 
   const reopenCandidate =
     getReopenCandidate(
-      tabState,
-      files.map((file) => file.id),
-      visibleTabs,
+      activeGroup.meta,
+      fileIds,
+      activeGroup.tabs,
     )
 
-  const displayedCursor =
-    cursor?.fileId === activeFileId
-      ? cursor
-      : null
+  // ----------------------------------------
+  // Editor group focus management
+  // ----------------------------------------
 
-  const lineCount = currentFile
-    ? currentFile.content
-        .split(/\r\n|\r|\n/).length
-    : 1
+  function activateGroup(
+    groupId: GroupId,
+  ) {
+    // Cancel outdated focus requests.
 
-  // Command palette entries
+    if (
+      pendingFocus.current &&
+      pendingFocus.current !== groupId
+    ) {
+      pendingFocus.current = null
+    }
 
-  const availableCommands =
-    workbenchCommands.filter((command) => {
-      switch (command.id) {
-        case 'close-tab':
-        case 'go-to-line':
-        case 'reveal-file':
-        case 'toggle-pin':
-          return Boolean(currentFile)
+    setEditorGroups((previous) =>
+      activateEditorGroup(
+        previous,
+        groupId,
+      ),
+    )
+  }
 
-        case 'next-tab':
-        case 'previous-tab':
-          return visibleTabs.length > 1
+  function registerFocus(
+    groupId: GroupId,
+    focus: (() => void) | null,
+  ) {
+    if (!focus) {
+      delete editorFocus.current[groupId]
+      return
+    }
 
-        case 'reopen-tab':
-          return Boolean(reopenCandidate)
+    editorFocus.current[groupId] = focus
 
-        case 'close-right':
-          return getClosableTabs(
-            visibleTabs,
-            tabState.pinnedIds,
-            'right',
-            activeFileId ?? undefined,
-          ).length > 0
+    if (pendingFocus.current === groupId) {
+      pendingFocus.current = null
 
-        default:
-          return true
+      focus()
+    }
+  }
+
+  function requestGroupFocus(
+    groupId: GroupId,
+  ) {
+    // Wait for the target editor to register
+    // its focus callback after rendering.
+
+    pendingFocus.current = groupId
+  }
+
+  // ----------------------------------------
+  // File opening and precise navigation
+  // ----------------------------------------
+
+  function openFile(
+    id: string,
+    groupId = activeGroup.id,
+  ) {
+    setNavigation(null)
+
+    setEditorGroups((previous) =>
+      openGroupFile(
+        previous,
+        groupId,
+        id,
+      ),
+    )
+  }
+
+  function navigateTo(
+    id: string,
+    lineNumber: number,
+    column = 1,
+    groupId = activeGroup.id,
+  ) {
+    if (
+      !files.some(
+        (file) => file.id === id,
+      )
+    ) {
+      return
+    }
+
+    openFile(id, groupId)
+
+    setNavigation({
+      groupId,
+      fileId: id,
+      lineNumber,
+      column,
+    })
+  }
+
+  const handleNavigationHandled =
+    useCallback(
+      (completed: EditorNavigation) => {
+        setNavigation((previous) =>
+          previous === completed
+            ? null
+            : previous,
+        )
+      },
+      [],
+    )
+
+  function updateCursor(
+    groupId: GroupId,
+    cursor: EditorCursor,
+  ) {
+    setCursors((previous) => {
+      const old = previous[groupId]
+
+      if (
+        old?.fileId === cursor.fileId &&
+        old.lineNumber === cursor.lineNumber &&
+        old.column === cursor.column
+      ) {
+        return previous
+      }
+
+      return {
+        ...previous,
+        [groupId]: cursor,
       }
     })
+  }
 
-  const quickOpenFiles = files
-    .map((file) => ({
-      id: file.id,
-      label: file.name,
-      detail: getNodePath(
-        workspace.nodes,
-        file.id,
+  // ----------------------------------------
+  // Split editor operations
+  // ----------------------------------------
+
+  function splitGroup(
+    direction: SplitDirection,
+    groupId = activeGroup.id,
+    fileId?: string,
+  ) {
+    const otherId: GroupId =
+      groupId === 'primary'
+        ? 'secondary'
+        : 'primary'
+
+    setNavigation(null)
+    setTabMenu(null)
+
+    setEditorGroups((previous) =>
+      splitEditorGroup(
+        previous,
+        groupId,
+        direction,
+        fileId,
       ),
-    }))
-    .sort((a, b) =>
-      a.detail.localeCompare(b.detail),
     )
 
-  // Workspace search with exact line positions
+    requestGroupFocus(otherId)
+  }
 
-  const query =
-    searchQuery.trim().toLowerCase()
+  function closeGroup(
+    groupId: GroupId,
+  ) {
+    const survivor = groups.find(
+      (group) => group.id !== groupId,
+    )
 
-  const searchResults = query
-    ? files
-        .map((file) => {
-          const path = getNodePath(
-            workspace.nodes,
-            file.id,
-          )
+    if (!survivor) return
 
-          const lines = file.content
-            .split(/\r\n|\r|\n/)
-            .map((text, index) => {
-              const matchIndex =
-                text.toLowerCase()
-                  .indexOf(query)
+    setNavigation(null)
+    setTabMenu(null)
+    setDrag(null)
 
-              return {
-                text,
-                number: index + 1,
-                column: matchIndex + 1,
-                matched: matchIndex >= 0,
-              }
-            })
-            .filter(
-              (line) => line.matched,
-            )
+    setEditorGroups((previous) =>
+      mergeEditorGroup(
+        previous,
+        groupId,
+      ),
+    )
 
-          return {
-            file,
-            path,
-            lines,
-          }
-        })
-        .filter(
-          (result) =>
-            result.path.toLowerCase()
-              .includes(query) ||
-            result.lines.length > 0,
-        )
-    : []
+    requestGroupFocus(survivor.id)
+  }
 
-  // Scroll the revealed file into view after
-  // its ancestor folders have been expanded.
+  function focusOtherGroup() {
+    const other = groups.find(
+      (group) =>
+        group.id !== activeGroup.id,
+    )
+
+    if (!other) return
+
+    activateGroup(other.id)
+
+    requestGroupFocus(other.id)
+  }
+
+  // ----------------------------------------
+  // Drag-and-drop editor tabs
+  // ----------------------------------------
+
+  function moveTab(
+    source: TabDrag,
+    targetGroupId: GroupId,
+    targetFileId?: string,
+    side: DropSide = 'after',
+  ) {
+    setEditorGroups((previous) =>
+      moveGroupTab(
+        previous,
+        source.groupId,
+        targetGroupId,
+        source.fileId,
+        targetFileId,
+        side,
+      ),
+    )
+
+    setDrag(null)
+    setTabMenu(null)
+
+    if (
+      source.groupId !== targetGroupId
+    ) {
+      setNavigation(null)
+
+      requestGroupFocus(
+        targetGroupId,
+      )
+    }
+  }
+
+  function moveToOtherGroup(
+    groupId: GroupId,
+    fileId: string,
+  ) {
+    const other = groups.find(
+      (group) => group.id !== groupId,
+    )
+
+    if (!other) return
+
+    moveTab(
+      {
+        groupId,
+        fileId,
+      },
+      other.id,
+    )
+  }
+
+  // ----------------------------------------
+  // Editor tab management
+  // ----------------------------------------
+
+  function closeTabs(
+    groupId: GroupId,
+    ids: string[],
+  ) {
+    setEditorGroups((previous) =>
+      closeGroupTabs(
+        previous,
+        groupId,
+        ids,
+      ),
+    )
+
+    setNavigation((previous) =>
+      previous?.groupId === groupId &&
+      ids.includes(previous.fileId)
+        ? null
+        : previous,
+    )
+
+    setTabMenu(null)
+  }
+
+  function bulkClose(
+    group: EditorGroup,
+    mode: 'all' | 'others' | 'right',
+    referenceId?: string,
+  ) {
+    closeTabs(
+      group.id,
+      getClosableTabs(
+        group.tabs,
+        group.meta.pinnedIds,
+        mode,
+        referenceId,
+      ),
+    )
+
+    if (
+      mode === 'others' &&
+      referenceId &&
+      group.tabs.includes(referenceId)
+    ) {
+      openFile(
+        referenceId,
+        group.id,
+      )
+    }
+  }
+
+  function togglePin(
+    groupId: GroupId,
+    fileId: string,
+  ) {
+    setEditorGroups((previous) =>
+      pinGroupTab(
+        previous,
+        groupId,
+        fileId,
+      ),
+    )
+  }
+
+  function reopenClosedTab(
+    group = activeGroup,
+  ) {
+    const candidate =
+      getReopenCandidate(
+        group.meta,
+        fileIds,
+        group.tabs,
+      )
+
+    if (candidate) {
+      openFile(
+        candidate,
+        group.id,
+      )
+    }
+  }
+
+  // ----------------------------------------
+  // Explorer operations
+  // ----------------------------------------
+
+  function showExplorer() {
+    setFocusMode(false)
+
+    setActivity('explorer')
+
+    setSidebarVisible(true)
+  }
+
+  function selectActivity(
+    next: Activity,
+  ) {
+    setFocusMode(false)
+    setTabMenu(null)
+
+    if (
+      showSidebar &&
+      activity === next
+    ) {
+      setSidebarVisible(false)
+      return
+    }
+
+    setActivity(next)
+
+    setSidebarVisible(true)
+  }
+
+  function revealFile(
+    id: string,
+    groupId = activeGroup.id,
+  ) {
+    if (!fileIds.includes(id)) return
+
+    openFile(id, groupId)
+
+    const ancestors =
+      getAncestorFolderIds(
+        workspace.nodes,
+        id,
+      )
+
+    setExpanded((previous) =>
+      new Set([
+        ...previous,
+        ...ancestors,
+      ]),
+    )
+
+    setRootExpanded(true)
+
+    showExplorer()
+
+    setRevealRequest({ id })
+  }
+
+  // Scroll the revealed file into view
+  // once the Explorer has rendered.
 
   useEffect(() => {
     if (!revealRequest) return
@@ -394,247 +698,7 @@ export default function ResearchWorkbenchPage({
     }
   }, [revealRequest])
 
-  const handleNavigationHandled =
-    useCallback(
-      (completed: EditorNavigation) => {
-        setNavigation((previous) =>
-          previous === completed
-            ? null
-            : previous,
-        )
-      },
-      [],
-    )
-
-  // Workbench navigation
-
-  function selectActivity(next: Activity) {
-    setFocusMode(false)
-    setTabMenu(null)
-
-    if (
-      showSidebar &&
-      activity === next
-    ) {
-      setSidebarVisible(false)
-      return
-    }
-
-    setActivity(next)
-    setSidebarVisible(true)
-  }
-
-  // Open a file without creating duplicate tabs.
-
-  function openFile(id: string) {
-    setNavigation(null)
-
-    if (id !== activeFileId) {
-      setCursor(null)
-    }
-
-    setOpenTabs((previous) =>
-      previous.includes(id)
-        ? previous
-        : [...previous, id],
-    )
-
-    setActiveFileId(id)
-
-    setTabState((previous) =>
-      recordOpenedTab(previous, id),
-    )
-  }
-
-  // Open a file at a precise line and column.
-
-  function navigateTo(
-    fileId: string,
-    lineNumber: number,
-    column = 1,
-  ) {
-    if (
-      !files.some(
-        (file) => file.id === fileId,
-      )
-    ) {
-      return
-    }
-
-    openFile(fileId)
-
-    setNavigation({
-      fileId,
-      lineNumber,
-      column,
-    })
-  }
-
-  // Close tabs while preserving the files.
-
-  function closeTabs(ids: string[]) {
-    const closing = visibleTabs.filter(
-      (id) => ids.includes(id),
-    )
-
-    if (closing.length === 0) {
-      return
-    }
-
-    const closingSet = new Set(closing)
-
-    const nextActive =
-      getActiveAfterClose(
-        visibleTabs,
-        activeFileId,
-        closingSet,
-      )
-
-    setOpenTabs(
-      visibleTabs.filter(
-        (id) => !closingSet.has(id),
-      ),
-    )
-
-    setActiveFileId(nextActive)
-
-    if (nextActive !== activeFileId) {
-      setCursor(null)
-      setNavigation(null)
-    }
-
-    // The active file takes priority when
-    // reopening a group of closed tabs.
-
-    const history = [
-      ...(
-        activeFileId &&
-        closingSet.has(activeFileId)
-          ? [activeFileId]
-          : []
-      ),
-
-      ...closing
-        .filter(
-          (id) => id !== activeFileId,
-        )
-        .reverse(),
-    ]
-
-    setTabState((previous) =>
-      recordClosedTabs(
-        previous,
-        history,
-      ),
-    )
-
-    setTabMenu(null)
-  }
-
-  function closeTab(id: string) {
-    // Explicit closing is allowed for pinned tabs.
-    closeTabs([id])
-  }
-
-  function closeOtherTabs(id: string) {
-    closeTabs(
-      getClosableTabs(
-        visibleTabs,
-        tabState.pinnedIds,
-        'others',
-        id,
-      ),
-    )
-
-    if (visibleTabs.includes(id)) {
-      openFile(id)
-    }
-  }
-
-  function closeTabsToRight(id: string) {
-    closeTabs(
-      getClosableTabs(
-        visibleTabs,
-        tabState.pinnedIds,
-        'right',
-        id,
-      ),
-    )
-  }
-
-  function closeAllTabs() {
-    closeTabs(
-      getClosableTabs(
-        visibleTabs,
-        tabState.pinnedIds,
-        'all',
-      ),
-    )
-  }
-
-  function reopenClosedTab() {
-    if (reopenCandidate) {
-      openFile(reopenCandidate)
-    }
-  }
-
-  function togglePin(id: string) {
-    if (!visibleTabs.includes(id)) {
-      return
-    }
-
-    const next = togglePinnedTab(
-      tabState,
-      id,
-    )
-
-    setTabState(next)
-
-    setOpenTabs(
-      orderEditorTabs(
-        visibleTabs,
-        next.pinnedIds,
-      ),
-    )
-  }
-
-  // Reveal any existing file in Explorer.
-
-  function revealFile(id: string) {
-    if (
-      !files.some(
-        (file) => file.id === id,
-      )
-    ) {
-      return
-    }
-
-    openFile(id)
-
-    const ancestors =
-      getAncestorFolderIds(
-        workspace.nodes,
-        id,
-      )
-
-    setExpanded((previous) =>
-      new Set([
-        ...previous,
-        ...ancestors,
-      ]),
-    )
-
-    setRootExpanded(true)
-    setFocusMode(false)
-    setActivity('explorer')
-    setSidebarVisible(true)
-
-    setRevealRequest({ id })
-  }
-
-  // Create a file from the editor tab menu.
-
-  function createFileFromTabMenu(
+  function createFileFromMenu(
     rawName: string,
   ) {
     const name = rawName.trim()
@@ -644,6 +708,10 @@ export default function ResearchWorkbenchPage({
         'A filename is required.',
       )
     }
+
+    const groupId =
+      tabMenu?.groupId ??
+      activeGroup.id
 
     const target = files.find(
       (file) =>
@@ -655,8 +723,6 @@ export default function ResearchWorkbenchPage({
       target?.parentId ?? null,
       name,
     )
-
-    setRootExpanded(true)
 
     if (target) {
       const ancestors =
@@ -673,34 +739,26 @@ export default function ResearchWorkbenchPage({
       )
     }
 
-    setFocusMode(false)
-    setActivity('explorer')
-    setSidebarVisible(true)
+    setRootExpanded(true)
 
-    openFile(id)
+    showExplorer()
+
+    openFile(id, groupId)
   }
-
-  // Delete files or folders and clean their
-  // corresponding editor-tab metadata.
 
   function deleteNode(id: string) {
     const removed =
       workspace.remove(id)
 
-    const nextActive =
-      getActiveAfterClose(
-        visibleTabs,
-        activeFileId,
-        removed,
-      )
+    // Remove deleted file references
+    // from every editor group.
 
-    setOpenTabs(
-      visibleTabs.filter(
-        (tab) => !removed.has(tab),
+    setEditorGroups((previous) =>
+      removeGroupFiles(
+        previous,
+        removed,
       ),
     )
-
-    setActiveFileId(nextActive)
 
     setExpanded((previous) =>
       new Set(
@@ -711,40 +769,119 @@ export default function ResearchWorkbenchPage({
       ),
     )
 
-    setTabState((previous) =>
-      removeDeletedTabs(
-        previous,
-        removed,
-      ),
+    setNavigation((previous) =>
+      previous &&
+      removed.has(previous.fileId)
+        ? null
+        : previous,
     )
-
-    if (nextActive !== activeFileId) {
-      setCursor(null)
-      setNavigation(null)
-    }
 
     setTabMenu(null)
   }
 
-  // Drag-and-drop tab management
+  // ----------------------------------------
+  // Shared workspace search
+  // ----------------------------------------
 
-  function canDropOn(
-    sourceId: string,
-    targetId: string,
-  ) {
-    return (
-      sourceId !== targetId &&
-      pinnedIds.has(sourceId) ===
-        pinnedIds.has(targetId)
+  const query =
+    searchQuery.trim().toLowerCase()
+
+  const searchResults = query
+    ? files
+        .map((file) => ({
+          file,
+
+          path: getNodePath(
+            workspace.nodes,
+            file.id,
+          ),
+
+          lines: file.content
+            .split(/\r\n|\r|\n/)
+            .map((text, index) => ({
+              text,
+
+              number: index + 1,
+
+              column:
+                text.toLowerCase()
+                  .indexOf(query) + 1,
+            }))
+            .filter(
+              (line) => line.column > 0,
+            ),
+        }))
+        .filter(
+          (result) =>
+            result.path.toLowerCase()
+              .includes(query) ||
+            result.lines.length > 0,
+        )
+    : []
+
+  // ----------------------------------------
+  // Quick file opening
+  // ----------------------------------------
+
+  const quickOpenFiles = files
+    .map((file) => ({
+      id: file.id,
+
+      label: file.name,
+
+      detail: getNodePath(
+        workspace.nodes,
+        file.id,
+      ),
+    }))
+    .sort((a, b) =>
+      a.detail.localeCompare(b.detail),
     )
-  }
 
-  function clearTabDrag() {
-    setDraggedTabId(null)
-    setDropTarget(null)
-  }
+  // ----------------------------------------
+  // Command palette availability
+  // ----------------------------------------
 
-  // Return to the project manager.
+  const availableCommands =
+    workbenchCommands.filter((command) => {
+      switch (command.id) {
+        case 'close-tab':
+        case 'go-to-line':
+        case 'reveal-file':
+        case 'toggle-pin':
+          return Boolean(currentFile)
+
+        case 'next-tab':
+        case 'previous-tab':
+          return activeGroup.tabs.length > 1
+
+        case 'reopen-tab':
+          return Boolean(reopenCandidate)
+
+        case 'close-right':
+          return getClosableTabs(
+            activeGroup.tabs,
+            activeGroup.meta.pinnedIds,
+            'right',
+            currentFile?.id,
+          ).length > 0
+
+        case 'focus-other-group':
+        case 'close-group':
+          return split
+
+        case 'move-other-group':
+          return split &&
+            Boolean(currentFile)
+
+        default:
+          return true
+      }
+    })
+
+  // ----------------------------------------
+  // Exit workbench
+  // ----------------------------------------
 
   function exitStudio() {
     if (
@@ -760,14 +897,20 @@ export default function ResearchWorkbenchPage({
       }
     }
 
+    pendingFocus.current = null
+
+    setNavigation(null)
     setTabMenu(null)
     setPaletteMode(null)
     setGoToLineOpen(false)
+    setDrag(null)
 
     onExit()
   }
 
-  // Workbench commands
+  // ----------------------------------------
+  // Workbench command execution
+  // ----------------------------------------
 
   function executeAction(
     action: WorkbenchAction,
@@ -832,23 +975,27 @@ export default function ResearchWorkbenchPage({
         break
 
       case 'close-tab':
-        if (activeFileId) {
-          closeTab(activeFileId)
+        if (currentFile) {
+          closeTabs(
+            activeGroup.id,
+            [currentFile.id],
+          )
         }
+
         break
 
       case 'next-tab':
       case 'previous-tab': {
-        const nextId = getAdjacentTab(
-          visibleTabs,
-          activeFileId,
+        const next = getAdjacentTab(
+          activeGroup.tabs,
+          activeGroup.activeFileId,
           action === 'next-tab'
             ? 'next'
             : 'previous',
         )
 
-        if (nextId) {
-          openFile(nextId)
+        if (next) {
+          openFile(next)
         }
 
         break
@@ -860,18 +1007,24 @@ export default function ResearchWorkbenchPage({
           setTabMenu(null)
           setGoToLineOpen(true)
         }
+
         break
 
       case 'reveal-file':
-        if (activeFileId) {
-          revealFile(activeFileId)
+        if (currentFile) {
+          revealFile(currentFile.id)
         }
+
         break
 
       case 'toggle-pin':
-        if (activeFileId) {
-          togglePin(activeFileId)
+        if (currentFile) {
+          togglePin(
+            activeGroup.id,
+            currentFile.id,
+          )
         }
+
         break
 
       case 'reopen-tab':
@@ -879,9 +1032,40 @@ export default function ResearchWorkbenchPage({
         break
 
       case 'close-right':
-        if (activeFileId) {
-          closeTabsToRight(activeFileId)
+        if (currentFile) {
+          bulkClose(
+            activeGroup,
+            'right',
+            currentFile.id,
+          )
         }
+
+        break
+
+      case 'split-right':
+        splitGroup('right')
+        break
+
+      case 'split-down':
+        splitGroup('down')
+        break
+
+      case 'focus-other-group':
+        focusOtherGroup()
+        break
+
+      case 'move-other-group':
+        if (currentFile) {
+          moveToOtherGroup(
+            activeGroup.id,
+            currentFile.id,
+          )
+        }
+
+        break
+
+      case 'close-group':
+        closeGroup(activeGroup.id)
         break
 
       case 'projects':
@@ -890,31 +1074,36 @@ export default function ResearchWorkbenchPage({
     }
   }
 
+  // ----------------------------------------
+  // Command palette selection
+  // ----------------------------------------
+
   function pickPaletteItem(id: string) {
     const mode = paletteMode
 
     setPaletteMode(null)
 
     if (mode === 'files') {
-      if (
-        files.some(
-          (file) => file.id === id,
-        )
-      ) {
+      if (fileIds.includes(id)) {
         openFile(id)
       }
 
       return
     }
 
-    const command = availableCommands.find(
-      (item) => item.id === id,
-    )
+    const command =
+      availableCommands.find(
+        (item) => item.id === id,
+      )
 
     if (command) {
       executeAction(command.id)
     }
   }
+
+  // ----------------------------------------
+  // Go to Line
+  // ----------------------------------------
 
   function submitGoToLine(
     position: EditorPosition,
@@ -930,7 +1119,9 @@ export default function ResearchWorkbenchPage({
     )
   }
 
-  // Keyboard shortcuts and browser protection
+  // ----------------------------------------
+  // Keyboard shortcuts
+  // ----------------------------------------
 
   useEffect(() => {
     function keyboardShortcuts(
@@ -951,17 +1142,25 @@ export default function ResearchWorkbenchPage({
 
       function consumeEvent() {
         event.preventDefault()
+
         event.stopImmediatePropagation()
       }
+
+      // Dismiss the editor context menu.
 
       if (
         tabMenu &&
         event.key === 'Escape'
       ) {
         consumeEvent()
+
         setTabMenu(null)
+
         return
       }
+
+      // Avoid unrelated commands while
+      // a modal or context menu is open.
 
       if (
         paletteMode ||
@@ -985,14 +1184,20 @@ export default function ResearchWorkbenchPage({
         return
       }
 
+      // Escape exits focus mode.
+
       if (
         event.key === 'Escape' &&
         focusMode
       ) {
         consumeEvent()
+
         setFocusMode(false)
+
         return
       }
+
+      // Workbench actions take precedence.
 
       if (action) {
         consumeEvent()
@@ -1003,6 +1208,9 @@ export default function ResearchWorkbenchPage({
 
         return
       }
+
+      // Prevent disruptive browser shortcuts
+      // where the browser permits interception.
 
       if (blocked) {
         consumeEvent()
@@ -1024,8 +1232,21 @@ export default function ResearchWorkbenchPage({
     }
   })
 
+  // ----------------------------------------
+  // Context menu target
+  // ----------------------------------------
+
+  const menuGroup = groups.find(
+    (group) =>
+      group.id === tabMenu?.groupId,
+  )
+
   const menuFileId =
     tabMenu?.fileId ?? undefined
+
+  // ----------------------------------------
+  // Workbench interface
+  // ----------------------------------------
 
   return (
     <div
@@ -1038,6 +1259,7 @@ export default function ResearchWorkbenchPage({
       {/* Application titlebar */}
 
       <header className="rs-titlebar">
+
         <button
           type="button"
           className="rs-back-button"
@@ -1045,6 +1267,7 @@ export default function ResearchWorkbenchPage({
           title="Return to research projects"
         >
           <ArrowLeft size={16} />
+
           <span>Projects</span>
         </button>
 
@@ -1057,12 +1280,15 @@ export default function ResearchWorkbenchPage({
         <span className="rs-title-end">
           {project.name}
         </span>
+
       </header>
 
       {/* Workspace toolbar */}
 
       <div className="rs-toolbar">
+
         <div className="rs-toolbar-group">
+
           <FolderOpen size={17} />
 
           <span
@@ -1077,23 +1303,30 @@ export default function ResearchWorkbenchPage({
           <span className="rs-environment">
             Python workspace
           </span>
+
         </div>
 
         <div className="rs-toolbar-group">
+
+          {/* Command palette */}
+
           <button
             type="button"
             className="rs-tool-button"
             onClick={() =>
               executeAction('commands')
             }
-            title="Command palette (Alt+Shift+P)"
+            title="Command palette"
             aria-label="Open command palette"
           >
             <Command size={16} />
+
             Commands
           </button>
 
           <span className="rs-toolbar-separator" />
+
+          {/* Save workspace */}
 
           <button
             type="button"
@@ -1104,8 +1337,11 @@ export default function ResearchWorkbenchPage({
             title="Save workspace (Ctrl+S)"
           >
             <Save size={15} />
+
             Save
           </button>
+
+          {/* Python execution */}
 
           <button
             type="button"
@@ -1114,8 +1350,11 @@ export default function ResearchWorkbenchPage({
             title="Python execution is not connected yet"
           >
             <Play size={15} />
+
             Run
           </button>
+
+          {/* Backtesting */}
 
           <button
             type="button"
@@ -1124,15 +1363,68 @@ export default function ResearchWorkbenchPage({
             title="Backtesting engine is not connected yet"
           >
             <ChartLine size={16} />
+
             Backtest
           </button>
 
           <span className="rs-toolbar-separator" />
 
+          {/* Split editor right */}
+
+          <button
+            type="button"
+            className={`rs-icon-button ${
+              split &&
+              editorGroups.direction === 'right'
+                ? 'rs-selected'
+                : ''
+            }`}
+            title="Split editor right"
+            aria-label="Split editor right"
+            aria-pressed={
+              split &&
+              editorGroups.direction === 'right'
+            }
+            onClick={() =>
+              splitGroup('right')
+            }
+          >
+            <Columns2 size={18} />
+          </button>
+
+          {/* Split editor down */}
+
+          <button
+            type="button"
+            className={`rs-icon-button ${
+              split &&
+              editorGroups.direction === 'down'
+                ? 'rs-selected'
+                : ''
+            }`}
+            title="Split editor down"
+            aria-label="Split editor down"
+            aria-pressed={
+              split &&
+              editorGroups.direction === 'down'
+            }
+            onClick={() =>
+              splitGroup('down')
+            }
+          >
+            <Rows2 size={18} />
+          </button>
+
+          <span className="rs-toolbar-separator" />
+
+          {/* Focus mode */}
+
           <button
             type="button"
             className={`rs-tool-button ${
-              focusMode ? 'rs-selected' : ''
+              focusMode
+                ? 'rs-selected'
+                : ''
             }`}
             onClick={() =>
               executeAction('focus')
@@ -1151,6 +1443,8 @@ export default function ResearchWorkbenchPage({
             </span>
           </button>
 
+          {/* Toggle sidebar */}
+
           <button
             type="button"
             className={`rs-icon-button ${
@@ -1168,6 +1462,8 @@ export default function ResearchWorkbenchPage({
             <PanelLeft size={18} />
           </button>
 
+          {/* Toggle bottom panel */}
+
           <button
             type="button"
             className={`rs-icon-button ${
@@ -1184,6 +1480,7 @@ export default function ResearchWorkbenchPage({
           >
             <PanelBottom size={18} />
           </button>
+
         </div>
       </div>
 
@@ -1198,6 +1495,9 @@ export default function ResearchWorkbenchPage({
             className="rs-activity-bar"
             aria-label="Research tools"
           >
+
+            {/* Explorer */}
+
             <button
               type="button"
               className={`rs-activity-button ${
@@ -1221,6 +1521,8 @@ export default function ResearchWorkbenchPage({
                 strokeWidth={1.5}
               />
             </button>
+
+            {/* Workspace search */}
 
             <button
               type="button"
@@ -1246,6 +1548,8 @@ export default function ResearchWorkbenchPage({
               />
             </button>
 
+            {/* Terminal */}
+
             <button
               type="button"
               className={`rs-activity-button ${
@@ -1269,10 +1573,11 @@ export default function ResearchWorkbenchPage({
                 strokeWidth={1.5}
               />
             </button>
+
           </nav>
         )}
 
-        {/* Explorer and workspace search */}
+        {/* Explorer and search sidebar */}
 
         {showSidebar && (
           <>
@@ -1281,21 +1586,28 @@ export default function ResearchWorkbenchPage({
               className="rs-explorer"
               style={{
                 width: sidebarWidth,
+
                 flexBasis: sidebarWidth,
               }}
             >
               {activity === 'explorer' ? (
+
                 <WorkspaceExplorer
                   projectName={project.name}
                   workspace={workspace}
-                  activeFileId={activeFileId}
+                  activeFileId={
+                    activeGroup.activeFileId
+                  }
                   expanded={expanded}
                   setExpanded={setExpanded}
                   rootExpanded={rootExpanded}
                   setRootExpanded={setRootExpanded}
-                  onOpen={openFile}
+                  onOpen={(id) =>
+                    openFile(id)
+                  }
                   onDelete={deleteNode}
                 />
+
               ) : (
                 <>
                   <div className="rs-panel-heading">
@@ -1303,7 +1615,9 @@ export default function ResearchWorkbenchPage({
                   </div>
 
                   <div className="rs-search-panel">
+
                     <div className="rs-search-input">
+
                       <Search size={15} />
 
                       <input
@@ -1330,32 +1644,38 @@ export default function ResearchWorkbenchPage({
                       {searchQuery && (
                         <button
                           type="button"
+                          aria-label="Clear search"
                           onClick={() => {
                             setSearchQuery('')
-                            searchInputRef.current?.focus()
+
+                            searchInputRef.current
+                              ?.focus()
                           }}
-                          aria-label="Clear search"
                         >
                           <X size={14} />
                         </button>
                       )}
+
                     </div>
 
                     <p className="rs-search-message">
                       {query
-                        ? `${searchResults.length} ${
+                        ? `${searchResults.length} matching ${
                             searchResults.length === 1
-                              ? 'matching file'
-                              : 'matching files'
+                              ? 'file'
+                              : 'files'
                           }`
                         : 'Search filenames and source code.'}
                     </p>
+
+                    {/* Workspace search results */}
 
                     {searchResults.map((result) => (
                       <div
                         key={result.file.id}
                         className="rs-search-result"
                       >
+
                         <button
                           type="button"
                           className="rs-search-file"
@@ -1368,21 +1688,23 @@ export default function ResearchWorkbenchPage({
                             name={result.file.name}
                           />
 
-                          <span>{result.path}</span>
+                          <span>
+                            {result.path}
+                          </span>
 
                           <span className="rs-search-count">
                             {result.lines.length}
                           </span>
                         </button>
 
+                        {/* Individual matching lines */}
+
                         {result.lines.map((line) => (
                           <button
                             type="button"
                             className="rs-search-line"
                             key={line.number}
-                            title={
-                              `${result.path}:${line.number}:${line.column}`
-                            }
+                            title={`${result.path}:${line.number}:${line.column}`}
                             onClick={() =>
                               navigateTo(
                                 result.file.id,
@@ -1400,12 +1722,17 @@ export default function ResearchWorkbenchPage({
                             </span>
                           </button>
                         ))}
+
                       </div>
                     ))}
+
                   </div>
                 </>
               )}
+
             </aside>
+
+            {/* Sidebar resize handle */}
 
             <ResizeHandle
               axis="horizontal"
@@ -1415,349 +1742,174 @@ export default function ResearchWorkbenchPage({
               max={480}
               onResize={setSidebarWidth}
             />
+
           </>
         )}
 
-        {/* Editor work area */}
+        {/* Main editor area */}
 
         <section className="rs-editor-area">
 
-          {/* Pinned and draggable editor tabs */}
+          {/* Independent editor groups.
+              Render each group exactly once.
+              Stable fragment keys preserve
+              the surviving editor identity. */}
 
           <div
-            className="rs-tabs"
-            onContextMenu={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-
-              const target = event.target
-
-              const tab =
-                target instanceof Element
-                  ? target.closest<HTMLElement>(
-                      '[data-file-id]',
-                    )
-                  : null
-
-              setPaletteMode(null)
-              setGoToLineOpen(false)
-
-              setTabMenu({
-                x: event.clientX,
-                y: event.clientY,
-                fileId:
-                  tab?.dataset.fileId ?? null,
-              })
-            }}
+            className={[
+              'rs-editor-groups',
+              `rs-editor-groups-${editorGroups.direction}`,
+            ].join(' ')}
           >
-            {visibleTabs.map((id) => {
-              const file = files.find(
-                (item) => item.id === id,
-              )
+            {groups.map((group, index) => (
+              <Fragment key={group.id}>
 
-              if (!file) return null
+                {/* Resizable split separator */}
 
-              const isPinned =
-                pinnedIds.has(id)
+                {index > 0 && (
+                  <GroupDivider
+                    key="divider"
+                    direction={
+                      editorGroups.direction
+                    }
+                    ratio={
+                      editorGroups.ratio
+                    }
+                    onResize={(ratio) =>
+                      setEditorGroups((previous) => ({
+                        ...previous,
+                        ratio,
+                      }))
+                    }
+                  />
+                )}
 
-              const isDragging =
-                draggedTabId === id
+                {/* Individual editor group */}
 
-              const isDropTarget =
-                dropTarget?.id === id
+                <EditorGroupPane
+                  key="pane"
 
-              return (
-                <div
-                  key={id}
-                  data-file-id={id}
-                  draggable
-                  className={[
-                    'rs-tab',
+                  group={group}
 
-                    id === activeFileId
-                      ? 'rs-tab-active'
-                      : '',
+                  groupNumber={index + 1}
 
-                    isPinned
-                      ? 'rs-tab-pinned'
-                      : '',
+                  active={
+                    activeGroup.id === group.id
+                  }
 
-                    isDragging
-                      ? 'rs-tab-dragging'
-                      : '',
+                  split={split}
 
-                    isDropTarget
-                      ? `rs-tab-drop-${dropTarget.side}`
-                      : '',
-                  ].join(' ')}
-                  onDragStart={(event) => {
-                    setDraggedTabId(id)
-                    setDropTarget(null)
+                  weight={
+                    !split
+                      ? 100
+                      : index === 0
+                        ? editorGroups.ratio
+                        : 100 - editorGroups.ratio
+                  }
+
+                  ownerId={ownerId}
+
+                  projectId={project.id}
+
+                  projectName={project.name}
+
+                  nodes={workspace.nodes}
+
+                  dirtyIds={workspace.dirtyIds}
+
+                  drag={drag}
+
+                  navigation={
+                    navigation?.groupId === group.id
+                      ? navigation
+                      : null
+                  }
+
+                  onActivate={() =>
+                    activateGroup(group.id)
+                  }
+
+                  onOpen={(id) =>
+                    openFile(id, group.id)
+                  }
+
+                  onClose={(id) =>
+                    closeTabs(group.id, [id])
+                  }
+
+                  onCloseGroup={() =>
+                    closeGroup(group.id)
+                  }
+
+                  onMenu={(menu) => {
+                    setPaletteMode(null)
+
+                    setGoToLineOpen(false)
+
+                    setTabMenu(menu)
+                  }}
+
+                  onDragStart={(source) => {
                     setTabMenu(null)
 
-                    event.dataTransfer.effectAllowed =
-                      'move'
+                    setDrag(source)
+                  }}
 
-                    event.dataTransfer.setData(
-                      'application/x-quantdesk-tab',
-                      id,
+                  onDragEnd={() =>
+                    setDrag(null)
+                  }
+
+                  onDropTab={(
+                    source,
+                    target,
+                    side,
+                  ) =>
+                    moveTab(
+                      source,
+                      group.id,
+                      target,
+                      side,
                     )
-                  }}
-                  onDragOver={(event) => {
-                    if (!draggedTabId) return
+                  }
 
-                    event.preventDefault()
+                  onChange={
+                    workspace.updateFile
+                  }
 
-                    if (
-                      !canDropOn(
-                        draggedTabId,
-                        id,
-                      )
-                    ) {
-                      event.dataTransfer.dropEffect =
-                        'none'
-
-                      setDropTarget(null)
-                      return
-                    }
-
-                    event.dataTransfer.dropEffect =
-                      'move'
-
-                    const bounds =
-                      event.currentTarget
-                        .getBoundingClientRect()
-
-                    const side: DropSide =
-                      event.clientX <
-                        bounds.left +
-                          bounds.width / 2
-                        ? 'before'
-                        : 'after'
-
-                    setDropTarget((previous) =>
-                      previous?.id === id &&
-                      previous.side === side
-                        ? previous
-                        : { id, side },
+                  onCursorChange={(cursor) =>
+                    updateCursor(
+                      group.id,
+                      cursor,
                     )
-                  }}
-                  onDragLeave={(event) => {
-                    const related =
-                      event.relatedTarget
+                  }
 
-                    if (
-                      related instanceof Node &&
-                      event.currentTarget
-                        .contains(related)
-                    ) {
-                      return
-                    }
+                  onNavigationHandled={
+                    handleNavigationHandled
+                  }
 
-                    setDropTarget((previous) =>
-                      previous?.id === id
-                        ? null
-                        : previous,
+                  onRegisterFocus={(focus) =>
+                    registerFocus(
+                      group.id,
+                      focus,
                     )
+                  }
+
+                  onShowExplorer={
+                    showExplorer
+                  }
+
+                  onQuickOpen={() => {
+                    activateGroup(group.id)
+
+                    setPaletteMode('files')
                   }}
-                  onDrop={(event) => {
-                    event.preventDefault()
-
-                    if (
-                      draggedTabId &&
-                      canDropOn(
-                        draggedTabId,
-                        id,
-                      )
-                    ) {
-                      const bounds =
-                        event.currentTarget
-                          .getBoundingClientRect()
-
-                      const side: DropSide =
-                        event.clientX <
-                          bounds.left +
-                            bounds.width / 2
-                          ? 'before'
-                          : 'after'
-
-                      setOpenTabs(
-                        moveEditorTab(
-                          visibleTabs,
-                          tabState.pinnedIds,
-                          draggedTabId,
-                          id,
-                          side,
-                        ),
-                      )
-                    }
-
-                    clearTabDrag()
-                  }}
-                  onDragEnd={clearTabDrag}
-                  onMouseDown={(event) => {
-                    if (event.button === 1) {
-                      event.preventDefault()
-                    }
-                  }}
-                  onAuxClick={(event) => {
-                    if (event.button === 1) {
-                      event.preventDefault()
-                      closeTab(id)
-                    }
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="rs-tab-name"
-                    title={getNodePath(
-                      workspace.nodes,
-                      id,
-                    )}
-                    aria-label={`Open ${file.name}`}
-                    onClick={() => openFile(id)}
-                  >
-                    <WorkspaceFileIcon
-                      name={file.name}
-                    />
-
-                    <span
-                      className="rs-tab-filename"
-                      translate="no"
-                    >
-                      {file.name}
-                    </span>
-
-                    {isPinned && (
-                      <Pin
-                        size={12}
-                        className="rs-tab-pin-icon"
-                        aria-label="Pinned tab"
-                      />
-                    )}
-
-                    {workspace.dirtyIds.has(id) && (
-                      <span
-                        className="rs-tab-dirty"
-                        title="Unsaved changes"
-                      />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="rs-tab-close"
-                    onClick={() => closeTab(id)}
-                    title={`Close ${file.name}`}
-                    aria-label={`Close ${file.name}`}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-
-          {/* File breadcrumb */}
-
-          {currentFile && (
-            <div className="rs-breadcrumb">
-              <span translate="no">
-                {project.name}
-              </span>
-
-              <span>/</span>
-
-              <WorkspaceFileIcon
-                name={currentFile.name}
-              />
-
-              <span translate="no">
-                {getNodePath(
-                  workspace.nodes,
-                  currentFile.id,
-                )}
-              </span>
-            </div>
-          )}
-
-          {/* Monaco editor */}
-
-          <div
-            className="rs-editor"
-            translate="no"
-            data-gramm="false"
-            data-gramm_editor="false"
-            data-enable-grammarly="false"
-          >
-            {currentFile ? (
-              <SessionPythonEditor
-                key={currentFile.id}
-                ownerId={ownerId}
-                projectId={project.id}
-                fileId={currentFile.id}
-                filename={currentFile.name}
-                value={currentFile.content}
-                navigation={navigation}
-                onNavigationHandled={
-                  handleNavigationHandled
-                }
-                onCursorChange={setCursor}
-                onChange={(content) =>
-                  workspace.updateFile(
-                    currentFile.id,
-                    content,
-                  )
-                }
-              />
-            ) : (
-              <div className="rs-empty-editor">
-                <FileCode2
-                  size={42}
-                  strokeWidth={1}
                 />
 
-                <p>No file is open.</p>
-
-                <button
-                  type="button"
-                  className="rs-tool-button"
-                  onClick={() => {
-                    setFocusMode(false)
-                    setActivity('explorer')
-                    setSidebarVisible(true)
-                  }}
-                >
-                  <FolderOpen size={16} />
-                  Open explorer
-                </button>
-
-                <button
-                  type="button"
-                  className="rs-tool-button"
-                  onClick={() =>
-                    executeAction('quick-open')
-                  }
-                  title="Quick open file (Alt+P)"
-                >
-                  <Search size={16} />
-                  Quick open file
-                </button>
-
-                {reopenCandidate && (
-                  <button
-                    type="button"
-                    className="rs-tool-button"
-                    onClick={reopenClosedTab}
-                  >
-                    Reopen closed tab
-                  </button>
-                )}
-              </div>
-            )}
+              </Fragment>
+            ))}
           </div>
 
-          {/* Resizable output and terminal panel */}
+          {/* One shared output and terminal panel */}
 
           {showOutput && (
             <>
@@ -1781,8 +1933,13 @@ export default function ResearchWorkbenchPage({
                     : 'Output'
                 }
               >
+
+                {/* Bottom panel navigation */}
+
                 <div className="rs-output-header">
+
                   <div className="rs-bottom-tabs">
+
                     <button
                       type="button"
                       className={
@@ -1816,22 +1973,29 @@ export default function ResearchWorkbenchPage({
                     >
                       Terminal
                     </button>
+
                   </div>
+
+                  {/* Close bottom panel */}
 
                   <button
                     type="button"
                     className="rs-icon-button"
+                    title="Close bottom panel"
+                    aria-label="Close bottom panel"
                     onClick={() =>
                       setOutputVisible(false)
                     }
-                    aria-label="Close bottom panel"
-                    title="Close bottom panel"
                   >
                     <X size={16} />
                   </button>
+
                 </div>
 
+                {/* Output and terminal content */}
+
                 <div className="rs-output-content">
+
                   {bottomPanel === 'output' ? (
                     <>
                       <div>
@@ -1857,6 +2021,7 @@ export default function ResearchWorkbenchPage({
                       className="rs-terminal-content"
                       translate="no"
                     >
+
                       <div>
                         QuantDesk Python environment
                       </div>
@@ -1873,20 +2038,30 @@ export default function ResearchWorkbenchPage({
                         Terminal sessions will be available
                         with the Strategy Runner.
                       </div>
+
                     </div>
                   )}
+
                 </div>
+
               </section>
+
             </>
           )}
+
         </section>
+
       </main>
 
-      {/* Live editor statusbar */}
+      {/* Statusbar follows the active group */}
 
       <footer className="rs-statusbar">
+
         <div className="rs-status-group">
+
           <span className="rs-status-dot" />
+
+          {/* Workspace file count */}
 
           <span>
             {files.length}{' '}
@@ -1894,6 +2069,8 @@ export default function ResearchWorkbenchPage({
               ? 'file'
               : 'files'}
           </span>
+
+          {/* Workspace save status */}
 
           <span
             className={`rs-save-status ${
@@ -1907,26 +2084,47 @@ export default function ResearchWorkbenchPage({
             {workspace.status}
           </span>
 
+          {/* Session persistence errors */}
+
           {(
             sessionSaveFailed ||
-            tabStateSaveFailed
+            groupSaveFailed
           ) && (
             <span
               className="rs-save-error"
               role="status"
+              title="The workbench layout could not be saved."
             >
               Session not saved
             </span>
           )}
+
+          {/* Focus mode status */}
 
           {focusMode && (
             <span className="rs-focus-status">
               Focus mode · Esc to exit
             </span>
           )}
+
         </div>
 
         <div className="rs-status-group">
+
+          {/* Active editor group */}
+
+          {split && (
+            <span className="rs-group-number">
+              Group {
+                groups.findIndex(
+                  (group) =>
+                    group.id === activeGroup.id,
+                ) + 1
+              }
+            </span>
+          )}
+
+          {/* Live cursor position */}
 
           {currentFile && (
             <button
@@ -1943,130 +2141,229 @@ export default function ResearchWorkbenchPage({
             </button>
           )}
 
+          {/* Editor metadata */}
+
           <span>Spaces: 4</span>
 
           <span>UTF-8</span>
 
           <span>
             {currentFile?.name
-              .toLowerCase().endsWith('.py')
+              .toLowerCase()
+              .endsWith('.py')
               ? 'Python'
               : currentFile?.name
-                  .toLowerCase().endsWith('.md')
+                  .toLowerCase()
+                  .endsWith('.md')
                 ? 'Markdown'
                 : 'Text'}
           </span>
+
         </div>
+
       </footer>
 
-      {/* Editor tab context menu */}
+      {/* Group-specific editor context menu */}
 
       {tabMenu &&
+        menuGroup &&
         !paletteMode &&
         !goToLineOpen && (
           <EditorTabMenu
-            key={
-              `${tabMenu.x}:${tabMenu.y}:${tabMenu.fileId}`
-            }
+            key={`${tabMenu.groupId}:${tabMenu.x}:${tabMenu.y}:${tabMenu.fileId}`}
+
             position={tabMenu}
+
             isPinned={
-              menuFileId
-                ? pinnedIds.has(menuFileId)
-                : false
+              Boolean(
+                menuFileId &&
+                menuGroup.meta.pinnedIds
+                  .includes(menuFileId),
+              )
             }
+
             canReopen={
-              Boolean(reopenCandidate)
+              Boolean(
+                getReopenCandidate(
+                  menuGroup.meta,
+                  fileIds,
+                  menuGroup.tabs,
+                ),
+              )
             }
+
             canCloseOthers={
               getClosableTabs(
-                visibleTabs,
-                tabState.pinnedIds,
+                menuGroup.tabs,
+                menuGroup.meta.pinnedIds,
                 'others',
                 menuFileId,
               ).length > 0
             }
+
             canCloseRight={
               getClosableTabs(
-                visibleTabs,
-                tabState.pinnedIds,
+                menuGroup.tabs,
+                menuGroup.meta.pinnedIds,
                 'right',
                 menuFileId,
               ).length > 0
             }
+
             canCloseAll={
               getClosableTabs(
-                visibleTabs,
-                tabState.pinnedIds,
+                menuGroup.tabs,
+                menuGroup.meta.pinnedIds,
                 'all',
               ).length > 0
             }
-            onCreate={createFileFromTabMenu}
+
+            hasSplit={split}
+
+            onCreate={
+              createFileFromMenu
+            }
+
             onTogglePin={() => {
               if (menuFileId) {
-                togglePin(menuFileId)
+                togglePin(
+                  menuGroup.id,
+                  menuFileId,
+                )
               }
             }}
+
             onReveal={() => {
               if (menuFileId) {
-                revealFile(menuFileId)
+                revealFile(
+                  menuFileId,
+                  menuGroup.id,
+                )
               }
             }}
-            onReopen={reopenClosedTab}
+
+            onReopen={() =>
+              reopenClosedTab(menuGroup)
+            }
+
             onClose={() => {
               if (menuFileId) {
-                closeTab(menuFileId)
+                closeTabs(
+                  menuGroup.id,
+                  [menuFileId],
+                )
               }
             }}
-            onCloseOthers={() => {
+
+            onCloseOthers={() =>
+              bulkClose(
+                menuGroup,
+                'others',
+                menuFileId,
+              )
+            }
+
+            onCloseRight={() =>
+              bulkClose(
+                menuGroup,
+                'right',
+                menuFileId,
+              )
+            }
+
+            onCloseAll={() =>
+              bulkClose(
+                menuGroup,
+                'all',
+              )
+            }
+
+            onSplitRight={() =>
+              splitGroup(
+                'right',
+                menuGroup.id,
+                menuFileId,
+              )
+            }
+
+            onSplitDown={() =>
+              splitGroup(
+                'down',
+                menuGroup.id,
+                menuFileId,
+              )
+            }
+
+            onMoveOtherGroup={() => {
               if (menuFileId) {
-                closeOtherTabs(menuFileId)
+                moveToOtherGroup(
+                  menuGroup.id,
+                  menuFileId,
+                )
               }
             }}
-            onCloseRight={() => {
-              if (menuFileId) {
-                closeTabsToRight(menuFileId)
-              }
-            }}
-            onCloseAll={closeAllTabs}
+
+            onCloseGroup={() =>
+              closeGroup(menuGroup.id)
+            }
+
             onSave={() => {
               workspace.save()
             }}
+
             onDismiss={() =>
               setTabMenu(null)
             }
           />
         )}
 
-      {/* Command palette and quick open */}
+      {/* Command palette and quick file opening */}
 
       {paletteMode && (
         <CommandPalette
           key={paletteMode}
+
           mode={paletteMode}
+
           items={
             paletteMode === 'commands'
               ? availableCommands
               : quickOpenFiles
           }
-          onPick={pickPaletteItem}
+
+          onPick={
+            pickPaletteItem
+          }
+
           onDismiss={() =>
             setPaletteMode(null)
           }
         />
       )}
 
-      {/* Go to Line */}
+      {/* Go to Line dialog */}
 
       {goToLineOpen &&
         currentFile && (
           <GoToLineDialog
-            key={currentFile.id}
-            filename={currentFile.name}
-            lineCount={lineCount}
+            key={`${activeGroup.id}:${currentFile.id}`}
+
+            filename={
+              currentFile.name
+            }
+
+            lineCount={
+              lineCount
+            }
+
             currentLine={
               displayedCursor?.lineNumber ?? 1
             }
-            onNavigate={submitGoToLine}
+
+            onNavigate={
+              submitGoToLine
+            }
+
             onDismiss={() =>
               setGoToLineOpen(false)
             }

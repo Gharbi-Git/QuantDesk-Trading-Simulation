@@ -2,6 +2,7 @@
 import { isFile } from './workspace'
 import type { WorkspaceNode } from './workspace'
 import { editorTabsKey } from './editorTabs'
+import { editorGroupsKey } from './editorGroups'
 
 import {
   loadProjects,
@@ -560,4 +561,7 @@ export function removeProjectSession(
   storage.removeItem(
     editorTabsKey(ownerId, projectId),
   )
+  storage.removeItem(
+  editorGroupsKey(ownerId, projectId),
+)
 }

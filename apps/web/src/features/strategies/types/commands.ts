@@ -17,6 +17,11 @@ export type WorkbenchAction =
   | 'toggle-pin'
   | 'reopen-tab'
   | 'close-right'
+  | 'split-right'
+  | 'split-down'
+  | 'focus-other-group'
+  | 'move-other-group'
+  | 'close-group'
 
 export type PaletteMode =
   | 'commands'
@@ -129,6 +134,33 @@ export const workbenchCommands:
       label: 'Project: Return to Projects',
       detail: 'Save and return to the project manager',
     },
+
+{
+  id: 'split-right',
+  label: 'View: Split Editor Right',
+  detail: 'Open another editor group beside the current group',
+},
+{
+  id: 'split-down',
+  label: 'View: Split Editor Down',
+  detail: 'Open another editor group below the current group',
+},
+{
+  id: 'focus-other-group',
+  label: 'View: Focus Other Editor Group',
+  detail: 'Activate the other editor group',
+},
+{
+  id: 'move-other-group',
+  label: 'Editor: Move to Other Group',
+  detail: 'Move the active file to the other editor group',
+},
+{
+  id: 'close-group',
+  label: 'View: Close Editor Group',
+  detail: 'Merge the current group into the remaining group',
+},
+
   ]
 
 export function rankPaletteItems(

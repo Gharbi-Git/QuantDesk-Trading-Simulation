@@ -1,16 +1,14 @@
 
-import {
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
+  Columns2,
   FilePlus,
   FolderOpen,
   Pin,
   PinOff,
   RotateCcw,
+  Rows2,
   Save,
   X,
 } from 'lucide-react'
@@ -30,6 +28,7 @@ type Props = {
   canCloseOthers: boolean
   canCloseRight: boolean
   canCloseAll: boolean
+  hasSplit: boolean
   onCreate: (name: string) => void
   onTogglePin: () => void
   onReveal: () => void
@@ -40,6 +39,10 @@ type Props = {
   onCloseAll: () => void
   onSave: () => void
   onDismiss: () => void
+  onSplitRight: () => void
+  onSplitDown: () => void
+  onMoveOtherGroup: () => void
+  onCloseGroup: () => void
 }
 
 export function EditorTabMenu({
@@ -49,6 +52,7 @@ export function EditorTabMenu({
   canCloseOthers,
   canCloseRight,
   canCloseAll,
+  hasSplit,
   onCreate,
   onTogglePin,
   onReveal,
@@ -59,6 +63,10 @@ export function EditorTabMenu({
   onCloseAll,
   onSave,
   onDismiss,
+  onSplitRight,
+  onSplitDown,
+  onMoveOtherGroup,
+  onCloseGroup,
 }: Props) {
   const menuRef =
     useRef<HTMLDivElement>(null)
@@ -80,6 +88,65 @@ export function EditorTabMenu({
   useEffect(() => {
     firstButtonRef.current?.focus()
   }, [])
+
+  // Keep the menu within the viewport,
+  // including when switching to creation mode.
+
+  useEffect(() => {
+    const menu = menuRef.current
+
+    if (!menu) return
+
+    function updatePosition() {
+      if (!menu) return
+
+      const bounds =
+        menu.getBoundingClientRect()
+
+      menu.style.left = `${Math.max(
+        8,
+        Math.min(
+          position.x,
+          window.innerWidth - bounds.width - 8,
+        ),
+      )}px`
+
+      menu.style.top = `${Math.max(
+        8,
+        Math.min(
+          position.y,
+          window.innerHeight - bounds.height - 8,
+        ),
+      )}px`
+    }
+
+    updatePosition()
+
+    const observer =
+      new ResizeObserver(updatePosition)
+
+    observer.observe(menu)
+
+    window.addEventListener(
+      'resize',
+      updatePosition,
+    )
+
+    return () => {
+      observer.disconnect()
+
+      window.removeEventListener(
+        'resize',
+        updatePosition,
+      )
+    }
+  }, [
+    position.x,
+    position.y,
+    creating,
+  ])
+
+  // Dismiss the menu when clicking outside.
 
   useEffect(() => {
     function outsideClick(
@@ -134,7 +201,7 @@ export function EditorTabMenu({
           8,
           Math.min(
             position.y,
-            window.innerHeight - 400,
+            window.innerHeight - 460,
           ),
         ),
       }}
@@ -144,6 +211,8 @@ export function EditorTabMenu({
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
+          event.stopPropagation()
+
           onDismiss()
         }
       }}
@@ -151,17 +220,26 @@ export function EditorTabMenu({
       {creating ? (
         <form
           className="rs-tab-create-form"
+          autoComplete="off"
           onSubmit={(event) => {
             event.preventDefault()
+            event.stopPropagation()
 
             if (submittingRef.current) {
+              return
+            }
+
+            const cleanName = name.trim()
+
+            if (!cleanName) {
+              setError('A filename is required.')
               return
             }
 
             submittingRef.current = true
 
             try {
-              onCreate(name)
+              onCreate(cleanName)
               onDismiss()
             } catch (exception) {
               submittingRef.current = false
@@ -195,6 +273,7 @@ export function EditorTabMenu({
                 setName(
                   event.currentTarget.value,
                 )
+
                 setError('')
               }}
             />
@@ -224,14 +303,19 @@ export function EditorTabMenu({
         </form>
       ) : (
         <>
+          {/* File creation */}
+
           <button
             type="button"
             ref={firstButtonRef}
             onClick={() => setCreating(true)}
           >
             <FilePlus size={15} />
+
             <span>New File...</span>
           </button>
+
+          {/* File operations */}
 
           {position.fileId && (
             <>
@@ -240,6 +324,7 @@ export function EditorTabMenu({
                 onClick={() => run(onReveal)}
               >
                 <FolderOpen size={15} />
+
                 <span>Reveal in Explorer</span>
               </button>
 
@@ -262,6 +347,8 @@ export function EditorTabMenu({
 
           <div className="rs-context-divider" />
 
+          {/* Reopen recently closed tabs */}
+
           <button
             type="button"
             disabled={!canReopen}
@@ -272,6 +359,8 @@ export function EditorTabMenu({
             <span>Reopen Closed Tab</span>
           </button>
 
+          {/* Close tab operations */}
+
           {position.fileId && (
             <>
               <button
@@ -279,6 +368,7 @@ export function EditorTabMenu({
                 onClick={() => run(onClose)}
               >
                 <X size={15} />
+
                 <span>Close</span>
               </button>
 
@@ -290,6 +380,7 @@ export function EditorTabMenu({
                 }
               >
                 <span className="rs-context-icon-space" />
+
                 <span>Close Others</span>
               </button>
 
@@ -301,6 +392,7 @@ export function EditorTabMenu({
                 }
               >
                 <span className="rs-context-icon-space" />
+
                 <span>Close Tabs to the Right</span>
               </button>
             </>
@@ -318,11 +410,60 @@ export function EditorTabMenu({
 
           <div className="rs-context-divider" />
 
+          {/* Split editor operations */}
+
+          <button
+            type="button"
+            onClick={() => run(onSplitRight)}
+          >
+            <Columns2 size={15} />
+
+            <span>Split Editor Right</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => run(onSplitDown)}
+          >
+            <Rows2 size={15} />
+
+            <span>Split Editor Down</span>
+          </button>
+
+          {hasSplit && position.fileId && (
+            <button
+              type="button"
+              onClick={() =>
+                run(onMoveOtherGroup)
+              }
+            >
+              <span className="rs-context-icon-space" />
+
+              <span>Move to Other Group</span>
+            </button>
+          )}
+
+          {hasSplit && (
+            <button
+              type="button"
+              onClick={() => run(onCloseGroup)}
+            >
+              <span className="rs-context-icon-space" />
+
+              <span>Close Editor Group</span>
+            </button>
+          )}
+
+          <div className="rs-context-divider" />
+
+          {/* Save workspace */}
+
           <button
             type="button"
             onClick={() => run(onSave)}
           >
             <Save size={15} />
+
             <span>Save Workspace</span>
           </button>
         </>

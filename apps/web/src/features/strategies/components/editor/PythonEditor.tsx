@@ -43,6 +43,7 @@ export function PythonEditor({
       onChange={(value) => onChange(value ?? "")}
       onMount={onMount}
       saveViewState={false}
+      keepCurrentModel={true}
       beforeMount={(monaco) => {
         monaco.editor.defineTheme("quantdesk-research", {
           base: "vs-dark",
