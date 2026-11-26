@@ -1,3 +1,9 @@
+import {
+  resolveConfiguredShortcut,
+  getShortcutLabel,
+  isConfigurableAction,
+} from '../types/shortcutPreferences'
+
 
 import {
   Fragment,
@@ -135,6 +141,11 @@ export default function ResearchWorkbenchPage({
     setTheme,
     setEditorPreferences,
     resetEditorPreferences,
+    setShortcut,
+    resetShortcuts,
+    setFilesPreferences,
+    resetAllPreferences,
+    replacePreferences,
     preferencesSaveFailed,
   } = useResearchPreferences(ownerId)
 
@@ -143,6 +154,7 @@ export default function ResearchWorkbenchPage({
   const workspace = useResearchWorkspace(
     ownerId,
     project.id,
+    preferences.files,
   )
 
   const files = workspace.nodes.filter(isFile)
@@ -860,7 +872,22 @@ export default function ResearchWorkbenchPage({
 
   const availableCommands =
     [
-      ...workbenchCommands,
+      ...workbenchCommands.map((command) => {
+        if (
+          isConfigurableAction(command.id) &&
+          preferences.shortcuts[command.id]
+        ) {
+          return {
+            ...command,
+            shortcut: getShortcutLabel(
+              command.id,
+              preferences.shortcuts,
+            ),
+          }
+        }
+
+        return command
+      }),
       {
         id: 'settings' as const,
         label: 'Preferences: Open Settings',
@@ -1165,11 +1192,16 @@ export default function ResearchWorkbenchPage({
         return
       }
 
-      const action =
-        resolveWorkbenchShortcut(event)
+      const action = resolveConfiguredShortcut(
+        event,
+        preferences.shortcuts,
+      )
+
+      const legacyAction = resolveWorkbenchShortcut(event)
 
       const blocked =
-        shouldBlockBrowserShortcut(event)
+        shouldBlockBrowserShortcut(event) ||
+        (!action && Boolean(legacyAction))
 
       function consumeEvent() {
         event.preventDefault()
@@ -1180,6 +1212,16 @@ export default function ResearchWorkbenchPage({
       // Dismiss the editor context menu.
 
       if (settingsOpen) {
+        if (
+          event.target instanceof Element &&
+          event.target.closest(
+            '[data-rs-shortcut-recorder="true"]',
+          )
+        ) {
+          return
+        }
+
+
         if (action || blocked) {
           consumeEvent()
         }
@@ -1357,7 +1399,7 @@ export default function ResearchWorkbenchPage({
             onClick={() =>
               executeAction('commands')
             }
-            title="Command palette"
+            title={`Command palette (${getShortcutLabel('commands', preferences.shortcuts)})`}
             aria-label="Open command palette"
           >
             <Command size={16} />
@@ -1375,7 +1417,7 @@ export default function ResearchWorkbenchPage({
             onClick={() =>
               executeAction('save')
             }
-            title="Save workspace (Ctrl+S)"
+            title={`Save workspace (${getShortcutLabel('save', preferences.shortcuts)})`}
           >
             <Save size={15} />
 
@@ -1470,7 +1512,7 @@ export default function ResearchWorkbenchPage({
             onClick={() =>
               executeAction('focus')
             }
-            title="Toggle focus mode (Alt+Shift+Z)"
+            title={`Toggle focus mode (${getShortcutLabel('focus', preferences.shortcuts)})`}
             aria-pressed={focusMode}
           >
             {focusMode
@@ -1496,7 +1538,7 @@ export default function ResearchWorkbenchPage({
             onClick={() =>
               executeAction('sidebar')
             }
-            title="Toggle sidebar (Alt+B)"
+            title={`Toggle sidebar (${getShortcutLabel('sidebar', preferences.shortcuts)})`}
             aria-label="Toggle sidebar"
             aria-pressed={showSidebar}
           >
@@ -1515,7 +1557,7 @@ export default function ResearchWorkbenchPage({
             onClick={() =>
               executeAction('output')
             }
-            title="Toggle bottom panel (Alt+J)"
+            title={`Toggle bottom panel (${getShortcutLabel('output', preferences.shortcuts)})`}
             aria-label="Toggle bottom panel"
             aria-pressed={showOutput}
           >
@@ -1576,7 +1618,7 @@ export default function ResearchWorkbenchPage({
               onClick={() =>
                 selectActivity('search')
               }
-              title="Search workspace (Ctrl+Shift+F)"
+              title={`Search workspace (${getShortcutLabel('search', preferences.shortcuts)})`}
               aria-label="Search workspace"
               aria-pressed={
                 activity === 'search' &&
@@ -1602,7 +1644,7 @@ export default function ResearchWorkbenchPage({
               onClick={() =>
                 executeAction('terminal')
               }
-              title="Terminal (Alt+T)"
+              title={`Terminal (${getShortcutLabel('terminal', preferences.shortcuts)})`}
               aria-label="Terminal"
               aria-pressed={
                 showOutput &&
@@ -2180,7 +2222,7 @@ export default function ResearchWorkbenchPage({
             <button
               type="button"
               className="rs-cursor-position"
-              title="Go to Line (Alt+G)"
+              title={`Go to Line (${getShortcutLabel('go-to-line', preferences.shortcuts)})`}
               onClick={() =>
                 executeAction('go-to-line')
               }
@@ -2192,6 +2234,15 @@ export default function ResearchWorkbenchPage({
           )}
 
           {/* Editor metadata */}
+
+          {!preferences.files.enabled && (
+            <span
+              className="rs-focus-status"
+              title="Automatic workspace saving is disabled"
+            >
+              Autosave off
+            </span>
+          )}
 
           <span>
             {preferences.editor.insertSpaces
@@ -2432,6 +2483,11 @@ export default function ResearchWorkbenchPage({
           onThemeChange={setTheme}
           onEditorChange={setEditorPreferences}
           onResetEditor={resetEditorPreferences}
+          onShortcutChange={setShortcut}
+          onResetShortcuts={resetShortcuts}
+          onFilesChange={setFilesPreferences}
+          onImportPreferences={replacePreferences}
+          onResetAll={resetAllPreferences}
           onDismiss={() => setSettingsOpen(false)}
         />
       )}

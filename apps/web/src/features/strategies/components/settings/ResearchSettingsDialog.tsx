@@ -1,3 +1,23 @@
+import {
+  KeyboardShortcutsPanel,
+  hasShortcutSettingsMatches,
+} from './KeyboardShortcutsPanel'
+
+import {
+  FilesPreferencesPanel,
+  hasFilesSettingsMatches,
+} from './FilesPreferencesPanel'
+
+import {
+  AdvancedPreferencesPanel,
+  hasAdvancedSettingsMatches,
+} from './AdvancedPreferencesPanel'
+
+import type { ConfigurableAction } from '../../types/shortcutPreferences'
+import type { FilesPreferences } from '../../types/filesPreferences'
+
+import './advanced-preferences.css'
+
 
 import {
   useEffect,
@@ -33,6 +53,9 @@ import './editor-preferences.css'
 type Category =
   | 'appearance'
   | 'editor'
+  | 'shortcuts'
+  | 'files'
+  | 'advanced'
 
 type Props = {
   preferences: ResearchPreferences
@@ -48,6 +71,23 @@ type Props = {
 
   onResetEditor: () => void
 
+  onShortcutChange: (
+    action: ConfigurableAction,
+    binding: string | null,
+  ) => void
+
+  onResetShortcuts: () => void
+
+  onFilesChange: (
+    patch: Partial<FilesPreferences>,
+  ) => void
+
+  onImportPreferences: (
+    preferences: ResearchPreferences,
+  ) => void
+
+  onResetAll: () => void
+
   onDismiss: () => void
 }
 
@@ -57,6 +97,11 @@ export function ResearchSettingsDialog({
   onThemeChange,
   onEditorChange,
   onResetEditor,
+  onShortcutChange,
+  onResetShortcuts,
+  onFilesChange,
+  onImportPreferences,
+  onResetAll,
   onDismiss,
 }: Props) {
   const dialogRef =
@@ -114,6 +159,18 @@ export function ResearchSettingsDialog({
   const showEditor = searching
     ? hasEditorSettingsMatches(search)
     : category === 'editor'
+
+  const showShortcuts = searching
+    ? hasShortcutSettingsMatches(search, preferences.shortcuts)
+    : category === 'shortcuts'
+
+  const showFiles = searching
+    ? hasFilesSettingsMatches(search)
+    : category === 'files'
+
+  const showAdvanced = searching
+    ? hasAdvancedSettingsMatches(search)
+    : category === 'advanced'
 
   function selectCategory(
     next: Category,
@@ -256,6 +313,27 @@ export function ResearchSettingsDialog({
             >
               Text Editor
             </button>
+          
+            {([
+              ['shortcuts', 'Keyboard Shortcuts'],
+              ['files', 'Files & Autosave'],
+              ['advanced', 'Advanced'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={[
+                  'rs-settings-category-button',
+                  !searching && category === id
+                    ? 'rs-settings-category-active'
+                    : '',
+                ].join(' ')}
+                aria-pressed={!searching && category === id}
+                onClick={() => selectCategory(id)}
+              >
+                {label}
+              </button>
+            ))}
           </aside>
 
           {/* Settings content */}
@@ -403,7 +481,37 @@ export function ResearchSettingsDialog({
               />
             )}
 
-            {!showAppearance && !showEditor && (
+            {showShortcuts && (
+              <KeyboardShortcutsPanel
+                shortcuts={preferences.shortcuts}
+                query={search}
+                onChange={onShortcutChange}
+                onReset={onResetShortcuts}
+              />
+            )}
+
+            {showFiles && (
+              <FilesPreferencesPanel
+                preferences={preferences.files}
+                query={search}
+                onChange={onFilesChange}
+              />
+            )}
+
+            {showAdvanced && (
+              <AdvancedPreferencesPanel
+                preferences={preferences}
+                query={search}
+                onImport={onImportPreferences}
+                onReset={onResetAll}
+              />
+            )}
+
+            {!showAppearance &&
+              !showEditor &&
+              !showShortcuts &&
+              !showFiles &&
+              !showAdvanced && (
               <div
                 className="rs-settings-empty"
                 role="status"

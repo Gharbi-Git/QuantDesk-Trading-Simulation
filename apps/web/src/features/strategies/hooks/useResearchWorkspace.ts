@@ -14,6 +14,8 @@ import {
   validateName,
 } from '../types/workspace'
 import { moveWorkspaceNode } from '../types/workspaceMoves'
+import { defaultFilesPreferences } from '../types/filesPreferences'
+import type { FilesPreferences } from '../types/filesPreferences'
 
 import type {
   NodeKind,
@@ -67,6 +69,7 @@ function loadWorkspace(storageKey: string | null) {
 export function useResearchWorkspace(
   ownerId: string | null,
   projectId: string,
+  autosave: FilesPreferences = defaultFilesPreferences(),
 ) {
   const storageKey = ownerId
     ? workspaceKey(ownerId, projectId)
@@ -151,16 +154,18 @@ export function useResearchWorkspace(
   // Save shortly after the user stops editing.
 
   useEffect(() => {
+    if (!autosave.enabled) return
     if (!dirty || !storageKey) return
 
     const timeout = window.setTimeout(() => {
       save()
-    }, 700)
+    }, autosave.delayMs)
 
     return () => {
       window.clearTimeout(timeout)
     }
-  }, [dirty, save, storageKey])
+  }, [dirty, save,autosave.enabled,
+autosave.delayMs, storageKey])
 
   // Protect edits that have not yet been saved.
 

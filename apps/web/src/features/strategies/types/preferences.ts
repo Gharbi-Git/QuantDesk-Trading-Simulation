@@ -1,3 +1,13 @@
+import { normalizeShortcutOverrides } from './shortcutPreferences'
+import type { ShortcutOverrides } from './shortcutPreferences'
+
+import {
+  defaultFilesPreferences,
+  normalizeFilesPreferences,
+} from './filesPreferences'
+
+import type { FilesPreferences } from './filesPreferences'
+
 
 export type ResearchTheme =
   | 'graphite'
@@ -70,6 +80,8 @@ export type EditorPreferences = {
 export type ResearchPreferences = {
   theme: ResearchTheme
   editor: EditorPreferences
+  shortcuts: ShortcutOverrides
+  files: FilesPreferences
 }
 
 type StorageService = Pick<
@@ -146,6 +158,8 @@ export function defaultResearchPreferences():
   return {
     theme: 'graphite',
     editor: defaultEditorPreferences(),
+    shortcuts: {},
+    files: defaultFilesPreferences(),
   }
 }
 
@@ -318,9 +332,9 @@ export function normalizeResearchPreferences(
       ? raw.theme
       : 'graphite',
 
-    editor: normalizeEditorPreferences(
-      raw.editor,
-    ),
+    editor: normalizeEditorPreferences(raw.editor),
+    shortcuts: normalizeShortcutOverrides(raw.shortcuts),
+    files: normalizeFilesPreferences(raw.files),
   }
 }
 
