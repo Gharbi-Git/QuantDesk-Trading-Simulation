@@ -1,9 +1,15 @@
 
 import { createContext } from 'react'
 
+import {
+  defaultResearchPreferences,
+} from '../../types/preferences'
+
 import type {
-  ResearchTheme,
+  ResearchPreferences,
 } from '../../types/preferences'
 
 export const ResearchThemeContext =
-  createContext<ResearchTheme>('graphite')
+  createContext<ResearchPreferences>(
+    defaultResearchPreferences(),
+  )

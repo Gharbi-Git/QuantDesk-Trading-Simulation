@@ -133,6 +133,8 @@ export default function ResearchWorkbenchPage({
   const {
     preferences,
     setTheme,
+    setEditorPreferences,
+    resetEditorPreferences,
     preferencesSaveFailed,
   } = useResearchPreferences(ownerId)
 
@@ -1286,7 +1288,7 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   return (
-    <ResearchThemeContext.Provider value={preferences.theme}>
+    <ResearchThemeContext.Provider value={preferences}>
     <div
       className="research-studio"
       data-research-theme={preferences.theme}
@@ -2191,7 +2193,11 @@ export default function ResearchWorkbenchPage({
 
           {/* Editor metadata */}
 
-          <span>Spaces: 4</span>
+          <span>
+            {preferences.editor.insertSpaces
+              ? `Spaces: ${preferences.editor.tabSize}`
+              : `Tab Size: ${preferences.editor.tabSize}`}
+          </span>
 
           <span>UTF-8</span>
 
@@ -2424,6 +2430,8 @@ export default function ResearchWorkbenchPage({
           preferences={preferences}
           saveFailed={preferencesSaveFailed}
           onThemeChange={setTheme}
+          onEditorChange={setEditorPreferences}
+          onResetEditor={resetEditorPreferences}
           onDismiss={() => setSettingsOpen(false)}
         />
       )}

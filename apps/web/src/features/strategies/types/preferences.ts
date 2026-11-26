@@ -5,8 +5,71 @@ export type ResearchTheme =
   | 'light'
   | 'high-contrast'
 
+export const FONT_FAMILIES = [
+  'Cascadia Code',
+  'Consolas',
+  'JetBrains Mono',
+  'Fira Code',
+  'Courier New',
+] as const
+
+export const CURSOR_STYLES = [
+  'line',
+  'block',
+  'underline',
+] as const
+
+export const CURSOR_BLINKING = [
+  'blink',
+  'smooth',
+  'phase',
+  'expand',
+  'solid',
+] as const
+
+export const WHITESPACE_MODES = [
+  'none',
+  'boundary',
+  'selection',
+  'trailing',
+  'all',
+] as const
+
+export const AUTO_INDENT_MODES = [
+  'none',
+  'keep',
+  'brackets',
+  'advanced',
+  'full',
+] as const
+
+export const TAB_SIZES = [2, 4, 8] as const
+
+export type EditorPreferences = {
+  fontFamily: typeof FONT_FAMILIES[number]
+  fontSize: number
+  lineHeight: number
+  fontLigatures: boolean
+
+  minimap: boolean
+  lineNumbers: boolean
+  wordWrap: boolean
+
+  tabSize: typeof TAB_SIZES[number]
+  insertSpaces: boolean
+  autoIndent: typeof AUTO_INDENT_MODES[number]
+
+  cursorStyle: typeof CURSOR_STYLES[number]
+  cursorBlinking: typeof CURSOR_BLINKING[number]
+
+  renderWhitespace: typeof WHITESPACE_MODES[number]
+  indentationGuides: boolean
+  bracketPairColorization: boolean
+}
+
 export type ResearchPreferences = {
   theme: ResearchTheme
+  editor: EditorPreferences
 }
 
 type StorageService = Pick<
@@ -53,11 +116,88 @@ export const RESEARCH_THEMES = [
   },
 ] as const
 
+export function defaultEditorPreferences():
+  EditorPreferences {
+  return {
+    fontFamily: 'Cascadia Code',
+    fontSize: 14,
+    lineHeight: 23,
+    fontLigatures: false,
+
+    minimap: false,
+    lineNumbers: true,
+    wordWrap: false,
+
+    tabSize: 4,
+    insertSpaces: true,
+    autoIndent: 'full',
+
+    cursorStyle: 'line',
+    cursorBlinking: 'blink',
+
+    renderWhitespace: 'none',
+    indentationGuides: true,
+    bracketPairColorization: true,
+  }
+}
+
 export function defaultResearchPreferences():
   ResearchPreferences {
   return {
     theme: 'graphite',
+    editor: defaultEditorPreferences(),
   }
+}
+
+function asRecord(
+  value: unknown,
+): Record<string, unknown> {
+  return value &&
+    typeof value === 'object' &&
+    !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+}
+
+function booleanValue(
+  value: unknown,
+  fallback: boolean,
+): boolean {
+  return typeof value === 'boolean'
+    ? value
+    : fallback
+}
+
+function integerValue(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  fallback: number,
+): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value)
+  ) {
+    return fallback
+  }
+
+  return Math.min(
+    maximum,
+    Math.max(
+      minimum,
+      Math.round(value),
+    ),
+  )
+}
+
+function enumValue<T extends string | number>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  return allowed.includes(value as T)
+    ? value as T
+    : fallback
 }
 
 export function isResearchTheme(
@@ -68,24 +208,134 @@ export function isResearchTheme(
   )
 }
 
+export function normalizeEditorPreferences(
+  value: unknown,
+): EditorPreferences {
+  const raw = asRecord(value)
+  const defaults = defaultEditorPreferences()
+
+  const fontSize = integerValue(
+    raw.fontSize,
+    10,
+    28,
+    defaults.fontSize,
+  )
+
+  const lineHeight = Math.max(
+    fontSize + 2,
+    integerValue(
+      raw.lineHeight,
+      16,
+      48,
+      defaults.lineHeight,
+    ),
+  )
+
+  return {
+    fontFamily: enumValue(
+      raw.fontFamily,
+      FONT_FAMILIES,
+      defaults.fontFamily,
+    ),
+
+    fontSize,
+    lineHeight,
+
+    fontLigatures: booleanValue(
+      raw.fontLigatures,
+      defaults.fontLigatures,
+    ),
+
+    minimap: booleanValue(
+      raw.minimap,
+      defaults.minimap,
+    ),
+
+    lineNumbers: booleanValue(
+      raw.lineNumbers,
+      defaults.lineNumbers,
+    ),
+
+    wordWrap: booleanValue(
+      raw.wordWrap,
+      defaults.wordWrap,
+    ),
+
+    tabSize: enumValue(
+      raw.tabSize,
+      TAB_SIZES,
+      defaults.tabSize,
+    ),
+
+    insertSpaces: booleanValue(
+      raw.insertSpaces,
+      defaults.insertSpaces,
+    ),
+
+    autoIndent: enumValue(
+      raw.autoIndent,
+      AUTO_INDENT_MODES,
+      defaults.autoIndent,
+    ),
+
+    cursorStyle: enumValue(
+      raw.cursorStyle,
+      CURSOR_STYLES,
+      defaults.cursorStyle,
+    ),
+
+    cursorBlinking: enumValue(
+      raw.cursorBlinking,
+      CURSOR_BLINKING,
+      defaults.cursorBlinking,
+    ),
+
+    renderWhitespace: enumValue(
+      raw.renderWhitespace,
+      WHITESPACE_MODES,
+      defaults.renderWhitespace,
+    ),
+
+    indentationGuides: booleanValue(
+      raw.indentationGuides,
+      defaults.indentationGuides,
+    ),
+
+    bracketPairColorization: booleanValue(
+      raw.bracketPairColorization,
+      defaults.bracketPairColorization,
+    ),
+  }
+}
+
 export function normalizeResearchPreferences(
   value: unknown,
 ): ResearchPreferences {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value)
-  ) {
-    return defaultResearchPreferences()
-  }
-
-  const raw = value as Record<string, unknown>
+  const raw = asRecord(value)
 
   return {
     theme: isResearchTheme(raw.theme)
       ? raw.theme
       : 'graphite',
+
+    editor: normalizeEditorPreferences(
+      raw.editor,
+    ),
   }
+}
+
+export function mergeEditorPreferences(
+  current: ResearchPreferences,
+  patch: Partial<EditorPreferences>,
+): ResearchPreferences {
+  return normalizeResearchPreferences({
+    ...current,
+
+    editor: {
+      ...current.editor,
+      ...patch,
+    },
+  })
 }
 
 export function preferencesKey(
@@ -161,4 +411,10 @@ export function resolveMonacoTheme(
     case 'high-contrast':
       return 'hc-black'
   }
+}
+
+export function resolveEditorFont(
+  family: EditorPreferences['fontFamily'],
+): string {
+  return `"${family}", "Cascadia Code", Consolas, monospace`
 }

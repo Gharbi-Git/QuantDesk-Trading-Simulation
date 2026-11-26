@@ -16,16 +16,38 @@ import {
 } from '../../types/preferences'
 
 import type {
+  EditorPreferences,
   ResearchPreferences,
   ResearchTheme,
 } from '../../types/preferences'
 
+import {
+  EditorPreferencesPanel,
+  hasEditorSettingsMatches,
+  matchesSettingsSearch,
+} from './EditorPreferencesPanel'
+
 import './research-settings.css'
+import './editor-preferences.css'
+
+type Category =
+  | 'appearance'
+  | 'editor'
 
 type Props = {
   preferences: ResearchPreferences
   saveFailed: boolean
-  onThemeChange: (theme: ResearchTheme) => void
+
+  onThemeChange: (
+    theme: ResearchTheme,
+  ) => void
+
+  onEditorChange: (
+    patch: Partial<EditorPreferences>,
+  ) => void
+
+  onResetEditor: () => void
+
   onDismiss: () => void
 }
 
@@ -33,6 +55,8 @@ export function ResearchSettingsDialog({
   preferences,
   saveFailed,
   onThemeChange,
+  onEditorChange,
+  onResetEditor,
   onDismiss,
 }: Props) {
   const dialogRef =
@@ -44,10 +68,11 @@ export function ResearchSettingsDialog({
   const titleId = useId()
   const radioName = useId()
 
-  const [query, setQuery] = useState('')
+  const [query, setQuery] =
+    useState('')
 
-  // Native modal dialog:
-  // keyboard focus remains inside settings.
+  const [category, setCategory] =
+    useState<Category>('appearance')
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -67,31 +92,35 @@ export function ResearchSettingsDialog({
     }
   }, [])
 
-  const search =
-    query.trim().toLowerCase()
+  const search = query.trim()
 
-  const keywords = search
-    .split(/\s+/)
-    .filter(Boolean)
+  const searching =
+    search.length > 0
 
   const visibleThemes =
-    RESEARCH_THEMES.filter((theme) => {
-      const searchable = [
-        'appearance',
-        'color theme',
-        'editor',
-        'workbench',
+    RESEARCH_THEMES.filter((theme) =>
+      matchesSettingsSearch(
+        search,
+        'appearance color theme',
         theme.label,
         theme.description,
-      ]
-        .join(' ')
-        .toLowerCase()
+      ),
+    )
 
-      return keywords.every(
-        (keyword) =>
-          searchable.includes(keyword),
-      )
-    })
+  const showAppearance = searching
+    ? visibleThemes.length > 0
+    : category === 'appearance'
+
+  const showEditor = searching
+    ? hasEditorSettingsMatches(search)
+    : category === 'editor'
+
+  function selectCategory(
+    next: Category,
+  ) {
+    setCategory(next)
+    setQuery('')
+  }
 
   return (
     <dialog
@@ -113,7 +142,7 @@ export function ResearchSettingsDialog({
     >
       <div className="rs-settings-shell">
 
-        {/* Settings header */}
+        {/* Header */}
 
         <header className="rs-settings-header">
           <div>
@@ -137,7 +166,7 @@ export function ResearchSettingsDialog({
           </button>
         </header>
 
-        {/* Search settings */}
+        {/* Global settings search */}
 
         <div className="rs-settings-search">
           <Search
@@ -174,9 +203,9 @@ export function ResearchSettingsDialog({
           )}
         </div>
 
-        {/* Settings navigation and content */}
-
         <div className="rs-settings-body">
+
+          {/* Categories */}
 
           <aside
             className="rs-settings-navigation"
@@ -186,142 +215,195 @@ export function ResearchSettingsDialog({
               User
             </div>
 
-            <div className="rs-settings-category">
+            <button
+              type="button"
+              className={[
+                'rs-settings-category-button',
+
+                !searching &&
+                category === 'appearance'
+                  ? 'rs-settings-category-active'
+                  : '',
+              ].join(' ')}
+              aria-pressed={
+                !searching &&
+                category === 'appearance'
+              }
+              onClick={() =>
+                selectCategory('appearance')
+              }
+            >
               Appearance
-            </div>
+            </button>
+
+            <button
+              type="button"
+              className={[
+                'rs-settings-category-button',
+
+                !searching &&
+                category === 'editor'
+                  ? 'rs-settings-category-active'
+                  : '',
+              ].join(' ')}
+              aria-pressed={
+                !searching &&
+                category === 'editor'
+              }
+              onClick={() =>
+                selectCategory('editor')
+              }
+            >
+              Text Editor
+            </button>
           </aside>
+
+          {/* Settings content */}
 
           <section className="rs-settings-content">
 
-            <h2>Appearance</h2>
+            {showAppearance && (
+              <section className="rs-appearance-preferences">
 
-            {visibleThemes.length > 0 ? (
-              <fieldset className="rs-theme-fieldset">
+                <h2>Appearance</h2>
 
-                <legend>Color Theme</legend>
+                <fieldset className="rs-theme-fieldset">
 
-                <p className="rs-settings-description">
-                  Select the appearance of the
-                  workbench and code editors.
-                  Changes are applied immediately.
-                </p>
+                  <legend>Color Theme</legend>
 
-                <div className="rs-theme-grid">
-                  {visibleThemes.map((theme) => (
-                    <label
-                      key={theme.id}
-                      className={[
-                        'rs-theme-option',
+                  <p className="rs-settings-description">
+                    Select the appearance of the
+                    workbench and code editors.
+                    Changes are applied immediately.
+                  </p>
 
-                        preferences.theme === theme.id
-                          ? 'rs-theme-option-selected'
-                          : '',
-                      ].join(' ')}
-                    >
-                      {/* Theme preview */}
+                  <div className="rs-theme-grid">
+                    {visibleThemes.map((theme) => (
+                      <label
+                        key={theme.id}
+                        className={[
+                          'rs-theme-option',
 
-                      <div
-                        className="rs-theme-preview"
-                        aria-hidden="true"
-                        style={{
-                          backgroundColor:
-                            theme.background,
-
-                          color:
-                            theme.foreground,
-                        }}
+                          preferences.theme === theme.id
+                            ? 'rs-theme-option-selected'
+                            : '',
+                        ].join(' ')}
                       >
+
                         <div
-                          className="rs-theme-preview-toolbar"
+                          className="rs-theme-preview"
+                          aria-hidden="true"
                           style={{
                             backgroundColor:
-                              theme.panel,
+                              theme.background,
+
+                            color:
+                              theme.foreground,
                           }}
-                        />
-
-                        <div className="rs-theme-preview-body">
-
+                        >
                           <div
-                            className="rs-theme-preview-sidebar"
+                            className="rs-theme-preview-toolbar"
                             style={{
                               backgroundColor:
                                 theme.panel,
                             }}
-                          >
-                            <span>main.py</span>
-                            <span>signals.py</span>
-                            <span>README.md</span>
-                          </div>
+                          />
 
-                          <div className="rs-theme-preview-editor">
+                          <div className="rs-theme-preview-body">
 
-                            <span
+                            <div
+                              className="rs-theme-preview-sidebar"
                               style={{
-                                color: theme.accent,
+                                backgroundColor:
+                                  theme.panel,
                               }}
                             >
-                              import numpy as np
-                            </span>
+                              <span>main.py</span>
+                              <span>signals.py</span>
+                              <span>README.md</span>
+                            </div>
 
-                            <span>&nbsp;</span>
+                            <div className="rs-theme-preview-editor">
 
-                            <span
-                              style={{
-                                color: theme.accent,
-                              }}
-                            >
-                              def signal(prices):
-                            </span>
+                              <span
+                                style={{
+                                  color: theme.accent,
+                                }}
+                              >
+                                import numpy as np
+                              </span>
 
-                            <span>
-                              &nbsp;&nbsp;return prices.mean()
-                            </span>
+                              <span>&nbsp;</span>
 
+                              <span
+                                style={{
+                                  color: theme.accent,
+                                }}
+                              >
+                                def signal(prices):
+                              </span>
+
+                              <span>
+                                &nbsp;&nbsp;return prices.mean()
+                              </span>
+
+                            </div>
                           </div>
+
+                          <div
+                            className="rs-theme-preview-footer"
+                            style={{
+                              backgroundColor:
+                                theme.panel,
+                            }}
+                          />
                         </div>
 
-                        <div
-                          className="rs-theme-preview-footer"
-                          style={{
-                            backgroundColor:
-                              theme.panel,
-                          }}
-                        />
-                      </div>
+                        <div className="rs-theme-option-label">
 
-                      {/* Accessible theme selector */}
+                          <input
+                            type="radio"
+                            name={radioName}
+                            value={theme.id}
+                            checked={
+                              preferences.theme === theme.id
+                            }
+                            onChange={() =>
+                              onThemeChange(theme.id)
+                            }
+                          />
 
-                      <div className="rs-theme-option-label">
+                          <span>
+                            {theme.label}
+                          </span>
 
-                        <input
-                          type="radio"
-                          name={radioName}
-                          value={theme.id}
-                          checked={
-                            preferences.theme ===
-                            theme.id
-                          }
-                          onChange={() =>
-                            onThemeChange(theme.id)
-                          }
-                        />
+                        </div>
 
-                        <span>
-                          {theme.label}
+                        <span className="rs-theme-option-description">
+                          {theme.description}
                         </span>
 
-                      </div>
+                      </label>
+                    ))}
+                  </div>
 
-                      <span className="rs-theme-option-description">
-                        {theme.description}
-                      </span>
+                </fieldset>
 
-                    </label>
-                  ))}
-                </div>
+              </section>
+            )}
 
-              </fieldset>
-            ) : (
+            {showEditor && (
+              <EditorPreferencesPanel
+                preferences={
+                  preferences.editor
+                }
+                query={search}
+                onChange={onEditorChange}
+                onReset={onResetEditor}
+              />
+            )}
+
+            {!showAppearance && !showEditor && (
               <div
                 className="rs-settings-empty"
                 role="status"
@@ -331,7 +413,6 @@ export function ResearchSettingsDialog({
             )}
 
           </section>
-
         </div>
 
         {/* Persistence feedback */}
