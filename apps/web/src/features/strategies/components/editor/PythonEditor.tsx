@@ -1,4 +1,5 @@
-import Editor, { loader } from "@monaco-editor/react";
+import { loader } from '@monaco-editor/react'
+import { ThemedMonacoEditor as Editor } from '../settings/ThemedMonacoEditor'
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import type { OnMount } from "@monaco-editor/react";

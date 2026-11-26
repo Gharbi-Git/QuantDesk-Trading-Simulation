@@ -105,6 +105,12 @@ import './research-studio.css'
 import '../components/workbench/advanced-editor.css'
 import '../components/groups/editor-groups.css'
 
+import { Settings as SettingsIcon } from 'lucide-react'
+import { useResearchPreferences } from '../hooks/useResearchPreferences'
+import { ResearchThemeContext } from '../components/settings/ResearchThemeContext'
+import { ResearchSettingsDialog } from '../components/settings/ResearchSettingsDialog'
+import '../components/settings/research-themes.css'
+
 type Activity = 'explorer' | 'search'
 
 type BottomPanel = 'output' | 'terminal'
@@ -124,6 +130,14 @@ export default function ResearchWorkbenchPage({
   project,
   onExit,
 }: Props) {
+  const {
+    preferences,
+    setTheme,
+    preferencesSaveFailed,
+  } = useResearchPreferences(ownerId)
+
+  const [settingsOpen, setSettingsOpen] = useState(false)
+
   const workspace = useResearchWorkspace(
     ownerId,
     project.id,
@@ -843,7 +857,14 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   const availableCommands =
-    workbenchCommands.filter((command) => {
+    [
+      ...workbenchCommands,
+      {
+        id: 'settings' as const,
+        label: 'Preferences: Open Settings',
+        detail: 'Configure the Research Studio appearance',
+      },
+    ].filter((command) => {
       switch (command.id) {
         case 'close-tab':
         case 'go-to-line':
@@ -913,9 +934,17 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   function executeAction(
-    action: WorkbenchAction,
+    action: WorkbenchAction | 'settings',
   ) {
     switch (action) {
+      case 'settings':
+        setPaletteMode(null)
+        setTabMenu(null)
+        setGoToLineOpen(false)
+        pendingFocus.current = null
+        setSettingsOpen(true)
+        break
+
       case 'commands':
         setTabMenu(null)
         setGoToLineOpen(false)
@@ -1148,6 +1177,14 @@ export default function ResearchWorkbenchPage({
 
       // Dismiss the editor context menu.
 
+      if (settingsOpen) {
+        if (action || blocked) {
+          consumeEvent()
+        }
+
+        return
+      }
+
       if (
         tabMenu &&
         event.key === 'Escape'
@@ -1249,8 +1286,10 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   return (
+    <ResearchThemeContext.Provider value={preferences.theme}>
     <div
       className="research-studio"
+      data-research-theme={preferences.theme}
       data-gramm="false"
       data-gramm_editor="false"
       data-enable-grammarly="false"
@@ -1574,6 +1613,15 @@ export default function ResearchWorkbenchPage({
               />
             </button>
 
+          <button
+              type="button"
+              className="rs-activity-button rs-settings-activity"
+              title="Settings"
+              aria-label="Open settings"
+              onClick={() => executeAction('settings')}
+            >
+              <SettingsIcon size={23} strokeWidth={1.5} />
+            </button>
           </nav>
         )}
 
@@ -2370,6 +2418,17 @@ export default function ResearchWorkbenchPage({
           />
         )}
 
+
+      {settingsOpen && (
+        <ResearchSettingsDialog
+          preferences={preferences}
+          saveFailed={preferencesSaveFailed}
+          onThemeChange={setTheme}
+          onDismiss={() => setSettingsOpen(false)}
+        />
+      )}
+
     </div>
+    </ResearchThemeContext.Provider>
   )
 }

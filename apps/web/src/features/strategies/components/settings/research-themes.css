@@ -1,0 +1,356 @@
+
+/*
+ * QuantDesk Research Studio theme engine.
+ *
+ * Graphite remains defined in research-studio.css.
+ * All additional themes are scoped to the workbench.
+ */
+
+/* Dark */
+
+.research-studio[data-research-theme="dark"] {
+  --rs-background: #111317;
+  --rs-panel: #191c21;
+  --rs-toolbar: #20242a;
+  --rs-border: #343a43;
+
+  --rs-text: #e1e4e8;
+  --rs-muted: #a1a9b5;
+
+  --rs-accent: #81b2e0;
+  --rs-hover: #282e36;
+  --rs-selection: #303e4e;
+
+  --rs-danger: #ef8585;
+  --rs-success: #81c99b;
+
+  color-scheme: dark;
+}
+
+/* Light */
+
+.research-studio[data-research-theme="light"] {
+  --rs-background: #ffffff;
+  --rs-panel: #f4f5f7;
+  --rs-toolbar: #e9ecf0;
+  --rs-border: #cbd1d9;
+
+  --rs-text: #26313d;
+  --rs-muted: #596572;
+
+  --rs-accent: #315b92;
+  --rs-hover: #e0e5eb;
+  --rs-selection: #d7e3f2;
+
+  --rs-danger: #a12626;
+  --rs-success: #237344;
+
+  color-scheme: light;
+}
+
+/* High contrast */
+
+.research-studio[data-research-theme="high-contrast"] {
+  --rs-background: #000000;
+  --rs-panel: #111111;
+  --rs-toolbar: #1b1b1b;
+  --rs-border: #a6a6a6;
+
+  --rs-text: #ffffff;
+  --rs-muted: #dedede;
+
+  --rs-accent: #ffff00;
+  --rs-hover: #303030;
+  --rs-selection: #383838;
+
+  --rs-danger: #ff9292;
+  --rs-success: #8bffaf;
+
+  color-scheme: dark;
+}
+
+/*
+ * Apply theme tokens to existing workbench
+ * surfaces without changing their dimensions.
+ */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) {
+  background: var(--rs-background);
+  color: var(--rs-text);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-titlebar,
+  .rs-toolbar,
+  .rs-activity-bar,
+  .rs-statusbar,
+  .rs-tabs,
+  .rs-group-tabbar,
+  .rs-breadcrumb,
+  .rs-output-header
+) {
+  background: var(--rs-toolbar);
+  color: var(--rs-text);
+  border-color: var(--rs-border);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-explorer,
+  .rs-workspace-explorer,
+  .rs-search-panel,
+  .rs-output,
+  .rs-output-content,
+  .rs-terminal-content
+) {
+  background: var(--rs-panel);
+  color: var(--rs-text);
+  border-color: var(--rs-border);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-editor-area,
+  .rs-editor-group,
+  .rs-empty-editor
+) {
+  background: var(--rs-background);
+  color: var(--rs-text);
+  border-color: var(--rs-border);
+}
+
+/* Tabs */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) .rs-tab {
+  background: var(--rs-toolbar);
+  color: var(--rs-muted);
+  border-color: var(--rs-border);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) .rs-tab-active {
+  background: var(--rs-background);
+  color: var(--rs-text);
+  box-shadow: inset 0 2px 0 var(--rs-accent);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tab-name,
+  .rs-tab-filename
+) {
+  color: inherit;
+}
+
+/* Explorer rows */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tree-row,
+  .rs-tree-root
+) {
+  color: var(--rs-text);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tree-active,
+  .rs-tree-selected,
+  .rs-activity-active,
+  .rs-selected
+) {
+  background: var(--rs-selection);
+  color: var(--rs-text);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tree-row:hover,
+  .rs-tree-root:hover,
+  .rs-tool-button:hover:not(:disabled),
+  .rs-icon-button:hover:not(:disabled),
+  .rs-search-line:hover,
+  .rs-search-file:hover
+) {
+  background: var(--rs-hover);
+  color: var(--rs-text);
+}
+
+/* Drag-and-drop destinations */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tree-row.rs-tree-drop-target,
+  .rs-tree-root.rs-tree-drop-target
+) {
+  background: var(--rs-selection);
+  outline-color: var(--rs-accent);
+  color: var(--rs-text);
+}
+
+/* Muted labels and secondary text */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-environment,
+  .rs-output-muted,
+  .rs-group-number,
+  .rs-line-number,
+  .rs-search-message,
+  .rs-search-count,
+  .rs-title-end,
+  .rs-tab-close,
+  .rs-group-close,
+  .rs-focus-status
+) {
+  color: var(--rs-muted);
+}
+
+/* Workbench controls, excluding Monaco internals */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tool-button,
+  .rs-icon-button,
+  .rs-activity-button,
+  .rs-back-button,
+  .rs-cursor-position,
+  .rs-bottom-tabs button
+) {
+  color: var(--rs-text);
+  border-color: var(--rs-border);
+}
+
+/* Menus and dialogs */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-context-menu,
+  .rs-editor-context-menu,
+  .rs-goto-dialog,
+  dialog:not(.rs-settings-dialog)
+) {
+  background: var(--rs-panel);
+  color: var(--rs-text);
+  border-color: var(--rs-border);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-context-menu,
+  .rs-editor-context-menu,
+  dialog:not(.rs-settings-dialog)
+) button {
+  color: var(--rs-text);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-context-menu,
+  .rs-editor-context-menu
+) button:hover:not(:disabled) {
+  background: var(--rs-hover);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) .rs-context-divider {
+  background: var(--rs-border);
+  border-color: var(--rs-border);
+}
+
+/* Non-Monaco input fields */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tree-draft input,
+  .rs-search-input input,
+  .rs-tab-create-form input,
+  dialog:not(.rs-settings-dialog) input
+) {
+  background: var(--rs-background);
+  color: var(--rs-text);
+  border-color: var(--rs-border);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tree-draft input,
+  .rs-search-input input,
+  .rs-tab-create-form input,
+  dialog:not(.rs-settings-dialog) input
+)::placeholder {
+  color: var(--rs-muted);
+}
+
+/* File icons and semantic feedback */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-python-icon,
+  .rs-tab-pin-icon
+) {
+  color: var(--rs-accent);
+}
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-save-error,
+  .rs-tree-error,
+  .rs-tab-create-error
+) {
+  color: var(--rs-danger);
+}
+
+/* High-contrast focus visibility */
+
+.research-studio[data-research-theme="high-contrast"]
+:is(
+  .rs-activity-button,
+  .rs-tool-button,
+  .rs-icon-button,
+  .rs-tab-name,
+  .rs-tab-close,
+  .rs-tree-row,
+  .rs-tree-root,
+  .rs-settings-close,
+  .rs-settings-search input
+):focus-visible {
+  outline: 2px solid var(--rs-accent);
+  outline-offset: -2px;
+}
+
+/* Disabled controls must remain distinguishable */
+
+.research-studio[data-research-theme]:not(
+  [data-research-theme="graphite"]
+) :is(
+  .rs-tool-button,
+  .rs-editor-context-menu button,
+  .rs-context-menu button
+):disabled {
+  opacity: 0.5;
+}
