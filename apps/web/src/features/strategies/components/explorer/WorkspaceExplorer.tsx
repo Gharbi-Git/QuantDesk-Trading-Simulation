@@ -1,9 +1,4 @@
-
-import {
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useEffect, useRef, useState } from "react";
 
 import type {
   Dispatch,
@@ -11,7 +6,8 @@ import type {
   FormEvent,
   MouseEvent,
   SetStateAction,
-} from 'react'
+} from "react";
+import { confirmResearchAction } from "../feedback/researchDialogs";
 
 import {
   ChevronDown,
@@ -22,71 +18,58 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-} from 'lucide-react'
+} from "lucide-react";
 
-import {
-  getChildren,
-  getNodePath,
-  getSubtreeIds,
-} from '../../types/workspace'
+import { getChildren, getNodePath, getSubtreeIds } from "../../types/workspace";
 
-import {
-  validateWorkspaceMove,
-} from '../../types/workspaceMoves'
+import { validateWorkspaceMove } from "../../types/workspaceMoves";
 
-import type {
-  NodeKind,
-  WorkspaceNode,
-} from '../../types/workspace'
+import type { NodeKind, WorkspaceNode } from "../../types/workspace";
 
-import type {
-  ResearchWorkspace,
-} from '../../hooks/useResearchWorkspace'
+import type { ResearchWorkspace } from "../../hooks/useResearchWorkspace";
 
-import './workspace-explorer.css'
-import './workspace-drag-drop.css'
+import "./workspace-explorer.css";
+import "./workspace-drag-drop.css";
 
 type Props = {
-  projectName: string
-  workspace: ResearchWorkspace
-  activeFileId: string | null
-  expanded: Set<string>
-  setExpanded: Dispatch<SetStateAction<Set<string>>>
-  rootExpanded: boolean
-  setRootExpanded: Dispatch<SetStateAction<boolean>>
-  onOpen: (id: string) => void
-  onDelete: (id: string) => void
-}
+  projectName: string;
+  workspace: ResearchWorkspace;
+  activeFileId: string | null;
+  expanded: Set<string>;
+  setExpanded: Dispatch<SetStateAction<Set<string>>>;
+  rootExpanded: boolean;
+  setRootExpanded: Dispatch<SetStateAction<boolean>>;
+  onOpen: (id: string) => void;
+  onDelete: (id: string) => void;
+};
 
 type Draft =
   | {
-      mode: 'create'
-      kind: NodeKind
-      parentId: string | null
+      mode: "create";
+      kind: NodeKind;
+      parentId: string | null;
     }
   | {
-      mode: 'rename'
-      id: string
-    }
+      mode: "rename";
+      id: string;
+    };
 
 type ContextMenu = {
-  id: string | null
-  x: number
-  y: number
-}
+  id: string | null;
+  x: number;
+  y: number;
+};
 
 type DropTarget = {
-  parentId: string | null
-}
+  parentId: string | null;
+};
 
-export function WorkspaceFileIcon({
-  name,
-}: {
-  name: string
-}) {
-  return name.toLowerCase().endsWith('.py')
-    ? <FileCode2 size={16} className="rs-python-icon" />
-    : <FileText size={16} className="rs-document-icon" />
+export function WorkspaceFileIcon({ name }: { name: string }) {
+  return name.toLowerCase().endsWith(".py") ? (
+    <FileCode2 size={16} className="rs-python-icon" />
+  ) : (
+    <FileText size={16} className="rs-document-icon" />
+  );
 }
 
 export function WorkspaceExplorer({
@@ -100,369 +83,313 @@ export function WorkspaceExplorer({
   onOpen,
   onDelete,
 }: Props) {
-  const { nodes } = workspace
+  const { nodes } = workspace;
 
-  const [selectedId, setSelectedId] =
-    useState<string | null>(activeFileId)
+  const [selectedId, setSelectedId] = useState<string | null>(activeFileId);
 
-  const [draft, setDraft] =
-    useState<Draft | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null);
 
-  const [name, setName] = useState('')
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  const [menu, setMenu] =
-    useState<ContextMenu | null>(null)
+  const [menu, setMenu] = useState<ContextMenu | null>(null);
 
-  const menuRef =
-    useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const draftInputRef =
-    useRef<HTMLInputElement>(null)
+  const draftInputRef = useRef<HTMLInputElement>(null);
 
-  const submittingRef = useRef(false)
+  const submittingRef = useRef(false);
 
   // Explorer drag-and-drop state
 
-  const dragSourceRef =
-    useRef<string | null>(null)
+  const dragSourceRef = useRef<string | null>(null);
 
-  const [draggedNodeId, setDraggedNodeId] =
-    useState<string | null>(null)
+  const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
 
-  const [dropTarget, setDropTarget] =
-    useState<DropTarget | null>(null)
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
 
   // Focus filename inputs once when opened.
 
   useEffect(() => {
-    if (!draft) return
+    if (!draft) return;
 
-    const input = draftInputRef.current
+    const input = draftInputRef.current;
 
-    if (!input) return
+    if (!input) return;
 
-    input.focus()
+    input.focus();
 
-    if (draft.mode === 'rename') {
-      input.select()
+    if (draft.mode === "rename") {
+      input.select();
     }
-  }, [draft])
+  }, [draft]);
 
   // Synchronize selection with the active editor.
 
   useEffect(() => {
-    setSelectedId(activeFileId)
-  }, [activeFileId])
+    setSelectedId(activeFileId);
+  }, [activeFileId]);
 
   // Context menu lifecycle.
 
   useEffect(() => {
-    if (!menu) return
+    if (!menu) return;
 
-    menuRef.current
-      ?.querySelector('button')
-      ?.focus()
+    menuRef.current?.querySelector("button")?.focus();
 
     function outside(event: PointerEvent) {
       if (
         event.target instanceof Node &&
         !menuRef.current?.contains(event.target)
       ) {
-        setMenu(null)
+        setMenu(null);
       }
     }
 
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setMenu(null)
+      if (event.key === "Escape") {
+        setMenu(null);
       }
     }
 
-    window.addEventListener(
-      'pointerdown',
-      outside,
-    )
+    window.addEventListener("pointerdown", outside);
 
-    window.addEventListener(
-      'keydown',
-      escape,
-    )
+    window.addEventListener("keydown", escape);
 
     return () => {
-      window.removeEventListener(
-        'pointerdown',
-        outside,
-      )
+      window.removeEventListener("pointerdown", outside);
 
-      window.removeEventListener(
-        'keydown',
-        escape,
-      )
-    }
-  }, [menu])
+      window.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
 
   // Folder expansion.
 
   function expandFolder(id: string) {
     setExpanded((previous) => {
-      const next = new Set(previous)
-      next.add(id)
-      return next
-    })
+      const next = new Set(previous);
+      next.add(id);
+      return next;
+    });
   }
 
   function toggleFolder(id: string) {
     setExpanded((previous) => {
-      const next = new Set(previous)
+      const next = new Set(previous);
 
       if (next.has(id)) {
-        next.delete(id)
+        next.delete(id);
       } else {
-        next.add(id)
+        next.add(id);
       }
 
-      return next
-    })
+      return next;
+    });
   }
 
   function selectedParent(): string | null {
-    const selected = nodes.find(
-      (node) => node.id === selectedId,
-    )
+    const selected = nodes.find((node) => node.id === selectedId);
 
-    if (!selected) return null
+    if (!selected) return null;
 
-    return selected.kind === 'folder'
-      ? selected.id
-      : selected.parentId
+    return selected.kind === "folder" ? selected.id : selected.parentId;
   }
 
   // Create and rename operations.
 
-  function beginCreate(
-    kind: NodeKind,
-    parentId: string | null,
-  ) {
-    setMenu(null)
-    setNotice('')
-    setError('')
+  function beginCreate(kind: NodeKind, parentId: string | null) {
+    setMenu(null);
+    setNotice("");
+    setError("");
 
-    submittingRef.current = false
+    submittingRef.current = false;
 
-    setName('')
-    setRootExpanded(true)
+    setName("");
+    setRootExpanded(true);
 
     if (parentId) {
-      expandFolder(parentId)
+      expandFolder(parentId);
     }
 
     setDraft({
-      mode: 'create',
+      mode: "create",
       kind,
       parentId,
-    })
+    });
   }
 
   function beginRename(node: WorkspaceNode) {
-    setMenu(null)
-    setNotice('')
-    setError('')
+    setMenu(null);
+    setNotice("");
+    setError("");
 
-    submittingRef.current = false
+    submittingRef.current = false;
 
-    setName(node.name)
+    setName(node.name);
 
     setDraft({
-      mode: 'rename',
+      mode: "rename",
       id: node.id,
-    })
+    });
   }
 
   function cancelDraft() {
-    submittingRef.current = false
+    submittingRef.current = false;
 
-    setDraft(null)
-    setName('')
-    setError('')
+    setDraft(null);
+    setName("");
+    setError("");
   }
 
   function submitDraft(event: FormEvent) {
-    event.preventDefault()
-    event.stopPropagation()
+    event.preventDefault();
+    event.stopPropagation();
 
     if (!draft || submittingRef.current) {
-      return
+      return;
     }
 
-    const cleanName = name.trim()
+    const cleanName = name.trim();
 
     if (!cleanName) {
-      setError('A name is required.')
-      return
+      setError("A name is required.");
+      return;
     }
 
-    submittingRef.current = true
+    submittingRef.current = true;
 
     try {
-      if (draft.mode === 'create') {
-        const id = workspace.create(
-          draft.kind,
-          draft.parentId,
-          cleanName,
-        )
+      if (draft.mode === "create") {
+        const id = workspace.create(draft.kind, draft.parentId, cleanName);
 
-        setSelectedId(id)
+        setSelectedId(id);
 
-        if (draft.kind === 'file') {
-          onOpen(id)
+        if (draft.kind === "file") {
+          onOpen(id);
         } else {
-          expandFolder(id)
+          expandFolder(id);
         }
       } else {
-        workspace.rename(
-          draft.id,
-          cleanName,
-        )
+        workspace.rename(draft.id, cleanName);
       }
 
-      setDraft(null)
-      setName('')
-      setError('')
-      setNotice('')
+      setDraft(null);
+      setName("");
+      setError("");
+      setNotice("");
     } catch (exception) {
-      submittingRef.current = false
+      submittingRef.current = false;
 
       setError(
         exception instanceof Error
           ? exception.message
-          : 'Workspace operation failed.',
-      )
+          : "Workspace operation failed.",
+      );
     }
   }
 
   // Open files and folders.
 
   function openNode(node: WorkspaceNode) {
-    setSelectedId(node.id)
+    setSelectedId(node.id);
 
-    if (node.kind === 'folder') {
-      toggleFolder(node.id)
+    if (node.kind === "folder") {
+      toggleFolder(node.id);
     } else {
-      onOpen(node.id)
+      onOpen(node.id);
     }
   }
 
   // Delete files and folders.
 
-  function deleteNode(node: WorkspaceNode) {
-    setMenu(null)
+  async function deleteNode(node: WorkspaceNode) {
+    setMenu(null);
 
     const message =
-      node.kind === 'folder'
+      node.kind === "folder"
         ? `Delete "${node.name}" and all its contents?`
-        : `Delete "${node.name}"?`
+        : `Delete "${node.name}"?`;
 
-    if (!window.confirm(message)) {
-      return
+    const confirmed = await confirmResearchAction({
+      title: node.kind === "folder" ? "Delete folder?" : "Delete file?",
+
+      message,
+
+      detail:
+        node.kind === "folder"
+          ? "The folder and all its contents will be permanently removed from this workspace."
+          : "This file will be removed from the workspace and closed in every editor group.",
+
+      confirmLabel: node.kind === "folder" ? "Delete folder" : "Delete file",
+
+      destructive: true,
+    });
+
+    if (!confirmed) return;
+    const ids = getSubtreeIds(nodes, node.id);
+
+    if (selectedId && ids.has(selectedId)) {
+      setSelectedId(null);
     }
 
-    const ids = getSubtreeIds(
-      nodes,
-      node.id,
-    )
+    cancelDraft();
+    onDelete(node.id);
 
-    if (
-      selectedId &&
-      ids.has(selectedId)
-    ) {
-      setSelectedId(null)
-    }
-
-    cancelDraft()
-    onDelete(node.id)
-
-    setNotice(`${node.name} deleted.`)
+    setNotice(`${node.name} deleted.`);
   }
 
   // Duplicate files.
 
   function duplicateNode(node: WorkspaceNode) {
-    setMenu(null)
+    setMenu(null);
 
     try {
-      const id = workspace.duplicate(
-        node.id,
-      )
+      const id = workspace.duplicate(node.id);
 
-      setSelectedId(id)
-      onOpen(id)
-      setNotice('')
+      setSelectedId(id);
+      onOpen(id);
+      setNotice("");
     } catch (exception) {
       setNotice(
         exception instanceof Error
           ? exception.message
-          : 'Could not duplicate file.',
-      )
+          : "Could not duplicate file.",
+      );
     }
   }
 
   // Copy relative paths.
 
-  async function copyPath(
-    node: WorkspaceNode,
-  ) {
-    setMenu(null)
+  async function copyPath(node: WorkspaceNode) {
+    setMenu(null);
 
     try {
-      const path = getNodePath(
-        nodes,
-        node.id,
-      )
+      const path = getNodePath(nodes, node.id);
 
-      await navigator.clipboard.writeText(
-        path,
-      )
+      await navigator.clipboard.writeText(path);
 
-      setNotice('Relative path copied.')
+      setNotice("Relative path copied.");
     } catch {
-      setNotice(
-        'Clipboard access is unavailable.',
-      )
+      setNotice("Clipboard access is unavailable.");
     }
   }
 
   // Explorer context menu.
 
-  function showMenu(
-    event: MouseEvent,
-    id: string | null,
-  ) {
-    event.preventDefault()
-    event.stopPropagation()
+  function showMenu(event: MouseEvent, id: string | null) {
+    event.preventDefault();
+    event.stopPropagation();
 
-    setSelectedId(id)
+    setSelectedId(id);
 
     setMenu({
       id,
 
-      x: Math.max(
-        4,
-        Math.min(
-          event.clientX,
-          window.innerWidth - 205,
-        ),
-      ),
+      x: Math.max(4, Math.min(event.clientX, window.innerWidth - 205)),
 
-      y: Math.max(
-        4,
-        Math.min(
-          event.clientY,
-          window.innerHeight - 220,
-        ),
-      ),
-    })
+      y: Math.max(4, Math.min(event.clientY, window.innerHeight - 220)),
+    });
   }
 
   // ----------------------------------------
@@ -470,10 +397,10 @@ export function WorkspaceExplorer({
   // ----------------------------------------
 
   function clearDrag() {
-    dragSourceRef.current = null
+    dragSourceRef.current = null;
 
-    setDraggedNodeId(null)
-    setDropTarget(null)
+    setDraggedNodeId(null);
+    setDropTarget(null);
   }
 
   function startNodeDrag(
@@ -481,27 +408,27 @@ export function WorkspaceExplorer({
     node: WorkspaceNode,
   ) {
     if (draft) {
-      event.preventDefault()
-      return
+      event.preventDefault();
+      return;
     }
 
-    event.stopPropagation()
+    event.stopPropagation();
 
-    setMenu(null)
-    setNotice('')
+    setMenu(null);
+    setNotice("");
 
-    dragSourceRef.current = node.id
+    dragSourceRef.current = node.id;
 
-    setDraggedNodeId(node.id)
-    setSelectedId(node.id)
-    setDropTarget(null)
+    setDraggedNodeId(node.id);
+    setSelectedId(node.id);
+    setDropTarget(null);
 
-    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.effectAllowed = "move";
 
     event.dataTransfer.setData(
-      'application/x-quantdesk-workspace-node',
+      "application/x-quantdesk-workspace-node",
       node.id,
-    )
+    );
   }
 
   // Resolve the drop destination from the
@@ -515,162 +442,119 @@ export function WorkspaceExplorer({
     target: EventTarget | null,
   ): string | null | undefined {
     if (!(target instanceof Element)) {
-      return undefined
+      return undefined;
     }
 
     if (
       target.closest(
-        '.rs-context-menu, .rs-tree-draft, .rs-explorer-actions, .rs-explorer-heading',
+        ".rs-context-menu, .rs-tree-draft, .rs-explorer-actions, .rs-explorer-heading",
       )
     ) {
-      return undefined
+      return undefined;
     }
 
-    const row =
-      target.closest<HTMLElement>(
-        '[data-node-id]',
-      )
+    const row = target.closest<HTMLElement>("[data-node-id]");
 
     if (row) {
-      const destination = nodes.find(
-        (node) =>
-          node.id === row.dataset.nodeId,
-      )
+      const destination = nodes.find((node) => node.id === row.dataset.nodeId);
 
-      return destination?.kind === 'folder'
-        ? destination.id
-        : undefined
+      return destination?.kind === "folder" ? destination.id : undefined;
     }
 
     // Dropping on the project root or on
     // blank Explorer space moves to the root.
 
-    return null
+    return null;
   }
 
-  function handleDragOver(
-    event: DragEvent<HTMLDivElement>,
-  ) {
-    const sourceId =
-      dragSourceRef.current
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    const sourceId = dragSourceRef.current;
 
     // Ignore editor-tab dragging and
     // external operating-system files.
 
-    if (!sourceId) return
+    if (!sourceId) return;
 
-    event.preventDefault()
-    event.stopPropagation()
+    event.preventDefault();
+    event.stopPropagation();
 
-    const destination =
-      resolveDropDestination(event.target)
+    const destination = resolveDropDestination(event.target);
 
     if (destination === undefined) {
-      event.dataTransfer.dropEffect = 'none'
-      setDropTarget(null)
-      return
+      event.dataTransfer.dropEffect = "none";
+      setDropTarget(null);
+      return;
     }
 
-    const source = nodes.find(
-      (node) => node.id === sourceId,
-    )
+    const source = nodes.find((node) => node.id === sourceId);
 
-    const validationError =
-      validateWorkspaceMove(
-        nodes,
-        sourceId,
-        destination,
-      )
+    const validationError = validateWorkspaceMove(nodes, sourceId, destination);
 
-    if (
-      validationError ||
-      source?.parentId === destination
-    ) {
-      event.dataTransfer.dropEffect = 'none'
-      setDropTarget(null)
-      return
+    if (validationError || source?.parentId === destination) {
+      event.dataTransfer.dropEffect = "none";
+      setDropTarget(null);
+      return;
     }
 
-    event.dataTransfer.dropEffect = 'move'
+    event.dataTransfer.dropEffect = "move";
 
     setDropTarget((previous) =>
-      previous?.parentId === destination
-        ? previous
-        : { parentId: destination },
-    )
+      previous?.parentId === destination ? previous : { parentId: destination },
+    );
   }
 
-  function handleDragLeave(
-    event: DragEvent<HTMLDivElement>,
-  ) {
-    const related = event.relatedTarget
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    const related = event.relatedTarget;
 
     // Do not clear highlighting when moving
     // between children of the Explorer.
 
-    if (
-      related instanceof Node &&
-      event.currentTarget.contains(related)
-    ) {
-      return
+    if (related instanceof Node && event.currentTarget.contains(related)) {
+      return;
     }
 
-    setDropTarget(null)
+    setDropTarget(null);
   }
 
-  function handleDrop(
-    event: DragEvent<HTMLDivElement>,
-  ) {
-    const sourceId =
-      dragSourceRef.current
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    const sourceId = dragSourceRef.current;
 
-    if (!sourceId) return
+    if (!sourceId) return;
 
-    event.preventDefault()
-    event.stopPropagation()
+    event.preventDefault();
+    event.stopPropagation();
 
-    const destination =
-      resolveDropDestination(event.target)
+    const destination = resolveDropDestination(event.target);
 
     try {
       if (destination === undefined) {
-        return
+        return;
       }
 
-      const source = nodes.find(
-        (node) => node.id === sourceId,
-      )
+      const source = nodes.find((node) => node.id === sourceId);
 
-      if (!source) return
+      if (!source) return;
 
-      const moved = workspace.move(
-        sourceId,
-        destination,
-      )
+      const moved = workspace.move(sourceId, destination);
 
-      if (!moved) return
+      if (!moved) return;
 
       // Make the moved item visible.
 
-      setRootExpanded(true)
+      setRootExpanded(true);
 
       if (destination !== null) {
-        expandFolder(destination)
+        expandFolder(destination);
       }
 
-      setSelectedId(sourceId)
+      setSelectedId(sourceId);
 
       const destinationPath =
         destination === null
           ? projectName
-          : `${projectName}/${getNodePath(
-              nodes,
-              destination,
-            )}`
+          : `${projectName}/${getNodePath(nodes, destination)}`;
 
-      setNotice(
-        `Moved ${source.name} to ${destinationPath}.`,
-      )
+      setNotice(`Moved ${source.name} to ${destinationPath}.`);
 
       // Do not call onOpen or change file IDs.
       // Existing editor sessions remain intact.
@@ -678,10 +562,10 @@ export function WorkspaceExplorer({
       setNotice(
         exception instanceof Error
           ? exception.message
-          : 'Unable to move the selected item.',
-      )
+          : "Unable to move the selected item.",
+      );
     } finally {
-      clearDrag()
+      clearDrag();
     }
   }
 
@@ -691,11 +575,11 @@ export function WorkspaceExplorer({
 
   function renderDraft(depth: number) {
     const placeholder =
-      draft?.mode === 'create'
-        ? draft.kind === 'file'
-          ? 'Enter filename, e.g. strategy.py'
-          : 'Enter folder name'
-        : 'Enter new name'
+      draft?.mode === "create"
+        ? draft.kind === "file"
+          ? "Enter filename, e.g. strategy.py"
+          : "Enter folder name"
+        : "Enter new name";
 
     return (
       <form
@@ -723,231 +607,163 @@ export function WorkspaceExplorer({
           data-gramm_editor="false"
           data-enable-grammarly="false"
           onChange={(event) => {
-            setName(event.currentTarget.value)
-            setError('')
+            setName(event.currentTarget.value);
+            setError("");
           }}
           onKeyDown={(event) => {
-            if (
-              event.nativeEvent.isComposing
-            ) {
-              return
+            if (event.nativeEvent.isComposing) {
+              return;
             }
 
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
 
-              cancelDraft()
+              cancelDraft();
             }
           }}
         />
 
         {error && (
-          <span
-            className="rs-tree-error"
-            role="alert"
-          >
+          <span className="rs-tree-error" role="alert">
             {error}
           </span>
         )}
       </form>
-    )
+    );
   }
 
   // ----------------------------------------
   // Recursive file tree
   // ----------------------------------------
 
-  function renderChildren(
-    parentId: string | null,
-    depth: number,
-  ) {
+  function renderChildren(parentId: string | null, depth: number) {
     return (
       <>
-        {draft?.mode === 'create' &&
+        {draft?.mode === "create" &&
           draft.parentId === parentId &&
           renderDraft(depth)}
 
-        {getChildren(nodes, parentId).map(
-          (node) => {
-            const isFolder =
-              node.kind === 'folder'
+        {getChildren(nodes, parentId).map((node) => {
+          const isFolder = node.kind === "folder";
 
-            const isExpanded =
-              expanded.has(node.id)
+          const isExpanded = expanded.has(node.id);
 
-            const isActive =
-              node.id === activeFileId
+          const isActive = node.id === activeFileId;
 
-            const isSelected =
-              node.id === selectedId
+          const isSelected = node.id === selectedId;
 
-            const isDragging =
-              draggedNodeId === node.id
+          const isDragging = draggedNodeId === node.id;
 
-            const isDropTarget =
-              isFolder &&
-              dropTarget?.parentId === node.id
+          const isDropTarget = isFolder && dropTarget?.parentId === node.id;
 
-            return (
-              <div key={node.id}>
-                {draft?.mode === 'rename' &&
-                draft.id === node.id ? (
+          return (
+            <div key={node.id}>
+              {draft?.mode === "rename" && draft.id === node.id ? (
+                renderDraft(depth)
+              ) : (
+                <button
+                  type="button"
+                  draggable={!draft}
+                  className={[
+                    "rs-tree-row",
 
-                  renderDraft(depth)
+                    isSelected ? "rs-tree-selected" : "",
 
-                ) : (
-                  <button
-                    type="button"
-                    draggable={!draft}
-                    className={[
-                      'rs-tree-row',
+                    isActive ? "rs-tree-active" : "",
 
-                      isSelected
-                        ? 'rs-tree-selected'
-                        : '',
+                    isDragging ? "rs-tree-dragging" : "",
 
-                      isActive
-                        ? 'rs-tree-active'
-                        : '',
-
-                      isDragging
-                        ? 'rs-tree-dragging'
-                        : '',
-
-                      isDropTarget
-                        ? 'rs-tree-drop-target'
-                        : '',
-                    ].join(' ')}
-                    style={{
-                      paddingLeft:
-                        12 + depth * 16,
-                    }}
-                    data-node-id={node.id}
-                    title={getNodePath(
-                      nodes,
-                      node.id,
-                    )}
-                    aria-expanded={
-                      isFolder
-                        ? isExpanded
-                        : undefined
+                    isDropTarget ? "rs-tree-drop-target" : "",
+                  ].join(" ")}
+                  style={{
+                    paddingLeft: 12 + depth * 16,
+                  }}
+                  data-node-id={node.id}
+                  title={getNodePath(nodes, node.id)}
+                  aria-expanded={isFolder ? isExpanded : undefined}
+                  aria-current={isActive ? "true" : undefined}
+                  onDragStart={(event) => startNodeDrag(event, node)}
+                  onDragEnd={clearDrag}
+                  onClick={() => openNode(node)}
+                  onContextMenu={(event) => showMenu(event, node.id)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) {
+                      return;
                     }
-                    aria-current={
-                      isActive
-                        ? 'true'
-                        : undefined
-                    }
-                    onDragStart={(event) =>
-                      startNodeDrag(
-                        event,
-                        node,
-                      )
-                    }
-                    onDragEnd={clearDrag}
-                    onClick={() =>
-                      openNode(node)
-                    }
-                    onContextMenu={(event) =>
-                      showMenu(event, node.id)
-                    }
-                    onKeyDown={(event) => {
-                      if (
-                        event.nativeEvent.isComposing
-                      ) {
-                        return
+
+                    if (event.key === "F2") {
+                      event.preventDefault();
+                      event.stopPropagation();
+
+                      if (!event.repeat) {
+                        beginRename(node);
                       }
 
-                      if (event.key === 'F2') {
-                        event.preventDefault()
-                        event.stopPropagation()
+                      return;
+                    }
 
-                        if (!event.repeat) {
-                          beginRename(node)
-                        }
+                    if (event.key === "Delete") {
+                      event.preventDefault();
+                      event.stopPropagation();
 
-                        return
+                      if (!event.repeat) {
+                        deleteNode(node);
                       }
+                    }
+                  }}
+                >
+                  {isFolder ? (
+                    <>
+                      {isExpanded ? (
+                        <ChevronDown size={14} />
+                      ) : (
+                        <ChevronRight size={14} />
+                      )}
 
-                      if (event.key === 'Delete') {
-                        event.preventDefault()
-                        event.stopPropagation()
+                      {isExpanded ? (
+                        <FolderOpen size={16} />
+                      ) : (
+                        <Folder size={16} />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="rs-tree-indent" />
 
-                        if (!event.repeat) {
-                          deleteNode(node)
-                        }
-                      }
-                    }}
-                  >
-                    {isFolder ? (
-                      <>
-                        {isExpanded
-                          ? <ChevronDown size={14} />
-                          : <ChevronRight size={14} />}
-
-                        {isExpanded
-                          ? <FolderOpen size={16} />
-                          : <Folder size={16} />}
-                      </>
-                    ) : (
-                      <>
-                        <span className="rs-tree-indent" />
-
-                        <WorkspaceFileIcon
-                          name={node.name}
-                        />
-                      </>
-                    )}
-
-                    <span
-                      className="rs-tree-name"
-                      translate="no"
-                    >
-                      {node.name}
-                    </span>
-
-                    {workspace.dirtyIds.has(node.id) && (
-                      <span
-                        className="rs-tree-dirty"
-                        title="Unsaved changes"
-                      />
-                    )}
-                  </button>
-                )}
-
-                {isFolder &&
-                  isExpanded &&
-                  renderChildren(
-                    node.id,
-                    depth + 1,
+                      <WorkspaceFileIcon name={node.name} />
+                    </>
                   )}
-              </div>
-            )
-          },
-        )}
+
+                  <span className="rs-tree-name" translate="no">
+                    {node.name}
+                  </span>
+
+                  {workspace.dirtyIds.has(node.id) && (
+                    <span className="rs-tree-dirty" title="Unsaved changes" />
+                  )}
+                </button>
+              )}
+
+              {isFolder && isExpanded && renderChildren(node.id, depth + 1)}
+            </div>
+          );
+        })}
       </>
-    )
+    );
   }
 
-  const menuNode = menu
-    ? nodes.find(
-        (node) => node.id === menu.id,
-      )
-    : undefined
+  const menuNode = menu ? nodes.find((node) => node.id === menu.id) : undefined;
 
-  const rootIsDropTarget =
-    dropTarget !== null &&
-    dropTarget.parentId === null
+  const rootIsDropTarget = dropTarget !== null && dropTarget.parentId === null;
 
   return (
     <div
       className={[
-        'rs-workspace-explorer',
+        "rs-workspace-explorer",
 
-        draggedNodeId
-          ? 'rs-explorer-drag-active'
-          : '',
-      ].join(' ')}
+        draggedNodeId ? "rs-explorer-drag-active" : "",
+      ].join(" ")}
       data-gramm="false"
       data-gramm_editor="false"
       data-enable-grammarly="false"
@@ -956,24 +772,24 @@ export function WorkspaceExplorer({
       onDrop={handleDrop}
       onDragEnd={clearDrag}
       onContextMenu={(event) => {
-        const target = event.target
+        const target = event.target;
 
         if (!(target instanceof Element)) {
-          return
+          return;
         }
 
         const insideInteractive =
-          target.closest('.rs-tree-row') ||
-          target.closest('.rs-tree-root') ||
-          target.closest('.rs-context-menu') ||
-          target.closest('.rs-tree-draft') ||
-          target.closest('.rs-explorer-actions')
+          target.closest(".rs-tree-row") ||
+          target.closest(".rs-tree-root") ||
+          target.closest(".rs-context-menu") ||
+          target.closest(".rs-tree-draft") ||
+          target.closest(".rs-explorer-actions");
 
         if (insideInteractive) {
-          return
+          return;
         }
 
-        showMenu(event, null)
+        showMenu(event, null);
       }}
     >
       {/* Explorer heading */}
@@ -986,12 +802,7 @@ export function WorkspaceExplorer({
             type="button"
             title="New file"
             aria-label="New file"
-            onClick={() =>
-              beginCreate(
-                'file',
-                selectedParent(),
-              )
-            }
+            onClick={() => beginCreate("file", selectedParent())}
           >
             <FilePlus2 size={17} />
           </button>
@@ -1000,12 +811,7 @@ export function WorkspaceExplorer({
             type="button"
             title="New folder"
             aria-label="New folder"
-            onClick={() =>
-              beginCreate(
-                'folder',
-                selectedParent(),
-              )
-            }
+            onClick={() => beginCreate("folder", selectedParent())}
           >
             <FolderPlus size={17} />
           </button>
@@ -1017,50 +823,35 @@ export function WorkspaceExplorer({
       <button
         type="button"
         className={[
-          'rs-tree-root',
+          "rs-tree-root",
 
-          rootIsDropTarget
-            ? 'rs-tree-drop-target'
-            : '',
-        ].join(' ')}
+          rootIsDropTarget ? "rs-tree-drop-target" : "",
+        ].join(" ")}
         aria-expanded={rootExpanded}
         onClick={() => {
-          setSelectedId(null)
+          setSelectedId(null);
 
-          setRootExpanded(
-            (previous) => !previous,
-          )
+          setRootExpanded((previous) => !previous);
         }}
-        onContextMenu={(event) =>
-          showMenu(event, null)
-        }
+        onContextMenu={(event) => showMenu(event, null)}
       >
-        {rootExpanded
-          ? <ChevronDown size={15} />
-          : <ChevronRight size={15} />}
+        {rootExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
 
         <FolderOpen size={16} />
 
-        <span translate="no">
-          {projectName}
-        </span>
+        <span translate="no">{projectName}</span>
       </button>
 
       {/* Workspace tree */}
 
       {rootExpanded && (
-        <div className="rs-tree-content">
-          {renderChildren(null, 0)}
-        </div>
+        <div className="rs-tree-content">{renderChildren(null, 0)}</div>
       )}
 
       {/* Operation feedback */}
 
       {notice && (
-        <div
-          className="rs-tree-notice"
-          role="status"
-        >
+        <div className="rs-tree-notice" role="status">
           {notice}
         </div>
       )}
@@ -1077,33 +868,20 @@ export function WorkspaceExplorer({
             left: menu.x,
             top: menu.y,
           }}
-          onContextMenu={(event) =>
-            event.preventDefault()
-          }
+          onContextMenu={(event) => event.preventDefault()}
         >
-          {(!menuNode ||
-            menuNode.kind === 'folder') && (
+          {(!menuNode || menuNode.kind === "folder") && (
             <>
               <button
                 type="button"
-                onClick={() =>
-                  beginCreate(
-                    'file',
-                    menuNode?.id ?? null,
-                  )
-                }
+                onClick={() => beginCreate("file", menuNode?.id ?? null)}
               >
                 New file
               </button>
 
               <button
                 type="button"
-                onClick={() =>
-                  beginCreate(
-                    'folder',
-                    menuNode?.id ?? null,
-                  )
-                }
+                onClick={() => beginCreate("folder", menuNode?.id ?? null)}
               >
                 New folder
               </button>
@@ -1112,45 +890,30 @@ export function WorkspaceExplorer({
 
           {menuNode && (
             <>
-              {menuNode.kind === 'file' && (
+              {menuNode.kind === "file" && (
                 <button
                   type="button"
                   onClick={() => {
-                    onOpen(menuNode.id)
-                    setMenu(null)
+                    onOpen(menuNode.id);
+                    setMenu(null);
                   }}
                 >
                   Open file
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() =>
-                  beginRename(menuNode)
-                }
-              >
+              <button type="button" onClick={() => beginRename(menuNode)}>
                 Rename
                 <span>F2</span>
               </button>
 
-              {menuNode.kind === 'file' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    duplicateNode(menuNode)
-                  }
-                >
+              {menuNode.kind === "file" && (
+                <button type="button" onClick={() => duplicateNode(menuNode)}>
                   Duplicate
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() =>
-                  void copyPath(menuNode)
-                }
-              >
+              <button type="button" onClick={() => void copyPath(menuNode)}>
                 Copy relative path
               </button>
 
@@ -1159,9 +922,7 @@ export function WorkspaceExplorer({
               <button
                 type="button"
                 className="rs-context-delete"
-                onClick={() =>
-                  deleteNode(menuNode)
-                }
+                onClick={() => deleteNode(menuNode)}
               >
                 Delete
                 <span>Del</span>
@@ -1171,5 +932,5 @@ export function WorkspaceExplorer({
         </div>
       )}
     </div>
-  )
+  );
 }

@@ -11,6 +11,10 @@ import {
 } from 'lucide-react'
 
 import {
+  confirmResearchAction,
+} from '../feedback/researchDialogs'
+
+import {
   exportResearchPreferences,
   importResearchPreferences,
   MAX_PREFERENCES_FILE_SIZE,
@@ -80,8 +84,12 @@ export function AdvancedPreferencesPanel({
 
   const mounted = useRef(true)
 
+  const operationPending = useRef(false)
+
   const [busy, setBusy] = useState(false)
+
   const [message, setMessage] = useState('')
+
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -92,9 +100,38 @@ export function AdvancedPreferencesPanel({
     }
   }, [])
 
-  function exportPreferences() {
+  // ----------------------------------------
+  // Operation lifecycle
+  // ----------------------------------------
+
+  function beginOperation(): boolean {
+    if (operationPending.current) {
+      return false
+    }
+
+    operationPending.current = true
+
+    setBusy(true)
     setMessage('')
     setError('')
+
+    return true
+  }
+
+  function finishOperation() {
+    operationPending.current = false
+
+    if (mounted.current) {
+      setBusy(false)
+    }
+  }
+
+  // ----------------------------------------
+  // Export preferences
+  // ----------------------------------------
+
+  function exportPreferences() {
+    if (!beginOperation()) return
 
     try {
       const content =
@@ -102,18 +139,30 @@ export function AdvancedPreferencesPanel({
 
       const blob = new Blob(
         [content],
-        { type: 'application/json' },
+        {
+          type: 'application/json',
+        },
       )
 
       const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
+
+      const anchor =
+        document.createElement('a')
 
       try {
         anchor.href = url
+
         anchor.download =
           'quantdesk-research-preferences.json'
 
-        document.body.appendChild(anchor)
+        anchor.style.display = 'none'
+
+        const host =
+          fileInputRef.current?.closest('dialog') ??
+          document.body
+
+        host.appendChild(anchor)
+
         anchor.click()
       } finally {
         anchor.remove()
@@ -123,38 +172,74 @@ export function AdvancedPreferencesPanel({
         }, 1000)
       }
 
-      setMessage('Preferences export requested.')
-    } catch {
-      setError('Unable to export preferences.')
+      setMessage(
+        'Preferences export requested.',
+      )
+    } catch (cause) {
+      console.error(
+        '[QuantDesk] Preferences export failed:',
+        cause,
+      )
+
+      setError(
+        'Unable to export preferences.',
+      )
+    } finally {
+      finishOperation()
     }
   }
 
+  // ----------------------------------------
+  // Import preferences
+  // ----------------------------------------
+
   async function importFile(file: File) {
-    setBusy(true)
-    setMessage('')
-    setError('')
+    if (!beginOperation()) return
 
     try {
-      if (file.size > MAX_PREFERENCES_FILE_SIZE) {
+      if (
+        file.size > MAX_PREFERENCES_FILE_SIZE
+      ) {
         throw new Error(
           'The preferences file exceeds 64 KB.',
         )
       }
 
+      // Read the selected JSON file.
+
       const content = await file.text()
 
-      if (!mounted.current) return
+      if (!mounted.current) {
+        return
+      }
+
+      // Validate and normalize the preferences
+      // before asking the user to confirm.
 
       const imported =
         importResearchPreferences(content)
 
+      const confirmed =
+        await confirmResearchAction({
+          title: 'Import preferences?',
+
+          message:
+            'Your current preferences will be replaced by the imported settings.',
+
+          detail:
+            'Missing or invalid settings will use defaults. Your research projects and source files are unaffected.',
+
+          confirmLabel: 'Import preferences',
+        })
+
       if (
-        !window.confirm(
-          'Replace your current preferences with the imported settings? Missing or invalid settings will use defaults.',
-        )
+        !confirmed ||
+        !mounted.current
       ) {
         return
       }
+
+      // Apply the validated preferences.
 
       onImport(imported)
 
@@ -162,7 +247,14 @@ export function AdvancedPreferencesPanel({
         'Imported preferences applied.',
       )
     } catch (cause) {
-      if (!mounted.current) return
+      console.error(
+        '[QuantDesk] Preferences import failed:',
+        cause,
+      )
+
+      if (!mounted.current) {
+        return
+      }
 
       setError(
         cause instanceof Error
@@ -170,30 +262,74 @@ export function AdvancedPreferencesPanel({
           : 'Unable to import preferences.',
       )
     } finally {
-      if (mounted.current) {
-        setBusy(false)
+      finishOperation()
+    }
+  }
+
+  // ----------------------------------------
+  // Restore all preferences
+  // ----------------------------------------
+
+  async function resetPreferences() {
+    if (!beginOperation()) return
+
+    try {
+      const confirmed =
+        await confirmResearchAction({
+          title: 'Restore all preferences?',
+
+          message:
+            'Your theme, editor settings, keyboard shortcuts and autosave configuration will return to their defaults.',
+
+          detail:
+            'Your research projects and source files will not be deleted.',
+
+          confirmLabel: 'Restore all',
+        })
+
+      if (
+        !confirmed ||
+        !mounted.current
+      ) {
+        return
       }
-    }
-  }
 
-  function resetPreferences() {
-    if (
-      !window.confirm(
-        'Restore all Research Studio preferences? Your projects and source files will not be deleted.',
+      // Restore defaults and persist them.
+
+      onReset()
+
+      setMessage(
+        'Default preferences restored.',
       )
-    ) {
-      return
+    } catch (cause) {
+      console.error(
+        '[QuantDesk] Preferences reset failed:',
+        cause,
+      )
+
+      if (!mounted.current) {
+        return
+      }
+
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Unable to restore preferences.',
+      )
+    } finally {
+      finishOperation()
     }
-
-    onReset()
-
-    setMessage('Default preferences restored.')
-    setError('')
   }
+
+  // ----------------------------------------
+  // Advanced preferences interface
+  // ----------------------------------------
 
   return (
-    <section className="rs-advanced-preferences">
-
+    <section
+      className="rs-advanced-preferences"
+      aria-busy={busy}
+    >
       <h2>Advanced</h2>
 
       <input
@@ -213,9 +349,13 @@ export function AdvancedPreferencesPanel({
         }}
       />
 
+      {/* Export preferences */}
+
       {matchesExport(query) && (
         <div className="rs-editor-setting-row">
+
           <div className="rs-editor-setting-info">
+
             <div className="rs-editor-setting-title">
               Export preferences
             </div>
@@ -224,9 +364,11 @@ export function AdvancedPreferencesPanel({
               Save your current settings as a JSON
               file. Research files are not included.
             </p>
+
           </div>
 
           <div className="rs-editor-setting-control">
+
             <button
               type="button"
               className="rs-preference-action"
@@ -234,15 +376,22 @@ export function AdvancedPreferencesPanel({
               disabled={busy}
             >
               <Download size={15} />
+
               Export JSON
             </button>
+
           </div>
+
         </div>
       )}
 
+      {/* Import preferences */}
+
       {matchesImport(query) && (
         <div className="rs-editor-setting-row">
+
           <div className="rs-editor-setting-info">
+
             <div className="rs-editor-setting-title">
               Import preferences
             </div>
@@ -252,27 +401,38 @@ export function AdvancedPreferencesPanel({
               Current settings will be replaced after
               confirmation.
             </p>
+
           </div>
 
           <div className="rs-editor-setting-control">
+
             <button
               type="button"
               className="rs-preference-action"
               disabled={busy}
-              onClick={() =>
-                fileInputRef.current?.click()
-              }
+              onClick={() => {
+                if (!operationPending.current) {
+                  fileInputRef.current?.click()
+                }
+              }}
             >
               <Upload size={15} />
-              {busy ? 'Importing…' : 'Import JSON'}
+
+              Import JSON
             </button>
+
           </div>
+
         </div>
       )}
 
+      {/* Restore all preferences */}
+
       {matchesReset(query) && (
         <div className="rs-editor-setting-row">
+
           <div className="rs-editor-setting-info">
+
             <div className="rs-editor-setting-title">
               Restore all defaults
             </div>
@@ -282,19 +442,37 @@ export function AdvancedPreferencesPanel({
               keyboard shortcuts and autosave.
               Projects are preserved.
             </p>
+
           </div>
 
           <div className="rs-editor-setting-control">
+
             <button
               type="button"
               className="rs-preference-action rs-preference-danger"
               disabled={busy}
-              onClick={resetPreferences}
+              onClick={() => {
+                void resetPreferences()
+              }}
             >
               <RotateCcw size={15} />
+
               Restore all
             </button>
+
           </div>
+
+        </div>
+      )}
+
+      {/* Operation feedback */}
+
+      {busy && (
+        <div
+          className="rs-preference-message"
+          role="status"
+        >
+          Preference operation in progress…
         </div>
       )}
 

@@ -27,6 +27,9 @@ import {
   validateProjectName,
   workspaceKey,
 } from "../../types/projects";
+import {
+  confirmResearchAction,
+} from '../feedback/researchDialogs'
 
 import type { ProjectTemplate, ResearchProject } from "../../types/projects";
 

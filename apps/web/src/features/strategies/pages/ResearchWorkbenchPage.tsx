@@ -12,7 +12,15 @@ import {
   useRef,
   useState,
 } from 'react'
+import {
+  hasResearchDialog,
+  requestResearchDecision,
+} from '../components/feedback/researchDialogs'
 
+import {
+  registerResearchLeaveGuard,
+  requestResearchLeave,
+} from '../types/researchNavigation'
 import {
   ArrowLeft,
   ChartLine,
@@ -51,6 +59,7 @@ import {
 } from '../components/explorer/WorkspaceExplorer'
 
 import { ResizeHandle } from '../components/workbench/ResizeHandle'
+import { AnimatedPanel } from '../components/feedback/AnimatedPanel'
 
 import { useEditorGroups } from '../hooks/useEditorGroups'
 import { useWorkbenchSession } from '../hooks/useWorkbenchSession'
@@ -151,10 +160,19 @@ export default function ResearchWorkbenchPage({
 
   const [settingsOpen, setSettingsOpen] = useState(false)
 
+  const [leavePromptOpen, setLeavePromptOpen] =
+    useState(false)
+
   const workspace = useResearchWorkspace(
     ownerId,
     project.id,
-    preferences.files,
+    {
+      ...preferences.files,
+
+      enabled:
+        preferences.files.enabled &&
+        !leavePromptOpen,
+    },
   )
 
   const files = workspace.nodes.filter(isFile)
@@ -279,6 +297,17 @@ export default function ResearchWorkbenchPage({
 
   const showOutput =
     outputVisible && !focusMode
+
+  // The sidebar stays mounted while hidden. Focus search only when visible.
+  useEffect(() => {
+    if (!showSidebar || activity !== 'search') return
+
+    const frame = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+    })
+
+    return () => window.cancelAnimationFrame(frame)
+  }, [showSidebar, activity])
 
   const activeCursor =
     cursors[activeGroup.id]
@@ -933,29 +962,106 @@ export default function ResearchWorkbenchPage({
   // Exit workbench
   // ----------------------------------------
 
-  function exitStudio() {
-    if (
-      workspace.dirty &&
-      !workspace.save()
-    ) {
-      if (
-        !window.confirm(
-          'Your changes could not be saved. Leave anyway?',
-        )
-      ) {
-        return
-      }
+  async function confirmExit(): Promise<boolean> {
+    if (hasResearchDialog()) {
+      return false
     }
 
-    pendingFocus.current = null
+    // No unsaved changes: leave normally.
+    if (!workspace.dirty) {
+      return true
+    }
 
-    setNavigation(null)
-    setTabMenu(null)
-    setPaletteMode(null)
-    setGoToLineOpen(false)
-    setDrag(null)
+    setLeavePromptOpen(true)
 
-    onExit()
+    let leaving = false
+
+    try {
+      const decision =
+        await requestResearchDecision({
+          title: 'Unsaved changes',
+
+          message:
+            `Do you want to save your changes to "${project.name}" before leaving?`,
+
+          detail:
+            'Changes made since the last successful save may be lost if you leave without saving.',
+
+          tone: 'warning',
+
+          buttons: [
+            {
+              value: 'discard',
+              label: "Don't save",
+              kind: 'secondary',
+            },
+
+            {
+              value: 'save',
+              label: 'Save & leave',
+              kind: 'primary',
+            },
+          ],
+        })
+
+      if (decision === 'cancel') {
+        return false
+      }
+
+      if (decision === 'discard') {
+        leaving = true
+        return true
+      }
+
+      // Do not leave when saving fails.
+      if (!workspace.save()) {
+        await requestResearchDecision({
+          title: 'Unable to save workspace',
+
+          message:
+            'Your changes could not be saved. Research Studio will remain open.',
+
+          detail:
+            'Check the available browser storage and try saving again.',
+
+          tone: 'danger',
+
+          buttons: [
+            {
+              value: 'stay',
+              label: 'Continue editing',
+              kind: 'primary',
+            },
+          ],
+        })
+
+        return false
+      }
+
+      leaving = true
+      return true
+    } finally {
+      // Resume autosave when navigation is cancelled.
+      // Otherwise, keep it paused until unmount.
+      if (!leaving) {
+        setLeavePromptOpen(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    return registerResearchLeaveGuard(
+      confirmExit,
+    )
+  })
+
+  async function exitStudio() {
+    const allowed =
+      await requestResearchLeave()
+
+    if (allowed) {
+      onExit()
+    }
   }
 
   // ----------------------------------------
@@ -1209,7 +1315,13 @@ export default function ResearchWorkbenchPage({
         event.stopImmediatePropagation()
       }
 
-      // Dismiss the editor context menu.
+      // Confirmation dialogs take priority over workbench commands.
+      if (hasResearchDialog()) {
+        if (action || blocked) {
+          consumeEvent()
+        }
+        return
+      }
 
       if (settingsOpen) {
         if (
@@ -1671,8 +1783,11 @@ export default function ResearchWorkbenchPage({
 
         {/* Explorer and search sidebar */}
 
-        {showSidebar && (
-          <>
+        <AnimatedPanel
+          open={showSidebar}
+          axis="horizontal"
+          size={sidebarWidth}
+        >
             <aside
               ref={explorerRef}
               className="rs-explorer"
@@ -1715,7 +1830,6 @@ export default function ResearchWorkbenchPage({
                       <input
                         ref={searchInputRef}
                         type="text"
-                        autoFocus
                         value={searchQuery}
                         onChange={(event) =>
                           setSearchQuery(
@@ -1823,9 +1937,10 @@ export default function ResearchWorkbenchPage({
               )}
 
             </aside>
+        </AnimatedPanel>
 
-            {/* Sidebar resize handle */}
-
+        {/* Sidebar resize handle */}
+        {showSidebar && (
             <ResizeHandle
               axis="horizontal"
               label="Resize research sidebar"
@@ -1834,8 +1949,6 @@ export default function ResearchWorkbenchPage({
               max={480}
               onResize={setSidebarWidth}
             />
-
-          </>
         )}
 
         {/* Main editor area */}
@@ -2004,7 +2117,6 @@ export default function ResearchWorkbenchPage({
           {/* One shared output and terminal panel */}
 
           {showOutput && (
-            <>
               <ResizeHandle
                 axis="vertical"
                 label="Resize bottom panel"
@@ -2013,7 +2125,13 @@ export default function ResearchWorkbenchPage({
                 max={440}
                 onResize={setOutputHeight}
               />
+          )}
 
+          <AnimatedPanel
+            open={showOutput}
+            axis="vertical"
+            size={outputHeight}
+          >
               <section
                 className="rs-output"
                 style={{
@@ -2137,9 +2255,7 @@ export default function ResearchWorkbenchPage({
                 </div>
 
               </section>
-
-            </>
-          )}
+          </AnimatedPanel>
 
         </section>
 
