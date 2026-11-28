@@ -1,0 +1,9 @@
+# M06.12c.5 — Offline lifecycle foundation
+
+A drained engine snapshot is NOT epoch retirement. Current operational schema v1 permanently binds one epoch. No rotation, compaction, rebind, delete or database write is implemented here.
+
+Run `Test-ExchangeJournalLifecycle.ps1` in VS Developer PowerShell after validating the live-queue optimization. Standalone native build; no vcpkg/gRPC reinstall or database needed. Tests use temporary fixtures only.
+
+For a future maintenance window: stop admission and bots; reconcile all unknown commands; cancel open orders; settle all deliveries; stop all workers and the native engine. Keep them stopped. Run `audit_retirement.sql` via psql in quantdesk_test with the actual authenticated epoch and head, ON_ERROR_STOP=1. Missing schema or any failed condition refuses the preflight. It deliberately requires zero active reservations globally in the test DB. This script is read-only and is not a production migration; it is not run by the native smoke test. Run `Save-DrainedJournalSnapshot.ps1` with the source, epoch, expected head, existing private local archive directory and freshly built verifier. The copy is made under an exclusive Windows file handle, replayed, hashed and published to a new directory. The original stays intact. Protect the archive from unauthorized access; hash detects accidental modification, not malicious replacement. No cross-resource fencing or durable archive publication guarantee across power failure. Back up database and archives independently.
+
+Before a real rollover: jointly review a versioned multi-epoch schema, old receipt routing, globally unique command identities, exact financial reconciliation, and fenced handoff with failure recovery. Never delete/rebind v1 manually. A snapshot or successful preflight is not authorization to initialize a replacement journal.

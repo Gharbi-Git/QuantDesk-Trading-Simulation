@@ -95,6 +95,37 @@ int main(){try{
     }
     expect_capacity([&]{a::Adapter x(legacy,d::JournalMode::OpenExisting,qt::epoch);});
     {a::Adapter x(legacy,d::JournalMode::OpenExisting,qt::epoch,1024);qt::require(x.status().high==257,"Larger supported ceiling restores headroom");}
+    const auto counts=t.dir/"counts";
+    const d::BookKey other{qt::id(90000),"OTHER"};
+    auto sell=make_order(10); sell.side=d::Side::Sell; sell.quantity=3;
+    auto bid=make_order(11); bid.limit_price=9000;
+    auto another=make_order(12); another.session_id=other.session_id; another.instrument_id=other.instrument_id;
+    auto buy=make_order(13); buy.account_id=qt::id(90001); buy.quantity=1;
+    auto sweep_rest=buy; sweep_rest.order_id=make_order(14).order_id; sweep_rest.quantity=4;
+    {d::DurableExchange x(counts,d::JournalMode::CreateNew,qt::epoch,d::JournalFormat::OutcomesV4);
+     (void)x.register_book(qt::id(90010),drainBook); (void)x.register_book(qt::id(90011),other);
+     qt::require(x.view().open_order_count()==0,"Empty books");
+     (void)x.submit(qt::id(90012),sell); (void)x.submit(qt::id(90013),bid); (void)x.submit(qt::id(90014),another);
+     qt::require(x.view().open_order_count()==3,"Both sides and multiple books");
+     (void)x.submit(qt::id(90015),buy);
+     qt::require(x.view().open_order_count()==3,"Partial maker fill with terminal taker");
+     auto reject=buy; reject.order_id=make_order(15).order_id; reject.account_id=account;
+     qt::require(x.submit(qt::id(90016),reject).outcome==d::CommandOutcome::DomainRejected,"Self-trade rejected");
+     qt::require(x.view().open_order_count()==3,"Rejection leaves count unchanged");
+     (void)x.submit(qt::id(90017),sweep_rest);
+     qt::require(x.view().open_order_count()==3,"Filled maker replaced by resting taker");
+     (void)x.submit(qt::id(90017),sweep_rest);
+     qt::require(x.view().open_order_count()==3,"Retry leaves count unchanged");
+     (void)x.cancel(qt::id(90018),drainBook,bid.order_id,bid.account_id);
+     qt::require(x.view().open_order_count()==2,"Cancel reduces count");
+     (void)x.cancel(qt::id(90019),drainBook,bid.order_id,bid.account_id);
+     qt::require(x.view().open_order_count()==2,"Repeated cancel leaves count unchanged");}
+    {d::DurableExchange x(counts,d::JournalMode::OpenExisting,qt::epoch,d::JournalFormat::OutcomesV4);
+     qt::require(x.view().open_order_count()==2,"Replay reconstructs live queue count");
+     (void)x.cancel(qt::id(90020),other,another.order_id,another.account_id);
+     (void)x.cancel(qt::id(90021),drainBook,sweep_rest.order_id,sweep_rest.account_id);
+     qt::require(x.view().open_order_count()==0,"Drain all books");}
+    std::cout<<"PASS: live queue counting across books, fills, rejections, retries and replay\n";
     std::cout<<"PASS: cancellation headroom, unauthorized cancel fencing, drain and restart\n";
     std::cout<<"PASS: configurable capacity, 1022 fills, full history, retry and restart\n";
     std::cout<<"PASS: V4 adapter rejection, lookup, replay, payload and format fencing\n";return 0;

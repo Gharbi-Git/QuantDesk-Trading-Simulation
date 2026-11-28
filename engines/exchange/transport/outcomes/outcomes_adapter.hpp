@@ -113,25 +113,13 @@ private:
     }
     void check(const Identity& i) { check_epoch(i.epoch); uuid(i.command); }
     std::int64_t high() { check_epoch(epoch_); return engine_.delivery_after(epoch_,0,1).high_watermark; }
-    // Derive open-order count from committed accepted submissions and current
-    // order state. No secondary state to persist, and no mutation during scan.
     // Caller holds mu_, except during single-threaded construction.
+    // Replay reconstructs live queues. No separate counter or historical scan.
     std::int64_t open_orders() {
-        const auto head=high();
-        std::int64_t count=0;
-        for(std::int64_t cursor=0;cursor<head;) {
-            const auto page=engine_.delivery_after(epoch_,cursor,256);
-            if(page.records.empty()) throw Failure(Fault::Unavailable,"Incomplete journal during admission scan");
-            for(const auto& r:page.records) {
-                if(r.kind==d::DeliveryKind::Submit && r.outcome==d::CommandOutcome::Accepted) {
-                    const auto* order=engine_.view().find(r.key,r.order_id,r.account_id);
-                    if(!order) throw Failure(Fault::Unavailable,"Accepted order missing from recovered book");
-                    if(order->is_open()) ++count;
-                }
-                cursor=r.command_sequence;
-            }
-        }
-        return count;
+        const auto count = engine_.view().open_order_count();
+        if (count > static_cast<std::size_t>(capacity_))
+            throw Failure(Fault::Capacity,"Journal lacks cancellation headroom");
+        return static_cast<std::int64_t>(count);
     }
     template<class F> d::CommandReceipt mutate(const Identity& i,std::int64_t required,F&& f) {
         const bool known=engine_.receipt(i.command).has_value();
