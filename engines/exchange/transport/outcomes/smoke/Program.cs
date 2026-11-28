@@ -77,19 +77,20 @@ try
     var largeEpoch=Guid.NewGuid();
     var largeBook=new W.BookKey { SessionId=Guid.NewGuid().ToString("D"), InstrumentId=new string('X',128) };
     var reg=Guid.NewGuid(); var sweep=Guid.NewGuid();
-    var taker=ExchangeWire.CreateOrder(Guid.Parse(largeBook.SessionId),largeBook.InstrumentId,Guid.NewGuid(),owner,W.Side.Buy,150m,2046);
+    var taker=ExchangeWire.CreateOrder(Guid.Parse(largeBook.SessionId),largeBook.InstrumentId,Guid.NewGuid(),owner,W.Side.Buy,150m,1022);
     V.CommandReceipt sweepReceipt=null!;
     await using(var server=await DevServer.Start(args[0],"--create-dev-journal",large,largeEpoch,2048))
     {
         var c=server.Client; await c.RegisterBookAsync(reg,largeBook);
-        for(int i=0;i<2046;i++)
+        for(int i=0;i<1022;i++)
         {
             var maker=ExchangeWire.CreateOrder(Guid.Parse(largeBook.SessionId),largeBook.InstrumentId,Guid.NewGuid(),other,W.Side.Sell,149m,1);
             Check((await c.SubmitOrderAsync(Guid.NewGuid(),maker)).Record.Accepted?.Submitted is not null,"maker accepted");
         }
         sweepReceipt=await c.SubmitOrderAsync(sweep,taker);
-        Check(sweepReceipt.Record.Accepted.Submitted.Fills.Count==2046,"maximum fanout receipt");
-        var page=await c.GetDeliveryBatchAsync(1792,256);
+        Check(sweepReceipt.Record.Accepted.Submitted.Fills.Count==1022,"maximum fanout receipt");
+        for(int i=0;i<1024;i++) await c.RegisterBookAsync(Guid.NewGuid(),largeBook);
+        var page=await c.GetDeliveryBatchAsync(768,256);
         Check(page.Records.Count==256&&page.HighWatermark==2048&&page.Records[^1].Equals(sweepReceipt.Record),"complete high-fanout page");
         var unknown=Guid.NewGuid();
         await MustFail(()=>c.RegisterBookAsync(unknown,largeBook),StatusCode.ResourceExhausted);
@@ -105,7 +106,40 @@ try
         while(cursor<2048) {var page=await c.GetDeliveryBatchAsync(cursor,256); cursor+=page.Records.Count;}
         Check(cursor==2048,"all pages recovered");
     }
-    Console.WriteLine("PASS: 2048-command journal, 2046-fill receipt, complete 256-record page, capacity fencing and restart");
+    Console.WriteLine("PASS: 2048-command journal, 1022-fill receipt, complete 256-record page, capacity fencing and restart");
+    var drain=Path.Combine(dir.FullName,"drain-journal");
+    var drainEpoch=Guid.NewGuid();
+    var drainBook=new W.BookKey { SessionId=Guid.NewGuid().ToString("D"),InstrumentId="DRAIN" };
+    var drainOrders=new List<W.EquityLimitOrder>();
+    // Exact type follows the generated V1 request payload.
+    var blockedId=Guid.NewGuid();
+    var firstCancelId=Guid.NewGuid();
+    await using(var server=await DevServer.Start(args[0],"--create-dev-journal",drain,drainEpoch))
+    {
+        var c=server.Client; await c.RegisterBookAsync(Guid.NewGuid(),drainBook);
+        for(int i=0;i<255;i++) {
+            var order=ExchangeWire.CreateOrder(Guid.Parse(drainBook.SessionId),drainBook.InstrumentId,Guid.NewGuid(),owner,W.Side.Buy,100m,1);
+            drainOrders.Add(order);
+            Check((await c.SubmitOrderAsync(Guid.NewGuid(),order)).Record.Accepted?.Submitted is not null,"open maker");
+        }
+        var extra=drainOrders[0].Clone();extra.OrderId=Guid.NewGuid().ToString("D");
+        await MustFail(()=>c.SubmitOrderAsync(blockedId,extra),StatusCode.ResourceExhausted);
+        await c.RegisterBookAsync(Guid.NewGuid(),drainBook);
+        await MustFail(()=>c.CancelOrderAsync(blockedId,drainBook,Guid.Parse(drainOrders[0].OrderId),other),StatusCode.ResourceExhausted);
+        Check(await c.GetCommandReceiptAsync(blockedId) is null && (await c.GetStatusAsync()).HighWatermark==257,"headroom refusal has no journal effects");
+    }
+    await using(var server=await DevServer.Start(args[0],"--open-dev-journal",drain,drainEpoch))
+    {
+        var c=server.Client;
+        await MustFail(()=>c.RegisterBookAsync(blockedId,drainBook),StatusCode.ResourceExhausted);
+        for(int i=0;i<drainOrders.Count;i++) {
+            var id=i==0?firstCancelId:Guid.NewGuid();
+            Check((await c.CancelOrderAsync(id,drainBook,Guid.Parse(drainOrders[i].OrderId),owner)).Record.Accepted?.Cancelled is not null,"reserved cancel slot");
+        }
+        Check((await c.GetStatusAsync()).HighWatermark==512,"fully drained journal");
+        Check(OutcomeWire.Sequence((await c.CancelOrderAsync(firstCancelId,drainBook,Guid.Parse(drainOrders[0].OrderId),owner)).Record)==258,"known cancel retry at capacity");
+    }
+    Console.WriteLine("PASS: cancellation headroom over gRPC, unauthorized cancel fencing, full drain and restart");
     Console.WriteLine("V2 OUTCOME CROSS-LANGUAGE SMOKE PASSED");
 }
 finally { dir.Delete(recursive:true); }
