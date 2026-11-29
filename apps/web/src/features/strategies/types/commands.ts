@@ -13,6 +13,7 @@ export type WorkbenchAction =
   | 'show-runs'
   | 'run-file'
   | 'run-project'
+  | 'edit-run-configurations'
   | 'stop-execution'
   | 'focus'
   | 'close-tab'
@@ -138,8 +139,13 @@ export const workbenchCommands:
     },
     {
       id: 'run-project',
-      label: 'Execution: Run Project',
-      detail: 'Target the project entry point (runtime unavailable)',
+      label: 'Execution: Run Configuration',
+      detail: 'Target the selected named configuration (runtime unavailable)',
+    },
+    {
+      id: 'edit-run-configurations',
+      label: 'Execution: Edit Run Configurations',
+      detail: 'Create and manage named Python execution configurations',
     },
     {
       id: 'stop-execution',

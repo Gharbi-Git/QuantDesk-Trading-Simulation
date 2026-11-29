@@ -7,8 +7,11 @@ import {
 import {
   describeExecutionAction,
   isRunnablePythonFile,
-  resolveProjectEntryPoint,
 } from '../types/executionActions'
+
+import {
+  normalizeRunSettings,
+} from '../types/runConfigurations'
 
 import type {
   WorkspaceNode,
@@ -53,38 +56,18 @@ const nodes: WorkspaceNode[] = [
     name: 'README.md',
     content: '',
   },
-  {
-    id: 'folder-py',
-    kind: 'folder',
-    parentId: null,
-    name: 'folder.py',
-  },
 ]
 
-function manifest(
-  content: string,
-): WorkspaceNode {
-  return {
-    id: 'manifest',
-    kind: 'file',
-    parentId: null,
-    name: 'quantdesk.json',
-    content,
-  }
-}
+const settings = normalizeRunSettings(
+  undefined,
+  nodes,
+)
 
 describe('Research execution actions', () => {
-
-  it('only accepts Python files, not directories or documents', () => {
+  it('accepts Python files only', () => {
     expect(
       nodes.map(isRunnablePythonFile),
-    ).toEqual([
-      true,
-      false,
-      true,
-      false,
-      false,
-    ])
+    ).toEqual([true, false, true, false])
 
     expect(
       isRunnablePythonFile(undefined),
@@ -98,143 +81,133 @@ describe('Research execution actions', () => {
     ).toBe(true)
   })
 
-  it('uses root main.py if no manifest exists', () => {
-    expect(
-      resolveProjectEntryPoint(nodes),
-    ).toEqual({
-      ok: true,
-      file: nodes[0],
-    })
-
-    expect(
-      resolveProjectEntryPoint(nodes.slice(1)).ok,
-    ).toBe(false)
-  })
-
-  it('resolves a configured nested entry point', () => {
-    expect(
-      resolveProjectEntryPoint([
-        ...nodes,
-        manifest('{"entryPoint":"models/pricing.py"}'),
-      ]),
-    ).toEqual({
-      ok: true,
-      file: nodes[2],
-    })
-  })
-
-  it('rejects invalid manifests and unsafe or missing entry points without fallback', () => {
-    for (const value of [
-      '{',
-      'null',
-      '{}',
-      '{"entryPoint":12}',
-    ]) {
-      expect(
-        resolveProjectEntryPoint([
-          ...nodes,
-          manifest(value),
-        ]).ok,
-      ).toBe(false)
-    }
-
-    for (const entryPoint of [
-      '../main.py',
-      '/main.py',
-      'models/../main.py',
-      'README.md',
-      'missing.py',
-      'models\\pricing.py',
-    ]) {
-      expect(
-        resolveProjectEntryPoint([
-          ...nodes,
-          manifest(
-            JSON.stringify({ entryPoint }),
-          ),
-        ]).ok,
-      ).toBe(false)
-    }
-  })
-
-  it('targets the explicitly requested file, including a nested file', () => {
+  it('runs the explicitly selected Python file', () => {
     expect(
       describeExecutionAction(
-        {
-          kind: 'run-file',
-          fileId: 'price',
-        },
+        { kind: 'run-file', fileId: 'price' },
         nodes,
+        settings,
       ),
     ).toBe(
       'Execution not submitted: models/pricing.py. Python runtime is not connected.',
     )
-
-    expect(
-      describeExecutionAction(
-        {
-          kind: 'run-file',
-          fileId: 'readme',
-        },
-        nodes,
-      ),
-    ).toBe(
-      'Execution not submitted: Select a Python file to run.',
-    )
   })
 
-  it('reports unavailable execution without inventing a successful run', () => {
+  it('rejects missing files and non-Python files', () => {
+    for (const fileId of ['readme', 'dir', 'missing', null]) {
+      expect(
+        describeExecutionAction(
+          { kind: 'run-file', fileId },
+          nodes,
+          settings,
+        ),
+      ).toContain(
+        'Select a Python file to run.',
+      )
+    }
+  })
+
+  it('uses the selected named configuration', () => {
     expect(
       describeExecutionAction(
         { kind: 'run-project' },
         nodes,
+        {
+          activeConfigurationId: 'pricing',
+          configurations: [
+            {
+              id: 'pricing',
+              name: 'Option Pricing',
+              entryPointFileId: 'price',
+            },
+          ],
+        },
       ),
     ).toContain(
-      'Execution not submitted: main.py',
+      'models/pricing.py (Configuration: Option Pricing)',
     )
+  })
+
+  it('does not fall back to main.py for invalid or absent configurations', () => {
+    expect(
+      describeExecutionAction(
+        { kind: 'run-project' },
+        nodes,
+        {
+          activeConfigurationId: 'invalid',
+          configurations: [
+            {
+              id: 'invalid',
+              name: 'Missing script',
+              entryPointFileId: 'missing',
+            },
+          ],
+        },
+      ),
+    ).toContain('Python script missing or invalid')
+
+    expect(
+      describeExecutionAction(
+        { kind: 'run-project' },
+        nodes,
+        {
+          activeConfigurationId: null,
+          configurations: [],
+        },
+      ),
+    ).toContain(
+      'Select or create a run configuration first.',
+    )
+  })
+
+  it('does not create a job or claim execution success', () => {
+    expect(
+      describeExecutionAction(
+        { kind: 'run-project' },
+        nodes,
+        settings,
+      ),
+    ).toContain('Execution not submitted:')
 
     expect(
       describeExecutionAction(
         { kind: 'stop' },
         nodes,
+        settings,
       ),
     ).toContain('No active execution')
   })
 
-  it('registers commands and customizable shortcuts without reserving new defaults', () => {
+  it('keeps execution commands and legacy shortcut bindings', () => {
     expect(
       rankPaletteItems(
         workbenchCommands,
-        'run file',
-      )[0]?.id,
-    ).toBe('run-file')
-
-    expect(
-      rankPaletteItems(
-        workbenchCommands,
-        'run project',
+        'run configuration',
       )[0]?.id,
     ).toBe('run-project')
 
     expect(
       rankPaletteItems(
         workbenchCommands,
-        'execution stop',
+        'edit run configurations',
       )[0]?.id,
-    ).toBe('stop-execution')
+    ).toBe('edit-run-configurations')
 
     expect(
-      getShortcutLabel('run-file', {}),
+      getShortcutLabel(
+        'edit-run-configurations',
+        {},
+      ),
     ).toBe('Unassigned')
 
     const overrides =
       normalizeShortcutOverrides({
-        'run-file': 'Alt+Shift+U',
+        'run-project': 'Alt+Shift+U',
         save: 'Alt+Shift+S',
       })
 
     expect(overrides).toEqual({
-      'run-file': 'Alt+Shift+U',
+      'run-project': 'Alt+Shift+U',
       save: 'Alt+Shift+S',
     })
 
@@ -249,6 +222,6 @@ describe('Research execution actions', () => {
         } as KeyboardEvent,
         overrides,
       ),
-    ).toBe('run-file')
+    ).toBe('run-project')
   })
 })

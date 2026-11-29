@@ -5,6 +5,8 @@ import {
 } from './workspace'
 
 import type { WorkspaceNode } from './workspace'
+import { normalizeRunSettings } from './runConfigurations'
+import type { ProjectExecutionSettings } from './runConfigurations'
 
 export const LEGACY_PROJECT_ID = 'momentum'
 
@@ -17,6 +19,7 @@ export type ResearchProject = {
   id: string
   name: string
   template: ProjectTemplate
+  executionSettings?: ProjectExecutionSettings
 }
 
 type StorageService = Pick<
@@ -263,6 +266,7 @@ export function createProject(
   rawName: string,
   template: ProjectTemplate,
   sourceNodes?: WorkspaceNode[],
+  sourceSettings?: ProjectExecutionSettings,
 ): ResearchProject[] {
   const name = validateProjectName(projects, rawName)
 
@@ -277,6 +281,8 @@ export function createProject(
   if (!isValidWorkspace(nodes)) {
     throw new Error('Invalid workspace content.')
   }
+
+  project.executionSettings = normalizeRunSettings(sourceSettings, nodes)
 
   const key = workspaceKey(ownerId, project.id)
 
@@ -327,4 +333,45 @@ export function duplicateProjectName(
       return candidate
     }
   }
+}
+
+export function saveProjectRunSettings(
+  storage: StorageService,
+  ownerId: string,
+  projectId: string,
+  settings: ProjectExecutionSettings,
+  initializeOnly = false,
+): ProjectExecutionSettings {
+  const projects = loadProjects(storage, ownerId)
+
+  const project = projects.find(
+    (item) => item.id === projectId,
+  )
+
+  if (!project) {
+    throw new Error('Project no longer exists.')
+  }
+
+  if (
+    initializeOnly &&
+    project.executionSettings !== undefined
+  ) {
+    return normalizeRunSettings(
+      project.executionSettings,
+      [],
+    )
+  }
+
+  saveProjects(
+    storage,
+    ownerId,
+    projects.map(
+      (item) =>
+        item.id === projectId
+          ? { ...item, executionSettings: settings }
+          : item,
+    ),
+  )
+
+  return settings
 }

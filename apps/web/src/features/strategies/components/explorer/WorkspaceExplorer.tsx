@@ -43,6 +43,8 @@ type Props = {
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   onRunFile: (id: string) => void;
+  onCreateRunConfiguration: (id: string) => void;
+  onEditRunConfigurations: () => void;
 };
 
 type Draft =
@@ -85,6 +87,8 @@ export function WorkspaceExplorer({
   onOpen,
   onDelete,
   onRunFile,
+  onCreateRunConfiguration,
+  onEditRunConfigurations,
 }: Props) {
   const { nodes } = workspace;
 
@@ -916,6 +920,30 @@ export function WorkspaceExplorer({
                 >
                   Run Python File
                 </button>
+              )}
+
+              {isRunnablePythonFile(menuNode) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      onCreateRunConfiguration(menuNode.id);
+                    }}
+                  >
+                    Create Run Configuration
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenu(null);
+                      onEditRunConfigurations();
+                    }}
+                  >
+                    Edit Run Configurations...
+                  </button>
+                </>
               )}
 
               <button type="button" onClick={() => beginRename(menuNode)}>

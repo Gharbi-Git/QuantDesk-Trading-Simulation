@@ -61,6 +61,10 @@ import { LibraryManager } from '../components/workbench/LibraryManager'
 import { unavailableEnvironment } from '../types/libraryManager'
 import type { WorkbenchActivity } from '../types/libraryManager'
 import { ExecutionControls } from '../components/workbench/ExecutionControls'
+import { RunConfigurationsDialog } from '../components/workbench/RunConfigurationsDialog'
+import { normalizeRunSettings } from '../types/runConfigurations'
+import type { ProjectExecutionSettings } from '../types/runConfigurations'
+import { saveProjectRunSettings } from '../types/projects'
 import { describeExecutionAction, isRunnablePythonFile } from '../types/executionActions'
 import type { ExecutionAction } from '../types/executionActions'
 import { ExecutionBottomPanel } from '../components/workbench/ExecutionBottomPanel'
@@ -249,6 +253,19 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   const [executionNotice, setExecutionNotice] = useState('')
+
+  const [runSettings, setRunSettings] =
+    useState<ProjectExecutionSettings>(
+      () => normalizeRunSettings(
+        project.executionSettings,
+        workspace.nodes,
+      ),
+    )
+
+  const [runConfigDialog, setRunConfigDialog] =
+    useState<{ fileId?: string } | null>(null)
+
+  const initialRunSettingsSaved = useRef(false)
 
   const [focusMode, setFocusMode] =
     useState(false)
@@ -966,7 +983,7 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   async function confirmExit(): Promise<boolean> {
-    if (hasResearchDialog()) {
+    if (hasResearchDialog() || runConfigDialog) {
       return false
     }
 
@@ -1071,9 +1088,82 @@ export default function ResearchWorkbenchPage({
   // Workbench command execution
   // ----------------------------------------
 
+  useEffect(() => {
+    if (
+      project.executionSettings !== undefined ||
+      initialRunSettingsSaved.current ||
+      workspace.saveError
+    ) {
+      return
+    }
+
+    initialRunSettingsSaved.current = true
+
+    try {
+      const saved = saveProjectRunSettings(
+        localStorage,
+        ownerId,
+        project.id,
+        runSettings,
+        true,
+      )
+
+      setRunSettings(saved)
+    } catch {
+      setExecutionNotice(
+        'Unable to initialize saved run configurations.',
+      )
+
+      setFocusMode(false)
+      setActiveBottomPanel('output')
+      setOutputVisible(true)
+    }
+  }, [
+    ownerId,
+    project.id,
+    project.executionSettings,
+    runSettings,
+    workspace.saveError,
+    setActiveBottomPanel,
+    setOutputVisible,
+  ])
+
+  function saveRunSettings(
+    next: ProjectExecutionSettings,
+  ): string | null {
+    try {
+      const saved = saveProjectRunSettings(
+        localStorage,
+        ownerId,
+        project.id,
+        next,
+      )
+
+      setRunSettings(saved)
+
+      return null
+    } catch {
+      return 'Unable to save run configurations. Check browser storage.'
+    }
+  }
+
+  function selectRunConfiguration(id: string | null) {
+    const error = saveRunSettings({
+      ...runSettings,
+      activeConfigurationId: id,
+    })
+
+    if (error) {
+      setExecutionNotice(error)
+      setFocusMode(false)
+      setActiveBottomPanel('output')
+      setOutputVisible(true)
+    }
+  }
+
   function handleExecutionAction(action: ExecutionAction) {
     setExecutionNotice(
-      describeExecutionAction(action, workspace.nodes),
+      describeExecutionAction(action, workspace.nodes, runSettings),
     )
 
     setFocusMode(false)
@@ -1141,6 +1231,10 @@ export default function ResearchWorkbenchPage({
           kind: 'run-file',
           fileId: currentFile?.id ?? null,
         })
+        break
+
+      case 'edit-run-configurations':
+        setRunConfigDialog({})
         break
 
       case 'run-project':
@@ -1362,7 +1456,7 @@ export default function ResearchWorkbenchPage({
         return
       }
 
-      if (settingsOpen) {
+      if (settingsOpen || runConfigDialog) {
         if (
           event.target instanceof Element &&
           event.target.closest(
@@ -1580,6 +1674,11 @@ export default function ResearchWorkbenchPage({
               isRunnablePythonFile(currentFile)
                 ? currentFile.id
                 : null
+            }
+            settings={runSettings}
+            onSelectConfiguration={selectRunConfiguration}
+            onEditConfigurations={() =>
+              setRunConfigDialog({})
             }
             onAction={handleExecutionAction}
           />
@@ -1832,6 +1931,12 @@ export default function ResearchWorkbenchPage({
                     openFile(id)
                   }
                   onDelete={deleteNode}
+                  onCreateRunConfiguration={(id) =>
+                    setRunConfigDialog({ fileId: id })
+                  }
+                  onEditRunConfigurations={() =>
+                    setRunConfigDialog({})
+                  }
                   onRunFile={(id) =>
                     handleExecutionAction({
                       kind: 'run-file',
@@ -2527,6 +2632,18 @@ export default function ResearchWorkbenchPage({
           />
         )}
 
+
+      {runConfigDialog && (
+        <RunConfigurationsDialog
+          settings={runSettings}
+          nodes={workspace.nodes}
+          initialFileId={runConfigDialog.fileId}
+          onSave={saveRunSettings}
+          onDismiss={() =>
+            setRunConfigDialog(null)
+          }
+        />
+      )}
 
       {settingsOpen && (
         <ResearchSettingsDialog

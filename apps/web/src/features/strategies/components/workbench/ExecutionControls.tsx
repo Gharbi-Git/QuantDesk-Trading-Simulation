@@ -1,8 +1,6 @@
-import { useRef, useState } from 'react'
-
 import {
-  ChevronDown,
   Play,
+  Settings2,
   Square,
 } from 'lucide-react'
 
@@ -10,142 +8,113 @@ import type {
   ExecutionAction,
 } from '../../types/executionActions'
 
-import { unavailableEnvironment } from '../../types/libraryManager'
-import './execution-controls.css'
+import type {
+  ProjectExecutionSettings,
+} from '../../types/runConfigurations'
 
-type RunMode =
-  | 'run-file'
-  | 'run-project'
+import {
+  unavailableEnvironment,
+} from '../../types/libraryManager'
+
+import './execution-controls.css'
+import './run-configurations.css'
 
 type Props = {
   activePythonFileId: string | null
+  settings: ProjectExecutionSettings
+
+  onSelectConfiguration: (id: string | null) => void
+  onEditConfigurations: () => void
   onAction: (action: ExecutionAction) => void
 }
 
 export function ExecutionControls({
   activePythonFileId,
+  settings,
+  onSelectConfiguration,
+  onEditConfigurations,
   onAction,
 }: Props) {
-  const [mode, setMode] =
-    useState<RunMode>('run-file')
-
-  const menu =
-    useRef<HTMLDetailsElement>(null)
-
-  const summary =
-    useRef<HTMLElement>(null)
-
-  const label =
-    mode === 'run-file'
-      ? 'Run File'
-      : 'Run Project'
+  const currentFileMode =
+    settings.activeConfigurationId === null
 
   const disabled =
-    mode === 'run-file' &&
-    !activePythonFileId
+    currentFileMode && !activePythonFileId
 
-  function selectMode(next: RunMode) {
-    setMode(next)
-
-    if (menu.current) {
-      menu.current.open = false
-    }
-
-    summary.current?.focus()
+  function run() {
+    onAction(
+      currentFileMode
+        ? {
+            kind: 'run-file',
+            fileId: activePythonFileId,
+          }
+        : {
+            kind: 'run-project',
+          },
+    )
   }
 
   return (
     <div className="rs-execution-controls">
 
-      <div className="rs-run-split">
+      <select
+        className="rs-configuration-selector"
+        aria-label="Active run configuration"
+        title="Select run configuration"
+        value={settings.activeConfigurationId ?? ''}
+        onChange={(event) =>
+          onSelectConfiguration(
+            event.target.value || null,
+          )
+        }
+      >
+        <option value="">
+          Current File
+        </option>
 
-        <button
-          type="button"
-          className="rs-tool-button rs-run-button"
-          disabled={disabled}
-          title={
-            disabled
-              ? 'Select a Python file'
-              : 'Runtime not connected ? show request target'
-          }
-          onClick={() =>
-            onAction(
-              mode === 'run-file'
-                ? {
-                    kind: 'run-file',
-                    fileId: activePythonFileId,
-                  }
-                : { kind: 'run-project' },
-            )
-          }
-        >
-          <Play size={15} />
-
-          {label}
-        </button>
-
-        <details
-          ref={menu}
-          className="rs-run-menu"
-          onBlur={(event) => {
-            if (
-              !event.currentTarget.contains(
-                event.relatedTarget as Node | null,
-              )
-            ) {
-              event.currentTarget.open = false
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-
-              event.currentTarget.open = false
-
-              summary.current?.focus()
-            }
-          }}
-        >
-          <summary
-            ref={summary}
-            title="Choose run mode"
-            aria-label="Choose run mode"
+        {settings.configurations.map((config) => (
+          <option
+            key={config.id}
+            value={config.id}
           >
-            <ChevronDown size={15} />
-          </summary>
+            {config.name}
+          </option>
+        ))}
+      </select>
 
-          <div className="rs-run-menu-items">
-
-            <button
-              type="button"
-              aria-pressed={mode === 'run-file'}
-              onClick={() => selectMode('run-file')}
-            >
-              Run File
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={mode === 'run-project'}
-              onClick={() => selectMode('run-project')}
-            >
-              Run Project
-            </button>
-
-          </div>
-        </details>
-
-      </div>
+      <button
+        type="button"
+        className="rs-icon-button rs-configuration-run"
+        title={
+          disabled
+            ? 'Open a Python file first'
+            : 'Run selected target - runtime unavailable'
+        }
+        aria-label="Run selected target"
+        disabled={disabled}
+        onClick={run}
+      >
+        <Play size={16} />
+      </button>
 
       <button
         type="button"
         className="rs-icon-button"
-        title="Stop ? no active execution"
+        title="Stop - no active execution"
         aria-label="Stop execution"
         disabled
       >
         <Square size={14} />
+      </button>
+
+      <button
+        type="button"
+        className="rs-icon-button"
+        title="Edit Configurations..."
+        aria-label="Edit Run Configurations"
+        onClick={onEditConfigurations}
+      >
+        <Settings2 size={16} />
       </button>
 
       <span className="rs-execution-unavailable">

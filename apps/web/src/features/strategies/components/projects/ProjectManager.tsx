@@ -193,6 +193,7 @@ export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
         duplicateProjectName(projects, project.name),
         project.template,
         nodes,
+        project.executionSettings,
       );
 
       setProjects(next);
