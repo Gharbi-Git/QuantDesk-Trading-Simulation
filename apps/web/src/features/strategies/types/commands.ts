@@ -6,6 +6,10 @@ export type WorkbenchAction =
   | 'search'
   | 'sidebar'
   | 'output'
+  | 'show-output'
+  | 'show-problems'
+  | 'show-results'
+  | 'show-runs'
   | 'focus'
   | 'close-tab'
   | 'next-tab'
@@ -97,6 +101,26 @@ export const workbenchCommands:
       label: 'View: Toggle Output',
       detail: 'Show or hide the bottom panel',
       shortcut: 'Alt+J',
+    },
+    {
+      id: 'show-output',
+      label: 'View: Show Output',
+      detail: 'Open program output',
+    },
+    {
+      id: 'show-problems',
+      label: 'View: Show Problems',
+      detail: 'Open execution diagnostics',
+    },
+    {
+      id: 'show-results',
+      label: 'View: Show Results',
+      detail: 'Open structured research results',
+    },
+    {
+      id: 'show-runs',
+      label: 'View: Show Runs',
+      detail: 'Open execution history',
     },
     {
       id: 'focus',

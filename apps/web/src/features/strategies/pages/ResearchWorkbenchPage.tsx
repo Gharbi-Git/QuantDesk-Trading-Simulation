@@ -57,6 +57,7 @@ import {
   WorkspaceFileIcon,
 } from '../components/explorer/WorkspaceExplorer'
 
+import { ExecutionBottomPanel } from '../components/workbench/ExecutionBottomPanel'
 import { ResizeHandle } from '../components/workbench/ResizeHandle'
 import { AnimatedPanel } from '../components/feedback/AnimatedPanel'
 
@@ -195,6 +196,8 @@ export default function ResearchWorkbenchPage({
     setSidebarVisible,
     outputVisible,
     setOutputVisible,
+    activeBottomPanel,
+    setActiveBottomPanel,
     sidebarWidth,
     setSidebarWidth,
     outputHeight,
@@ -1109,6 +1112,22 @@ export default function ResearchWorkbenchPage({
       case 'output':
         setFocusMode(false)
         setOutputVisible(!showOutput)
+        break
+
+      case 'show-output':
+      case 'show-problems':
+      case 'show-results':
+      case 'show-runs':
+        setFocusMode(false)
+
+        setActiveBottomPanel(({
+          'show-output': 'output',
+          'show-problems': 'problems',
+          'show-results': 'results',
+          'show-runs': 'runs',
+        } as const)[action])
+
+        setOutputVisible(true)
         break
 
       case 'focus':
@@ -2085,59 +2104,14 @@ export default function ResearchWorkbenchPage({
             axis="vertical"
             size={outputHeight}
           >
-              <section
-                className="rs-output"
-                style={{
-                  height: outputHeight,
-                }}
-                aria-label="Output"
-              >
-
-                {/* Bottom panel navigation */}
-
-                <div className="rs-output-header">
-
-                  <span className="rs-output-label">Output</span>
-
-                  {/* Close bottom panel */}
-
-                  <button
-                    type="button"
-                    className="rs-icon-button"
-                    title="Close bottom panel"
-                    aria-label="Close bottom panel"
-                    onClick={() =>
-                      setOutputVisible(false)
-                    }
-                  >
-                    <X size={16} />
-                  </button>
-
-                </div>
-
-                {/* Read-only program output */}
-
-                <div className="rs-output-content">
-                  <div>
-                    Research workspace initialized.
-                  </div>
-
-                  <div className="rs-output-muted">
-                    Project: {project.name}
-                  </div>
-
-                  <div className="rs-output-muted">
-                    Python execution environment not connected.
-                  </div>
-
-                  {workspace.saveError && (
-                    <div className="rs-save-error">
-                      {workspace.saveError}
-                    </div>
-                  )}
-                </div>
-
-              </section>
+            <ExecutionBottomPanel
+              activePanel={activeBottomPanel}
+              height={outputHeight}
+              projectName={project.name}
+              saveError={workspace.saveError}
+              onSelect={setActiveBottomPanel}
+              onClose={() => setOutputVisible(false)}
+            />
           </AnimatedPanel>
 
         </section>

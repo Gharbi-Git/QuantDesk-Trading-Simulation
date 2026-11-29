@@ -1,4 +1,7 @@
 
+import { normalizeBottomPanel } from './bottomPanel'
+import type { BottomPanel } from './bottomPanel'
+
 import { isFile } from './workspace'
 import type { WorkspaceNode } from './workspace'
 import { editorTabsKey } from './editorTabs'
@@ -25,6 +28,7 @@ export type WorkbenchSession = {
   rootExpanded: boolean
   sidebarVisible: boolean
   outputVisible: boolean
+  activeBottomPanel: BottomPanel
   sidebarWidth: number
   outputHeight: number
 }
@@ -149,6 +153,7 @@ export function defaultSession(
     rootExpanded: true,
     sidebarVisible: true,
     outputVisible: true,
+    activeBottomPanel: 'output',
     sidebarWidth: 240,
     outputHeight: 190,
   }
@@ -218,6 +223,8 @@ export function normalizeSession(
       raw.outputVisible,
       true,
     ),
+
+    activeBottomPanel: normalizeBottomPanel(raw.activeBottomPanel),
 
     sidebarWidth: boundedNumber(
       raw.sidebarWidth,

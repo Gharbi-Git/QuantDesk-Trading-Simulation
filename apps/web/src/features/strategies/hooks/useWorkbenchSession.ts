@@ -58,6 +58,9 @@ export function useWorkbenchSession(
   const [outputVisible, setOutputVisible] =
     useState(initial.outputVisible)
 
+  const [activeBottomPanel, setActiveBottomPanel] =
+    useState(initial.activeBottomPanel)
+
   const [sidebarWidth, setSidebarWidth] =
     useState(initial.sidebarWidth)
 
@@ -76,6 +79,7 @@ export function useWorkbenchSession(
       rootExpanded,
       sidebarVisible,
       outputVisible,
+      activeBottomPanel,
       sidebarWidth,
       outputHeight,
     }
@@ -102,6 +106,7 @@ export function useWorkbenchSession(
     rootExpanded,
     sidebarVisible,
     outputVisible,
+    activeBottomPanel,
     sidebarWidth,
     outputHeight,
   ])
@@ -121,6 +126,8 @@ export function useWorkbenchSession(
     setSidebarVisible,
     outputVisible,
     setOutputVisible,
+    activeBottomPanel,
+    setActiveBottomPanel,
     sidebarWidth,
     setSidebarWidth,
     outputHeight,
