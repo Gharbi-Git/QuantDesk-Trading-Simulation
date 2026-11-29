@@ -137,6 +137,13 @@ public sealed class ArenaMatch
         LastChangedAtUtc = now;
     }
 
+    // Persistence-only: restore the exact last-change time after validated state replay.
+    internal void RestoreLastChangedAtUtc(DateTimeOffset now)
+    {
+        CheckTime(now);
+        LastChangedAtUtc = now;
+    }
+
     private int Find(Guid competitorId)
     {
         var index = _participants.FindIndex(p => p.Competitor.Id == competitorId);
