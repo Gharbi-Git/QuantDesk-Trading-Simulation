@@ -25,9 +25,12 @@ public sealed class OperationalTradingFlow
     private readonly string connectionString;
     private readonly PortfolioReservationService reservations;
     private readonly ReservedEquitySettlementService settlement;
+    private readonly int schemaVersion;
     private Guid Epoch => exchange.JournalEpoch;
-    public OperationalTradingFlow(OutcomeExchangeClient exchange, DbContextOptions<QuantDeskDbContext> options)
+    public OperationalTradingFlow(OutcomeExchangeClient exchange, DbContextOptions<QuantDeskDbContext> options, int schemaVersion = 1)
     {
+        if (schemaVersion is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(schemaVersion));
+        this.schemaVersion = schemaVersion;
         this.exchange = exchange; this.options = options;
         using var db = new QuantDeskDbContext(options);
         if (db.Database.GetDbConnection() is not NpgsqlConnection c || c.Database != "quantdesk_test")
@@ -48,10 +51,10 @@ public sealed class OperationalTradingFlow
         }
         finally { Gate.Release(); }
     }
-    private static async Task<T> Tx<T>(NpgsqlConnection c, Func<OperationalCommandStore,Task<T>> action,CancellationToken ct)
+    private async Task<T> Tx<T>(NpgsqlConnection c, Func<OperationalCommandStore,Task<T>> action,CancellationToken ct)
     {
         await using var tx = await c.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
-        var result = await action(new(c,tx)); await tx.CommitAsync(ct); return result;
+        var result = await action(new(c,tx,schemaVersion)); await tx.CommitAsync(ct); return result;
     }
     private async Task<JournalBinding> Observe(NpgsqlConnection c,CancellationToken ct)
     {

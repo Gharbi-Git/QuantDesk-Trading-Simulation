@@ -18,12 +18,15 @@ public sealed class OperationalHostedRecovery : BackgroundService
     private readonly OutcomeExchangeClient exchange;
     private readonly string connectionString;
     private readonly OperationalRecoveryWorker worker;
+    private readonly int schemaVersion;
     private NpgsqlConnection? lease;
     private RecoveryHealth health = new("NotStarted");
     public RecoveryHealth Health => Volatile.Read(ref health);
     private void Publish(RecoveryHealth next) => Volatile.Write(ref health, next);
-    internal OperationalHostedRecovery(OutcomeExchangeClient exchange, string raw, bool resumePreparedTestCommands)
+    internal OperationalHostedRecovery(OutcomeExchangeClient exchange, string raw, bool resumePreparedTestCommands, int schemaVersion)
     {
+        if (schemaVersion is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(schemaVersion));
+        this.schemaVersion = schemaVersion;
         this.exchange = exchange;
         var settings = new NpgsqlConnectionStringBuilder(raw);
         if (settings.Database != "quantdesk_test") throw new InvalidOperationException("Hosted candidate requires quantdesk_test.");
@@ -31,7 +34,7 @@ public sealed class OperationalHostedRecovery : BackgroundService
         settings.Pooling = false; settings.Multiplexing = false;
         settings.Timeout = 10; settings.CommandTimeout = 10;
         connectionString = settings.ConnectionString;
-        worker = new OperationalRecoveryWorker(new OperationalTradingFlow(exchange, db), resumePreparedTestCommands, 1);
+        worker = new OperationalRecoveryWorker(new OperationalTradingFlow(exchange, db, schemaVersion), resumePreparedTestCommands, 1);
     }
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -49,9 +52,9 @@ public sealed class OperationalHostedRecovery : BackgroundService
             await using (var tx = await lease.BeginTransactionAsync(cancellationToken))
             {
                 await using (var q = new NpgsqlCommand("SELECT version FROM qd_exchange_v4.schema_version WHERE singleton", lease, tx))
-                    if (await q.ExecuteScalarAsync(cancellationToken) is not int version || version != 1)
+                    if (await q.ExecuteScalarAsync(cancellationToken) is not int version || version != schemaVersion)
                         throw new InvalidOperationException("Unsupported operational schema.");
-                var store = new OperationalCommandStore(lease, tx);
+                var store = new OperationalCommandStore(lease, tx, schemaVersion);
                 await store.ObserveAsync(status, cancellationToken);
                 await tx.CommitAsync(cancellationToken);
             }
@@ -105,15 +108,16 @@ public static class OperationalHostingRegistration
     // no player endpoints, no automatic risk admission. Client remains caller-owned.
     public static IServiceCollection AddOperationalRecoveryCandidate(this IServiceCollection services,
         OutcomeExchangeClient exchange, string connectionString, bool enabled = false,
-        bool resumePreparedTestCommands = false)
+        bool resumePreparedTestCommands = false, int schemaVersion = 1)
     {
         if (!enabled) return services;
+        if (schemaVersion is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(schemaVersion));
         if (services.Any(x => x.ServiceType == typeof(OperationalHostedRecovery)))
             throw new InvalidOperationException("Operational recovery already registered.");
         if (new NpgsqlConnectionStringBuilder(connectionString).Database != "quantdesk_test")
             throw new InvalidOperationException("Hosted candidate requires quantdesk_test.");
         services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.StopHost);
-        services.AddSingleton(_ => new OperationalHostedRecovery(exchange, connectionString, resumePreparedTestCommands));
+        services.AddSingleton(_ => new OperationalHostedRecovery(exchange, connectionString, resumePreparedTestCommands, schemaVersion));
         services.AddHostedService<OperationalHostedRecovery>(sp => sp.GetRequiredService<OperationalHostedRecovery>());
         services.AddHealthChecks().AddCheck<OperationalRecoveryHealthCheck>("exchange-operational-recovery");
         return services;

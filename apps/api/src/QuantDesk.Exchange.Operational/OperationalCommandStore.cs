@@ -16,8 +16,24 @@ public sealed record JournalBinding(Guid Epoch, long ObservedHead, long Cursor);
 // Caller owns transaction lifetime, must authenticate status/receipts, verify M07
 // reservation before marking reserved, and commit all M07 effects before advancing.
 // No runtime DDL, no implicit journal binding, no network calls under DB locks.
-public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlTransaction transaction)
+public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlTransaction transaction, int schemaVersion = 1)
 {
+    // Explicit schema choice: no automatic upgrade or fallback. Historical reads
+    // remain available; write paths must use the active epoch.
+    private async Task RequireSchemaAsync(CancellationToken ct)
+    {
+        if (schemaVersion is not (1 or 2)) throw new InvalidOperationException("Unsupported operational schema.");
+        await using var q = Sql("SELECT version FROM qd_exchange_v4.schema_version WHERE singleton");
+        if (await q.ExecuteScalarAsync(ct) is not int actual || actual != schemaVersion)
+            throw new InvalidOperationException("Unsupported operational schema.");
+    }
+    private async Task RequireActiveAsync(Guid epoch, CancellationToken ct)
+    {
+        await RequireSchemaAsync(ct);
+        await using var q = Sql("SELECT journal_epoch FROM qd_exchange_v4.journal_binding WHERE singleton FOR SHARE");
+        if (await q.ExecuteScalarAsync(ct) is not Guid active || active != epoch)
+            throw new InvalidOperationException("Command requires active journal epoch.");
+    }
     private NpgsqlCommand Sql(string text) => new(text, connection, transaction);
     private static void Param(NpgsqlCommand q, string name, NpgsqlDbType type, object? value) =>
         q.Parameters.Add(name, type).Value = value ?? DBNull.Value;
@@ -30,14 +46,16 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     {
         ArgumentNullException.ThrowIfNull(status);
         var epoch = ExchangeWire.ParseId(status.JournalEpoch); ExchangeWire.ValidateEpoch(epoch);
-        await using var q = Sql("SELECT qd_exchange_v4.bind_empty_journal(@epoch,@format,@healthy,@head)");
+        await RequireSchemaAsync(ct);
+        await using var q = Sql(schemaVersion == 2 ? "SELECT qd_exchange_v4.bind_initial_epoch(@epoch,@format,@healthy,@head)" : "SELECT qd_exchange_v4.bind_empty_journal(@epoch,@format,@healthy,@head)");
         StatusParams(q, status, epoch); await q.ExecuteNonQueryAsync(ct);
     }
     public async Task<long> ObserveAsync(V.StatusReply status, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(status);
         var epoch = ExchangeWire.ParseId(status.JournalEpoch); ExchangeWire.ValidateEpoch(epoch);
-        await using var q = Sql("SELECT qd_exchange_v4.observe_engine(@epoch,@format,@healthy,@head)");
+        await RequireSchemaAsync(ct);
+        await using var q = Sql(schemaVersion == 2 ? "SELECT qd_exchange_v4.observe_epoch(@epoch,@format,@healthy,@head)" : "SELECT qd_exchange_v4.observe_engine(@epoch,@format,@healthy,@head)");
         StatusParams(q, status, epoch); return (long)(await q.ExecuteScalarAsync(ct))!;
     }
     private static void StatusParams(NpgsqlCommand q, V.StatusReply status, Guid epoch)
@@ -47,6 +65,7 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     }
     public async Task<JournalBinding> GetBindingAsync(CancellationToken ct = default)
     {
+        await RequireSchemaAsync(ct);
         await using var q = Sql("SELECT journal_epoch,observed_head,last_command_sequence FROM qd_exchange_v4.journal_binding WHERE singleton");
         await using var r = await q.ExecuteReaderAsync(ct);
         if (!await r.ReadAsync(ct)) throw new InvalidOperationException("No operational journal binding.");
@@ -78,6 +97,7 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     }
     private async Task InsertAsync(Guid id, Guid epoch, string kind, Guid? owner, Guid? order, Guid? target, string? admission, string? risk, byte[] payload, CancellationToken ct)
     {
+        await RequireActiveAsync(epoch,ct);
         await using var q = Sql("""
             INSERT INTO qd_exchange_v4.commands(command_id,journal_epoch,kind,owner_user_id,order_id,target_submission_id,admission_reference,risk_policy_version,payload)
             VALUES (@id,@epoch,@kind,@owner,@order,@target,@admission,@risk,@payload) ON CONFLICT(command_id) DO NOTHING
@@ -101,6 +121,7 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     }
     public async Task<IReadOnlyList<StoredCommand>> PendingAsync(Guid epoch, int limit = 64, CancellationToken ct = default)
     {
+        await RequireActiveAsync(epoch,ct);
         if (limit is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(limit));
         await using var q = Sql($"SELECT {Columns} FROM qd_exchange_v4.commands WHERE journal_epoch=@epoch AND phase IN ('pending','reserved') ORDER BY created_at,command_id LIMIT @limit");
         q.Parameters.AddWithValue("epoch",epoch);q.Parameters.AddWithValue("limit",limit);
@@ -115,6 +136,7 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     public async Task MarkReservationConfirmedAsync(Guid id, CancellationToken ct = default)
     {
         var r = await ReadAsync(id,ct);
+        await RequireActiveAsync(r.Epoch,ct);
         if (r.Kind != "submit") throw new InvalidOperationException("Only submissions require reservations.");
         if (r.Phase == "reserved") return;
         if (r.Phase != "pending") throw new InvalidOperationException("Submission already decided.");
@@ -125,6 +147,7 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     public async Task RecordDecisionAsync(Guid id, V.CommandReceipt receipt, V.DeliveryBatch page, CancellationToken ct = default)
     {
         var r = await ReadAsync(id,ct);
+        await RequireActiveAsync(r.Epoch,ct);
         OutcomeWire.ValidateReceipt(receipt,r.Epoch,id); var record = receipt.Record;
         var seq = OutcomeWire.Sequence(record); OutcomeWire.ValidateDelivery(page,r.Epoch,seq-1,1);
         if (!page.Records.Single().Equals(record)) throw new InvalidDataException("Receipt differs from delivery.");
@@ -156,7 +179,8 @@ public sealed class OperationalCommandStore(NpgsqlConnection connection, NpgsqlT
     // Caller must prove all M07 effects committed before calling this method.
     public async Task AdvanceAfterEffectsAsync(Guid epoch,long previous,long next,CancellationToken ct=default)
     {
-        await using var q=Sql("SELECT qd_exchange_v4.advance_checkpoint(@epoch,@previous,@next)");
+        await RequireActiveAsync(epoch,ct);
+        await using var q=Sql(schemaVersion == 2 ? "SELECT qd_exchange_v4.advance_epoch_checkpoint(@epoch,@previous,@next)" : "SELECT qd_exchange_v4.advance_checkpoint(@epoch,@previous,@next)");
         q.Parameters.AddWithValue("epoch",epoch);q.Parameters.AddWithValue("previous",previous);q.Parameters.AddWithValue("next",next);await q.ExecuteNonQueryAsync(ct);
     }
 }
