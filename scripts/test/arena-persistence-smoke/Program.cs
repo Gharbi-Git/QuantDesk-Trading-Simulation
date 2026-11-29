@@ -94,6 +94,7 @@ try
     Console.WriteLine("PASS: invalid persisted aggregate fails closed");
     await ArenaCreationSmoke.RunAsync(connectionString);
     await ArenaAccountFundingSmoke.RunAsync(connectionString);
+    await ArenaMatchmakingSmoke.RunAsync(connectionString);
 }
 finally
 {

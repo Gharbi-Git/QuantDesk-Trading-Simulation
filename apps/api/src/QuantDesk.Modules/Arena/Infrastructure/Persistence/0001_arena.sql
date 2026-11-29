@@ -54,3 +54,22 @@ CREATE TABLE qd_arena.arena_participants (
     CHECK (NOT ready OR account_id IS NOT NULL)
 );
 CREATE INDEX arena_participant_competitor ON qd_arena.arena_participants(competitor_id);
+
+-- M13.5 addition to the fresh-schema review only; no live upgrade.
+CREATE TABLE qd_arena.matchmaking_tickets (
+    request_id uuid PRIMARY KEY CHECK (request_id <> '00000000-0000-0000-0000-000000000000'),
+    user_id uuid NOT NULL CHECK (user_id <> '00000000-0000-0000-0000-000000000000'),
+    ordinal bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+    rules_version varchar(128) NOT NULL CHECK (length(btrim(rules_version)) > 0 AND rules_version = btrim(rules_version)),
+    starting_cash numeric(20,4) NOT NULL CHECK (starting_cash > 0 AND starting_cash = round(starting_cash,2)),
+    warmup_ticks bigint NOT NULL CHECK (warmup_ticks >= 0),
+    countdown_ticks bigint NOT NULL CHECK (countdown_ticks > 0),
+    trading_ticks bigint NOT NULL CHECK (trading_ticks > 0),
+    enqueued_ticks bigint NOT NULL CHECK (enqueued_ticks BETWEEN 0 AND 3155378975999999999),
+    state integer NOT NULL DEFAULT 1 CHECK (state IN (1,2,3)),
+    match_id uuid REFERENCES qd_arena.arena_matches(id) ON DELETE RESTRICT,
+    CHECK ((state = 2) = (match_id IS NOT NULL)),
+    UNIQUE (match_id,user_id)
+);
+CREATE UNIQUE INDEX matchmaking_one_waiting_per_user ON qd_arena.matchmaking_tickets(user_id) WHERE state=1;
+CREATE INDEX matchmaking_fifo ON qd_arena.matchmaking_tickets(rules_version,ordinal) WHERE state=1;

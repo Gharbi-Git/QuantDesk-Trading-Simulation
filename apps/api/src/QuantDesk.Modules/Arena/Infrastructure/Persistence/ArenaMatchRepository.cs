@@ -33,6 +33,16 @@ public sealed class ArenaMatchRepository
             throw new InvalidOperationException("Only a fresh empty match may be created.");
         await using var connection = await OpenAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
+        var result = await CreateCoreAsync(connection, tx, match, ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    internal static async Task<ArenaMatchSnapshot> CreateCoreAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
+        ArenaMatch match, CancellationToken ct)
+    {
+        if (match.State != ArenaMatchState.Waiting || match.Participants.Count != 0 || match.LastChangedAtUtc != match.CreatedAtUtc)
+            throw new InvalidOperationException("Only a fresh empty match may be created.");
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO qd_arena.arena_matches(id,session_id,mode,rules_version,starting_cash,warmup_ticks,countdown_ticks,trading_ticks,state,created_ticks,changed_ticks,version)
             VALUES (@id,@session,@mode,@rules,@cash,@warmup,@countdown,@trading,@state,@created,@changed,0)
@@ -49,7 +59,6 @@ public sealed class ArenaMatchRepository
         cmd.Parameters.AddWithValue("created", match.CreatedAtUtc.UtcTicks);
         cmd.Parameters.AddWithValue("changed", match.LastChangedAtUtc.UtcTicks);
         await cmd.ExecuteNonQueryAsync(ct);
-        await tx.CommitAsync(ct);
         return new(match, 0);
     }
 
