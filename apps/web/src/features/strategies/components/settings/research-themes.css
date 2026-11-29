@@ -105,8 +105,7 @@
   .rs-workspace-explorer,
   .rs-search-panel,
   .rs-output,
-  .rs-output-content,
-  .rs-terminal-content
+  .rs-output-content
 ) {
   background: var(--rs-panel);
   color: var(--rs-text);

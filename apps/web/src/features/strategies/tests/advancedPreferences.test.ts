@@ -270,6 +270,61 @@ describe('Autosave preferences', () => {
 })
 
 describe('Preferences import and export', () => {
+  it('discards a retired terminal override without losing valid shortcuts', () => {
+    const overrides = normalizeShortcutOverrides({
+      terminal: 'Alt+Shift+U',
+      'split-right': 'Alt+Shift+U',
+      save: 'Alt+Shift+S',
+    })
+
+    expect(overrides).toEqual({
+      'split-right': 'Alt+Shift+U',
+      save: 'Alt+Shift+S',
+    })
+
+    expect(
+      resolveConfiguredShortcut(customKey('u'), overrides),
+    ).toBe('split-right')
+
+    expect(
+      resolveConfiguredShortcut(customKey('s'), overrides),
+    ).toBe('save')
+  })
+
+  it('imports and exports legacy preferences without the retired terminal action', () => {
+    const imported = importResearchPreferences(JSON.stringify({
+      version: 1,
+      preferences: {
+        theme: 'light',
+        shortcuts: {
+          terminal: 'Alt+Shift+U',
+          save: 'Alt+Shift+S',
+        },
+      },
+    }))
+
+    expect(imported.theme).toBe('light')
+
+    expect(imported.shortcuts).toEqual({
+      save: 'Alt+Shift+S',
+    })
+
+    expect(
+      resolveConfiguredShortcut(
+        customKey('u'),
+        imported.shortcuts,
+      ),
+    ).toBeNull()
+
+    expect(
+      JSON.parse(
+        exportResearchPreferences(imported),
+      ).preferences.shortcuts,
+    ).toEqual({
+      save: 'Alt+Shift+S',
+    })
+  })
+
   it('round-trips all preference categories', () => {
     const original =
       normalizeResearchPreferences({

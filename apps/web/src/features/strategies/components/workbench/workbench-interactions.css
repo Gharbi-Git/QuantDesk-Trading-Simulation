@@ -1,5 +1,5 @@
 
-/* Bottom panel: Output / Terminal */
+/* Bottom panel navigation */
 
 .rs-bottom-tabs {
   display: flex;
@@ -23,12 +23,6 @@
 .rs-bottom-tab-active {
   color: var(--rs-text);
   border-bottom-color: var(--rs-accent);
-}
-
-.rs-terminal-content {
-  font-family: "Cascadia Code", Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.8;
 }
 
 /* Editor tab context menu */

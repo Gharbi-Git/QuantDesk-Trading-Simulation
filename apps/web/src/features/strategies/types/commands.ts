@@ -6,7 +6,6 @@ export type WorkbenchAction =
   | 'search'
   | 'sidebar'
   | 'output'
-  | 'terminal'
   | 'focus'
   | 'close-tab'
   | 'next-tab'
@@ -98,12 +97,6 @@ export const workbenchCommands:
       label: 'View: Toggle Output',
       detail: 'Show or hide the bottom panel',
       shortcut: 'Alt+J',
-    },
-    {
-      id: 'terminal',
-      label: 'View: Toggle Terminal',
-      detail: 'Show or hide the terminal panel',
-      shortcut: 'Alt+T',
     },
     {
       id: 'focus',
@@ -324,9 +317,6 @@ export function resolveWorkbenchShortcut(
 
       case 'j':
         return 'output'
-
-      case 't':
-        return 'terminal'
 
       case 'g':
         return 'go-to-line'

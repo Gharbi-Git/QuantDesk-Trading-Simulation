@@ -36,7 +36,6 @@ import {
   Rows2,
   Save,
   Search,
-  SquareTerminal,
   X,
 } from 'lucide-react'
 
@@ -127,8 +126,6 @@ import { ResearchSettingsDialog } from '../components/settings/ResearchSettingsD
 import '../components/settings/research-themes.css'
 
 type Activity = 'explorer' | 'search'
-
-type BottomPanel = 'output' | 'terminal'
 
 type Props = {
   ownerId: string
@@ -246,9 +243,6 @@ export default function ResearchWorkbenchPage({
 
   const [focusMode, setFocusMode] =
     useState(false)
-
-  const [bottomPanel, setBottomPanel] =
-    useState<BottomPanel>('output')
 
   const [searchQuery, setSearchQuery] =
     useState('')
@@ -1117,21 +1111,6 @@ export default function ResearchWorkbenchPage({
         setOutputVisible(!showOutput)
         break
 
-      case 'terminal':
-        setFocusMode(false)
-
-        if (
-          showOutput &&
-          bottomPanel === 'terminal'
-        ) {
-          setOutputVisible(false)
-        } else {
-          setBottomPanel('terminal')
-          setOutputVisible(true)
-        }
-
-        break
-
       case 'focus':
         setFocusMode(
           (previous) => !previous,
@@ -1743,33 +1722,7 @@ export default function ResearchWorkbenchPage({
               />
             </button>
 
-            {/* Terminal */}
-
             <button
-              type="button"
-              className={`rs-activity-button ${
-                showOutput &&
-                bottomPanel === 'terminal'
-                  ? 'rs-activity-active'
-                  : ''
-              }`}
-              onClick={() =>
-                executeAction('terminal')
-              }
-              title={`Terminal (${getShortcutLabel('terminal', preferences.shortcuts)})`}
-              aria-label="Terminal"
-              aria-pressed={
-                showOutput &&
-                bottomPanel === 'terminal'
-              }
-            >
-              <SquareTerminal
-                size={23}
-                strokeWidth={1.5}
-              />
-            </button>
-
-          <button
               type="button"
               className="rs-activity-button rs-settings-activity"
               title="Settings"
@@ -2114,7 +2067,7 @@ export default function ResearchWorkbenchPage({
             ))}
           </div>
 
-          {/* One shared output and terminal panel */}
+          {/* Shared output panel */}
 
           {showOutput && (
               <ResizeHandle
@@ -2137,54 +2090,14 @@ export default function ResearchWorkbenchPage({
                 style={{
                   height: outputHeight,
                 }}
-                aria-label={
-                  bottomPanel === 'terminal'
-                    ? 'Terminal'
-                    : 'Output'
-                }
+                aria-label="Output"
               >
 
                 {/* Bottom panel navigation */}
 
                 <div className="rs-output-header">
 
-                  <div className="rs-bottom-tabs">
-
-                    <button
-                      type="button"
-                      className={
-                        bottomPanel === 'output'
-                          ? 'rs-bottom-tab-active'
-                          : ''
-                      }
-                      onClick={() =>
-                        setBottomPanel('output')
-                      }
-                      aria-pressed={
-                        bottomPanel === 'output'
-                      }
-                    >
-                      Output
-                    </button>
-
-                    <button
-                      type="button"
-                      className={
-                        bottomPanel === 'terminal'
-                          ? 'rs-bottom-tab-active'
-                          : ''
-                      }
-                      onClick={() =>
-                        setBottomPanel('terminal')
-                      }
-                      aria-pressed={
-                        bottomPanel === 'terminal'
-                      }
-                    >
-                      Terminal
-                    </button>
-
-                  </div>
+                  <span className="rs-output-label">Output</span>
 
                   {/* Close bottom panel */}
 
@@ -2202,56 +2115,26 @@ export default function ResearchWorkbenchPage({
 
                 </div>
 
-                {/* Output and terminal content */}
+                {/* Read-only program output */}
 
                 <div className="rs-output-content">
+                  <div>
+                    Research workspace initialized.
+                  </div>
 
-                  {bottomPanel === 'output' ? (
-                    <>
-                      <div>
-                        Research workspace initialized.
-                      </div>
+                  <div className="rs-output-muted">
+                    Project: {project.name}
+                  </div>
 
-                      <div className="rs-output-muted">
-                        Project: {project.name}
-                      </div>
+                  <div className="rs-output-muted">
+                    Python execution environment not connected.
+                  </div>
 
-                      <div className="rs-output-muted">
-                        Python execution environment not connected.
-                      </div>
-
-                      {workspace.saveError && (
-                        <div className="rs-save-error">
-                          {workspace.saveError}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div
-                      className="rs-terminal-content"
-                      translate="no"
-                    >
-
-                      <div>
-                        QuantDesk Python environment
-                      </div>
-
-                      <div className="rs-output-muted">
-                        Project: {project.name}
-                      </div>
-
-                      <div className="rs-output-muted">
-                        Execution runtime not connected.
-                      </div>
-
-                      <div className="rs-output-muted">
-                        Terminal sessions will be available
-                        with the Strategy Runner.
-                      </div>
-
+                  {workspace.saveError && (
+                    <div className="rs-save-error">
+                      {workspace.saveError}
                     </div>
                   )}
-
                 </div>
 
               </section>

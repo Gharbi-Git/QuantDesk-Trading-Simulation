@@ -8,7 +8,6 @@ export const SHORTCUT_DEFINITIONS = [
   { action: 'search', label: 'Find in workspace', defaultLabel: 'Ctrl+Shift+F / Alt+Shift+F' },
   { action: 'sidebar', label: 'Toggle sidebar', defaultLabel: 'Alt+B' },
   { action: 'output', label: 'Toggle output', defaultLabel: 'Alt+J' },
-  { action: 'terminal', label: 'Toggle terminal', defaultLabel: 'Alt+T' },
   { action: 'focus', label: 'Toggle focus mode', defaultLabel: 'Alt+Shift+Z' },
   { action: 'close-tab', label: 'Close active tab', defaultLabel: 'Alt+Shift+W' },
   { action: 'next-tab', label: 'Next editor tab', defaultLabel: 'Alt+Right' },

@@ -361,12 +361,18 @@ describe('Research Studio keyboard protection', () => {
     ).toBeNull()
   })
 
-  it('supports the terminal shortcut', () => {
+  it('removes the terminal command and Alt+T shortcut', () => {
     expect(
-      shortcut('t', {
-        altKey: true,
-      }),
-    ).toBe('terminal')
+      shortcut('t', { altKey: true }),
+    ).toBeNull()
+
+    expect(
+      shortcut('j', { altKey: true }),
+    ).toBe('output')
+
+    expect(
+      rankPaletteItems(workbenchCommands, 'terminal'),
+    ).toEqual([])
   })
 
   it('identifies disruptive browser shortcuts', () => {
