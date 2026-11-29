@@ -160,10 +160,14 @@ try
     // Offline fixture only: all cooperating writers are stopped. Verify an actual
     // copied journal with the existing native verifier, not fabricated archive metadata.
     var archive=Path.Combine(directory,"retired.v4");
+    var tlsDirectory=Environment.GetEnvironmentVariable("QD_TEST_MTLS_DIRECTORY");
+    var hash="";
+    if(tlsDirectory is null)
+    {
     using (var source=new FileStream(journal,FileMode.Open,FileAccess.Read,FileShare.None))
     using (var dest=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None))
     { source.CopyTo(dest); dest.Flush(true); }
-    var hash=Hash(archive); Check(hash==Hash(journal),"archive equality");
+    hash=Hash(archive); Check(hash==Hash(journal),"archive equality");
     var psi=new ProcessStartInfo(Path.GetFullPath(args[3])){UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true};
     psi.ArgumentList.Add(archive);psi.ArgumentList.Add(epoch.ToString("D"));psi.ArgumentList.Add("8");
     using(var verifier=Process.Start(psi)??throw new InvalidOperationException("Verifier failed to start"))
@@ -172,6 +176,7 @@ try
         await verifier.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         Check(verifier.ExitCode==0 && output.Trim()=="VERIFIED V4 DRAINED 8" && Hash(archive)==hash,"native archive proof");
     }
+    }
     var successor=Guid.NewGuid(); var nextJournal=Path.Combine(directory,"successor");
     await using(var server=await DevServer.Start(Path.GetFullPath(args[0]),"--create-dev-journal",nextJournal,successor))
     {
@@ -179,6 +184,38 @@ try
         var status=await client.GetStatusAsync();
         Check(status.HighWatermark==0,"empty successor");
         await MustDbReject(()=>flow.ProcessNextAsync()); // not active yet
+        if(tlsDirectory is not null)
+        {
+            Task<RotationResult> Rotate(string source,string destination,Guid newEpoch) => AuthenticatedJournalRotation.RotateTestAsync(raw,source,epoch,8,destination,args[0],args[3],tlsDirectory,server.Port,newEpoch);
+            // The coordinator must fail before writing an archive if a cooperating host owns the lease.
+            await using(var held=new NpgsqlConnection(new NpgsqlConnectionStringBuilder(raw){Pooling=false}.ConnectionString))
+            {
+                await held.OpenAsync();
+                await using var lockQ=new NpgsqlCommand("SELECT pg_advisory_lock(6061204::bigint)",held);
+                await lockQ.ExecuteNonQueryAsync();
+                await MustReject(()=>Rotate(journal,archive,successor),"Operational host or flow still owns lease.");
+            }
+            Check(!File.Exists(archive) && await Cursor(epoch)==8,"busy lease cannot archive or rotate");
+            try { await Rotate(journal,archive,Guid.NewGuid()); throw new Exception("Expected successor epoch mismatch"); }
+            catch(InvalidDataException) { }
+            Check(!File.Exists(archive) && await Cursor(epoch)==8,"wrong authenticated successor cannot rotate");
+            // A valid drained journal with the same epoch/head is not enough. Its decisions must match SQL.
+            var wrongJournal=Path.Combine(directory,"wrong-history");
+            await using(var wrong=await DevServer.Start(Path.GetFullPath(args[0]),"--create-dev-journal",wrongJournal,epoch))
+            {
+                for(var i=0;i<8;i++)
+                    Check((await wrong.Client.RegisterBookAsync(Guid.NewGuid(),new BookKey{SessionId=Guid.NewGuid().ToString("D"),InstrumentId="WRONG-HISTORY"})).Record.Accepted?.Registered is not null,"alternate drained history");
+            }
+            var wrongArchive=Path.Combine(directory,"wrong-history-archive.v4");
+            try { await Rotate(wrongJournal,wrongArchive,successor); throw new Exception("Expected receipt mismatch"); }
+            catch(InvalidDataException e) when(e.Message=="Archived decision differs from PostgreSQL.") { }
+            Check(File.Exists(wrongArchive) && await Cursor(epoch)==8 && (await client.GetStatusAsync()).HighWatermark==0,"different history cannot rotate");
+            var result=await Rotate(journal,archive,successor);
+            hash=result.ArchiveSha256;
+            Check(result.RetiredEpoch==epoch && result.RetiredHead==8 && result.ActiveEpoch==successor && Hash(archive)==hash && Hash(journal)==hash,"authenticated rotation result");
+            Console.WriteLine("PASS: authenticated archive replay matches SQL decisions, lease and wrong-history fencing, verified successor activation");
+        }
+        else
         await using(var conn=new NpgsqlConnection(raw))
         {
             await conn.OpenAsync(); await using var tx=await conn.BeginTransactionAsync();
