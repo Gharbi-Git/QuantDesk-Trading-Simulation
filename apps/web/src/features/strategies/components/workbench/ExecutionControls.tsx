@@ -10,6 +10,7 @@ import type {
   ExecutionAction,
 } from '../../types/executionActions'
 
+import { unavailableEnvironment } from '../../types/libraryManager'
 import './execution-controls.css'
 
 type RunMode =
@@ -148,7 +149,7 @@ export function ExecutionControls({
       </button>
 
       <span className="rs-execution-unavailable">
-        Runtime unavailable
+        {unavailableEnvironment.label}
       </span>
 
     </div>

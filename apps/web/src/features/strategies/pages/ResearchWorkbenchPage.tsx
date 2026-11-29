@@ -25,6 +25,8 @@ import {
   ArrowLeft,
   Columns2,
   Command,
+  CircleDashed,
+  Package,
   Files,
   FolderOpen,
   Maximize2,
@@ -55,6 +57,9 @@ import {
   WorkspaceFileIcon,
 } from '../components/explorer/WorkspaceExplorer'
 
+import { LibraryManager } from '../components/workbench/LibraryManager'
+import { unavailableEnvironment } from '../types/libraryManager'
+import type { WorkbenchActivity } from '../types/libraryManager'
 import { ExecutionControls } from '../components/workbench/ExecutionControls'
 import { describeExecutionAction, isRunnablePythonFile } from '../types/executionActions'
 import type { ExecutionAction } from '../types/executionActions'
@@ -126,8 +131,6 @@ import { useResearchPreferences } from '../hooks/useResearchPreferences'
 import { ResearchThemeContext } from '../components/settings/ResearchThemeContext'
 import { ResearchSettingsDialog } from '../components/settings/ResearchSettingsDialog'
 import '../components/settings/research-themes.css'
-
-type Activity = 'explorer' | 'search'
 
 type Props = {
   ownerId: string
@@ -672,7 +675,7 @@ export default function ResearchWorkbenchPage({
   }
 
   function selectActivity(
-    next: Activity,
+    next: WorkbenchActivity,
   ) {
     setFocusMode(false)
     setTabMenu(null)
@@ -1115,6 +1118,12 @@ export default function ResearchWorkbenchPage({
           searchInputRef.current?.focus()
         })
 
+        break
+
+      case 'show-libraries':
+        setFocusMode(false)
+        setActivity('libraries')
+        setSidebarVisible(true)
         break
 
       case 'sidebar':
@@ -1758,6 +1767,29 @@ export default function ResearchWorkbenchPage({
 
             <button
               type="button"
+              className={`rs-activity-button ${
+                activity === 'libraries' && showSidebar
+                  ? 'rs-activity-active'
+                  : ''
+              }`}
+              onClick={() =>
+                selectActivity('libraries')
+              }
+              title={`Library Manager (${getShortcutLabel('show-libraries', preferences.shortcuts)})`}
+              aria-label="Library Manager"
+              aria-pressed={
+                activity === 'libraries' &&
+                showSidebar
+              }
+            >
+              <Package
+                size={23}
+                strokeWidth={1.5}
+              />
+            </button>
+
+            <button
+              type="button"
               className="rs-activity-button rs-settings-activity"
               title="Settings"
               aria-label="Open settings"
@@ -1768,7 +1800,7 @@ export default function ResearchWorkbenchPage({
           </nav>
         )}
 
-        {/* Explorer and search sidebar */}
+        {/* Research tools sidebar */}
 
         <AnimatedPanel
           open={showSidebar}
@@ -1808,6 +1840,13 @@ export default function ResearchWorkbenchPage({
                   }
                 />
 
+              ) : activity === 'libraries' ? (
+                <LibraryManager
+                  nodes={workspace.nodes}
+                  onOpenFile={(id) =>
+                    openFile(id)
+                  }
+                />
               ) : (
                 <>
                   <div className="rs-panel-heading">
@@ -2249,6 +2288,18 @@ export default function ResearchWorkbenchPage({
             {preferences.editor.insertSpaces
               ? `Spaces: ${preferences.editor.tabSize}`
               : `Tab Size: ${preferences.editor.tabSize}`}
+          </span>
+
+          <span
+            className="rs-runtime-status"
+            title={unavailableEnvironment.detail}
+          >
+            <CircleDashed
+              size={12}
+              aria-hidden="true"
+            />
+
+            {unavailableEnvironment.label}
           </span>
 
           <span>UTF-8</span>

@@ -1,5 +1,7 @@
 
 import { normalizeBottomPanel } from './bottomPanel'
+import { normalizeWorkbenchActivity } from './libraryManager'
+import type { WorkbenchActivity } from './libraryManager'
 import type { BottomPanel } from './bottomPanel'
 
 import { isFile } from './workspace'
@@ -23,7 +25,7 @@ type StorageService = Pick<
 export type WorkbenchSession = {
   openTabs: string[]
   activeFileId: string | null
-  activity: 'explorer' | 'search'
+  activity: WorkbenchActivity
   expandedFolderIds: string[]
   rootExpanded: boolean
   sidebarVisible: boolean
@@ -199,10 +201,7 @@ export function normalizeSession(
     openTabs,
     activeFileId,
 
-    activity:
-      raw.activity === 'search'
-        ? 'search'
-        : 'explorer',
+    activity: normalizeWorkbenchActivity(raw.activity),
 
     expandedFolderIds: validIds(
       raw.expandedFolderIds,

@@ -1,0 +1,136 @@
+.rs-library-manager {
+  min-width: 0;
+
+  color: var(--rs-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.rs-library-section {
+  padding: 12px;
+
+  border-top: 1px solid var(--rs-border);
+
+  overflow-wrap: anywhere;
+}
+
+.rs-library-section h3 {
+  margin: 0 0 10px;
+
+  color: var(--rs-muted);
+  font-size: 11px;
+  font-weight: 600;
+
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.rs-library-section p {
+  margin: 6px 0;
+
+  color: var(--rs-muted);
+}
+
+.rs-library-section strong {
+  font-weight: 500;
+  color: var(--rs-text);
+}
+
+.rs-library-runtime,
+.rs-library-state {
+  display: flex;
+  align-items: center;
+
+  gap: 8px;
+}
+
+.rs-library-runtime svg,
+.rs-library-state svg,
+.rs-library-open-file svg {
+  flex-shrink: 0;
+
+  color: var(--rs-muted);
+}
+
+.rs-library-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+
+  gap: 6px;
+
+  color: var(--rs-muted);
+}
+
+.research-studio .rs-library-open-file {
+  display: flex;
+  align-items: center;
+
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px;
+
+  text-align: left;
+  color: var(--rs-accent);
+
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+
+  cursor: pointer;
+}
+
+.research-studio .rs-library-open-file:hover {
+  background: var(--rs-hover);
+}
+
+.research-studio .rs-library-open-file:focus-visible {
+  outline: 2px solid var(--rs-accent);
+  outline-offset: 2px;
+}
+
+.rs-library-declarations {
+  list-style: none;
+
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.rs-library-declarations li {
+  display: flex;
+  align-items: baseline;
+
+  gap: 8px;
+  padding: 5px 0;
+
+  border-bottom: 1px solid var(--rs-border);
+}
+
+.rs-library-line {
+  flex-shrink: 0;
+
+  color: var(--rs-muted);
+  font-size: 10px;
+}
+
+.rs-library-declarations code {
+  min-width: 0;
+
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  color: var(--rs-text);
+}
+
+.rs-runtime-status {
+  display: inline-flex;
+  align-items: center;
+
+  gap: 4px;
+
+  color: var(--rs-muted);
+  flex-shrink: 0;
+}
+
+.rs-runtime-status svg {
+  flex-shrink: 0;
+}

@@ -4,6 +4,7 @@ export type WorkbenchAction =
   | 'quick-open'
   | 'save'
   | 'search'
+  | 'show-libraries'
   | 'sidebar'
   | 'output'
   | 'show-output'
@@ -66,6 +67,11 @@ export const workbenchCommands:
       shortcut: 'Ctrl+Shift+F',
     },
     {
+      id: 'show-libraries',
+      label: 'View: Show Library Manager',
+      detail: 'Inspect requested Python dependencies and environment availability',
+    },
+    {
       id: 'go-to-line',
       label: 'Editor: Go to Line',
       detail: 'Jump to a line and column',
@@ -96,7 +102,7 @@ export const workbenchCommands:
     {
       id: 'sidebar',
       label: 'View: Toggle Sidebar',
-      detail: 'Show or hide the Explorer',
+      detail: 'Show or hide the sidebar',
       shortcut: 'Alt+B',
     },
     {

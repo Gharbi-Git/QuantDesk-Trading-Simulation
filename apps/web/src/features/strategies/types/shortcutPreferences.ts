@@ -6,6 +6,7 @@ export const SHORTCUT_DEFINITIONS = [
   { action: 'quick-open', label: 'Quick open file', defaultLabel: 'Alt+P' },
   { action: 'save', label: 'Save workspace', defaultLabel: 'Ctrl+S' },
   { action: 'search', label: 'Find in workspace', defaultLabel: 'Ctrl+Shift+F / Alt+Shift+F' },
+  { action: 'show-libraries', label: 'Open Library Manager', defaultLabel: 'Unassigned' },
   { action: 'sidebar', label: 'Toggle sidebar', defaultLabel: 'Alt+B' },
   { action: 'output', label: 'Toggle output', defaultLabel: 'Alt+J' },
   { action: 'focus', label: 'Toggle focus mode', defaultLabel: 'Alt+Shift+Z' },
