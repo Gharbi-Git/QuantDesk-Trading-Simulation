@@ -1,0 +1,246 @@
+.qd-confirm-dialog {
+  --qd-dialog-bg: #24262a;
+  --qd-dialog-text: #d4d7dd;
+  --qd-dialog-muted: #9299a3;
+  --qd-dialog-border: #454b53;
+  --qd-dialog-hover: #343940;
+  --qd-dialog-accent: #86a9d2;
+  --qd-dialog-primary: #42678e;
+  --qd-dialog-danger: #a83e40;
+
+  position: fixed;
+  inset: 0;
+
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+
+  margin: auto;
+  padding: 0;
+
+  overflow: auto;
+
+  background: var(--qd-dialog-bg);
+  color: var(--qd-dialog-text);
+
+  border: 1px solid var(--qd-dialog-border);
+  border-radius: 7px;
+
+  box-shadow: 0 18px 70px rgba(0, 0, 0, 0.36);
+
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+
+  color-scheme: dark;
+}
+
+.qd-confirm-dialog[data-theme="dark"] {
+  --qd-dialog-bg: #191c21;
+  --qd-dialog-text: #e1e4e8;
+  --qd-dialog-muted: #a1a9b5;
+  --qd-dialog-border: #343a43;
+  --qd-dialog-hover: #282e36;
+  --qd-dialog-accent: #81b2e0;
+}
+
+.qd-confirm-dialog[data-theme="light"] {
+  --qd-dialog-bg: #ffffff;
+  --qd-dialog-text: #26313d;
+  --qd-dialog-muted: #596572;
+  --qd-dialog-border: #cbd1d9;
+  --qd-dialog-hover: #e0e5eb;
+  --qd-dialog-accent: #315b92;
+  --qd-dialog-primary: #315b92;
+
+  color-scheme: light;
+}
+
+.qd-confirm-dialog[data-theme="high-contrast"] {
+  --qd-dialog-bg: #000000;
+  --qd-dialog-text: #ffffff;
+  --qd-dialog-muted: #dedede;
+  --qd-dialog-border: #ffffff;
+  --qd-dialog-hover: #303030;
+  --qd-dialog-accent: #ffff00;
+}
+
+.qd-confirm-dialog[open] {
+  animation:
+    qd-confirm-enter 180ms
+    cubic-bezier(0.2, 0.8, 0.2, 1)
+    both;
+}
+
+.qd-confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.52);
+
+  animation:
+    qd-backdrop-enter 150ms ease-out both;
+}
+
+.qd-confirm-dialog * {
+  box-sizing: border-box;
+}
+
+.qd-confirm-shell {
+  padding: 22px;
+}
+
+.qd-confirm-header {
+  display: flex;
+  align-items: center;
+
+  gap: 12px;
+
+  margin-bottom: 18px;
+}
+
+.qd-confirm-header h2 {
+  margin: 0;
+
+  color: var(--qd-dialog-text);
+
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.qd-confirm-symbol {
+  display: grid;
+  place-items: center;
+
+  flex: 0 0 36px;
+
+  width: 36px;
+  height: 36px;
+
+  border-radius: 6px;
+
+  color: var(--qd-dialog-accent);
+  background: var(--qd-dialog-hover);
+
+  font-size: 21px;
+  font-weight: 600;
+}
+
+.qd-confirm-dialog[data-tone="warning"]
+.qd-confirm-symbol {
+  color: #bd842c;
+  background: rgba(194, 135, 40, 0.16);
+}
+
+.qd-confirm-dialog[data-tone="danger"]
+.qd-confirm-symbol {
+  color: #d96e70;
+  background: rgba(185, 67, 70, 0.15);
+}
+
+.qd-confirm-message {
+  margin: 0;
+
+  font-size: 14px;
+  line-height: 1.65;
+
+  overflow-wrap: anywhere;
+}
+
+.qd-confirm-detail {
+  margin: 10px 0 0;
+
+  color: var(--qd-dialog-muted);
+
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.qd-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+
+  gap: 8px;
+
+  margin-top: 24px;
+}
+
+.qd-confirm-dialog .qd-confirm-button {
+  min-height: 34px;
+
+  padding: 7px 13px;
+
+  border: 1px solid var(--qd-dialog-border);
+  border-radius: 4px;
+
+  background: transparent;
+  color: var(--qd-dialog-text);
+
+  font: inherit;
+  font-weight: 500;
+
+  cursor: pointer;
+
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    filter 120ms ease;
+}
+
+.qd-confirm-dialog .qd-confirm-secondary:hover {
+  background: var(--qd-dialog-hover);
+  border-color: var(--qd-dialog-muted);
+}
+
+.qd-confirm-dialog .qd-confirm-primary {
+  background: var(--qd-dialog-primary);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.qd-confirm-dialog .qd-confirm-danger {
+  background: var(--qd-dialog-danger);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.qd-confirm-primary:hover,
+.qd-confirm-danger:hover {
+  filter: brightness(1.13);
+}
+
+.qd-confirm-dialog .qd-confirm-button:focus-visible {
+  outline: 2px solid var(--qd-dialog-accent);
+  outline-offset: 3px;
+}
+
+@keyframes qd-confirm-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes qd-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qd-confirm-dialog[open],
+  .qd-confirm-dialog::backdrop {
+    animation: none;
+  }
+
+  .qd-confirm-dialog .qd-confirm-button {
+    transition: none;
+  }
+}

@@ -1,0 +1,79 @@
+
+/* Recent project and session metadata */
+
+.rp-resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 16px;
+
+  min-height: 62px;
+
+  margin: 0 0 24px;
+  padding: 12px 16px;
+
+  background: var(--rs-panel);
+  border: 1px solid var(--rs-border);
+}
+
+.rp-resume-details {
+  display: flex;
+  align-items: center;
+
+  gap: 12px;
+
+  min-width: 0;
+}
+
+.rp-resume-details > svg {
+  flex-shrink: 0;
+  color: var(--rs-accent);
+}
+
+.rp-resume-details > div {
+  display: flex;
+  flex-direction: column;
+
+  gap: 3px;
+  min-width: 0;
+}
+
+.rp-resume-details strong {
+  color: var(--rs-text);
+  font-size: 13px;
+  font-weight: 500;
+
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-resume-label {
+  color: var(--rs-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.research-studio .rp-resume button {
+  flex-shrink: 0;
+  color: var(--rs-accent);
+}
+
+.research-studio .rp-table {
+  min-width: 850px;
+}
+
+.rp-table .rp-date {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .rp-resume {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

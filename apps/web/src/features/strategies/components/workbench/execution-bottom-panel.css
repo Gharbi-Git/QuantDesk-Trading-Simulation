@@ -1,0 +1,58 @@
+.research-studio .rs-output.rs-execution-panel {
+  background: var(--rs-panel);
+  color: var(--rs-text);
+}
+
+.rs-execution-panel .rs-output-header {
+  background: var(--rs-toolbar);
+  border-bottom: 1px solid var(--rs-border);
+
+  gap: 8px;
+  min-width: 0;
+}
+
+.rs-execution-panel .rs-bottom-tabs {
+  min-width: 0;
+
+  overflow-x: auto;
+  scrollbar-width: thin;
+
+  flex: 1;
+}
+
+.research-studio .rs-output.rs-execution-panel .rs-bottom-tabs button {
+  flex-shrink: 0;
+  white-space: nowrap;
+
+  color: var(--rs-muted);
+}
+
+.research-studio .rs-output.rs-execution-panel .rs-bottom-tabs button[aria-selected="true"] {
+  color: var(--rs-text);
+  border-bottom-color: var(--rs-accent);
+}
+
+.rs-execution-panel .rs-output-header > button {
+  flex-shrink: 0;
+}
+
+.rs-execution-panel [role="tabpanel"][hidden] {
+  display: none;
+}
+
+.rs-execution-empty {
+  display: flex;
+  flex-direction: column;
+
+  gap: 4px;
+
+  font-family: "Segoe UI", system-ui, sans-serif;
+  line-height: 1.5;
+
+  color: var(--rs-muted);
+}
+
+.rs-execution-empty strong {
+  color: var(--rs-text);
+  font-weight: 500;
+}

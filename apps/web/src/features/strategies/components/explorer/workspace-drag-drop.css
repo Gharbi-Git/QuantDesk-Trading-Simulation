@@ -1,0 +1,45 @@
+
+/* Explorer drag-and-drop */
+
+/* Keep the entire Explorer area available
+   as a root-level drop destination. */
+
+.rs-workspace-explorer {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Dragged file or folder */
+
+.research-studio .rs-tree-row.rs-tree-dragging {
+  opacity: 0.45;
+}
+
+/* Highlight valid destination folders */
+
+.research-studio .rs-tree-row.rs-tree-drop-target,
+.research-studio .rs-tree-root.rs-tree-drop-target {
+  background: #34475d;
+
+  outline: 1px solid var(--rs-accent);
+  outline-offset: -1px;
+
+  color: var(--rs-text);
+}
+
+/* Prevent accidental text selection
+   while dragging an Explorer item. */
+
+.rs-explorer-drag-active .rs-tree-row,
+.rs-explorer-drag-active .rs-tree-root {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Retain normal text editing in
+   creation and rename inputs. */
+
+.rs-tree-draft input {
+  user-select: text;
+  -webkit-user-select: text;
+}

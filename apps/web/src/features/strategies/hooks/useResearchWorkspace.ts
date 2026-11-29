@@ -1,0 +1,373 @@
+
+import {
+  useCallback,
+  useEffect,
+  useState,
+} from 'react'
+
+import {
+  getDuplicateName,
+  getSubtreeIds,
+  initialWorkspace,
+  isFile,
+  isValidWorkspace,
+  validateName,
+} from '../types/workspace'
+import { moveWorkspaceNode } from '../types/workspaceMoves'
+import { defaultFilesPreferences } from '../types/filesPreferences'
+import type { FilesPreferences } from '../types/filesPreferences'
+
+import type {
+  NodeKind,
+  WorkspaceNode,
+} from '../types/workspace'
+import { workspaceKey } from '../types/projects'
+
+function loadWorkspace(storageKey: string | null) {
+  if (!storageKey) {
+    return {
+      nodes: initialWorkspace,
+      stored: false,
+      error: null,
+    }
+  }
+
+  try {
+    const raw = localStorage.getItem(storageKey)
+
+    if (raw) {
+      const parsed = JSON.parse(raw)
+
+      if (
+        parsed.version !== 1 ||
+        !isValidWorkspace(parsed.nodes)
+      ) {
+        throw new Error('Invalid workspace data.')
+      }
+
+      return {
+        nodes: parsed.nodes as WorkspaceNode[],
+        stored: true,
+        error: null,
+      }
+    }
+
+    return {
+      nodes: initialWorkspace,
+      stored: false,
+      error: null,
+    }
+  } catch {
+    return {
+      nodes: initialWorkspace,
+      stored: false,
+      error: 'Could not restore the saved workspace.',
+    }
+  }
+}
+
+export function useResearchWorkspace(
+  ownerId: string | null,
+  projectId: string,
+  autosave: FilesPreferences = defaultFilesPreferences(),
+) {
+  const storageKey = ownerId
+    ? workspaceKey(ownerId, projectId)
+    : null
+
+  const [initial] = useState(
+    () => loadWorkspace(storageKey),
+  )
+
+  const [nodes, setNodes] = useState(initial.nodes)
+
+  const [savedNodes, setSavedNodes] =
+    useState(initial.nodes)
+
+  const [hasStoredWorkspace, setHasStoredWorkspace] =
+    useState(initial.stored)
+
+  const [saveError, setSaveError] =
+    useState<string | null>(initial.error)
+
+  const dirty = nodes !== savedNodes
+
+  const dirtyIds = new Set(
+    nodes
+      .filter((node) => {
+        const saved = savedNodes.find(
+          (item) => item.id === node.id,
+        )
+
+        if (!saved) return true
+
+        if (
+          saved.name !== node.name ||
+          saved.parentId !== node.parentId ||
+          saved.kind !== node.kind
+        ) {
+          return true
+        }
+
+        return (
+          isFile(node) &&
+          isFile(saved) &&
+          node.content !== saved.content
+        )
+      })
+      .map((node) => node.id),
+  )
+
+  const save = useCallback((): boolean => {
+    if (!storageKey) {
+      setSaveError(
+        'Account unavailable. Local saving is disabled.',
+      )
+
+      return false
+    }
+
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          version: 1,
+          nodes,
+          savedAt: new Date().toISOString(),
+        }),
+      )
+
+      setSavedNodes(nodes)
+      setHasStoredWorkspace(true)
+      setSaveError(null)
+
+      return true
+    } catch {
+      setSaveError(
+        'Unable to save. Browser storage may be full or blocked.',
+      )
+
+      return false
+    }
+  }, [nodes, storageKey])
+
+  // Save shortly after the user stops editing.
+
+  useEffect(() => {
+    if (!autosave.enabled) return
+    if (!dirty || !storageKey) return
+
+    const timeout = window.setTimeout(() => {
+      save()
+    }, autosave.delayMs)
+
+    return () => {
+      window.clearTimeout(timeout)
+    }
+  }, [dirty, save,autosave.enabled,
+autosave.delayMs, storageKey])
+
+  // Protect edits that have not yet been saved.
+
+  useEffect(() => {
+    if (!dirty) return
+
+    function beforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+
+    window.addEventListener(
+      'beforeunload',
+      beforeUnload,
+    )
+
+    return () => {
+      window.removeEventListener(
+        'beforeunload',
+        beforeUnload,
+      )
+    }
+  }, [dirty])
+
+  function create(
+    kind: NodeKind,
+    parentId: string | null,
+    rawName: string,
+  ): string {
+    const name = rawName.trim()
+
+    const error = validateName(
+      nodes,
+      parentId,
+      name,
+    )
+
+    if (error) throw new Error(error)
+
+    const id = crypto.randomUUID()
+
+    const node: WorkspaceNode =
+      kind === 'file'
+        ? {
+            id,
+            name,
+            parentId,
+            kind,
+            content: '',
+          }
+        : {
+            id,
+            name,
+            parentId,
+            kind,
+          }
+
+    setNodes((previous) => [...previous, node])
+
+    return id
+  }
+
+  function rename(id: string, rawName: string) {
+    const node = nodes.find(
+      (item) => item.id === id,
+    )
+
+    if (!node) {
+      throw new Error('This item no longer exists.')
+    }
+
+    const name = rawName.trim()
+
+    const error = validateName(
+      nodes,
+      node.parentId,
+      name,
+      id,
+    )
+
+    if (error) throw new Error(error)
+
+    if (node.name === name) return
+
+    setNodes((previous) =>
+      previous.map((item) =>
+        item.id === id
+          ? { ...item, name }
+          : item,
+      ),
+    )
+  }
+
+  function updateFile(id: string, content: string) {
+    setNodes((previous) => {
+      const file = previous.find(
+        (node) => node.id === id,
+      )
+
+      if (
+        !file ||
+        !isFile(file) ||
+        file.content === content
+      ) {
+        return previous
+      }
+
+      return previous.map((node) =>
+        node.id === id && isFile(node)
+          ? { ...node, content }
+          : node,
+      )
+    })
+  }
+
+  function remove(id: string): Set<string> {
+    const removed = getSubtreeIds(nodes, id)
+
+    setNodes((previous) =>
+      previous.filter(
+        (node) => !removed.has(node.id),
+      ),
+    )
+
+    return removed
+  }
+
+  function duplicate(id: string): string {
+    const file = nodes.find(
+      (node) => node.id === id,
+    )
+
+    if (!file || !isFile(file)) {
+      throw new Error('Select a file to duplicate.')
+    }
+
+    const name = getDuplicateName(nodes, file)
+
+    const error = validateName(
+      nodes,
+      file.parentId,
+      name,
+    )
+
+    if (error) throw new Error(error)
+
+    const duplicateId = crypto.randomUUID()
+
+    setNodes((previous) => [
+      ...previous,
+      {
+        ...file,
+        id: duplicateId,
+        name,
+      },
+    ])
+
+    return duplicateId
+  }
+
+  const status = saveError
+    ? saveError
+    : !storageKey
+      ? 'In-memory workspace'
+      : dirty
+        ? 'Unsaved changes'
+        : hasStoredWorkspace
+          ? 'Saved locally'
+          : 'Sample workspace'
+  function move(
+  id: string,
+  targetParentId: string | null,
+): boolean {
+  const next = moveWorkspaceNode(
+    nodes,
+    id,
+    targetParentId,
+  )
+
+  if (next === nodes) {
+    return false
+  }
+
+  setNodes(next)
+
+  return true
+}
+  return {
+  nodes,
+  dirty,
+  dirtyIds,
+  saveError,
+  status,
+  save,
+  create,
+  rename,
+  updateFile,
+  remove,
+  duplicate,
+  move,
+}
+}
+
+export type ResearchWorkspace =
+  ReturnType<typeof useResearchWorkspace>

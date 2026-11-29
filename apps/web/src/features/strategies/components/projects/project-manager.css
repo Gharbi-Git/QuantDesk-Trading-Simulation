@@ -1,0 +1,303 @@
+
+/* Research project manager */
+
+.rp-main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--rs-background);
+}
+
+.rp-content {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 48px 36px;
+}
+
+.rp-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 32px;
+}
+
+.rp-heading h1 {
+  margin: 0 0 8px;
+  color: var(--rs-text);
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.rp-heading p {
+  margin: 0;
+  color: var(--rs-muted);
+  font-size: 13px;
+}
+
+/* Action buttons */
+
+.research-studio .rp-primary,
+.research-studio .rp-secondary {
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 3px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.research-studio .rp-primary {
+  background: #395b7e;
+  color: #edf3fa;
+  border: 1px solid #4b7097;
+}
+
+.research-studio .rp-primary:hover:not(:disabled) {
+  background: #456b93;
+}
+
+.research-studio .rp-secondary {
+  border: 1px solid var(--rs-border);
+  color: var(--rs-text);
+}
+
+/* Inline creation and rename form */
+
+.rp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 580px;
+  margin: 0 0 26px;
+  padding: 18px;
+  background: var(--rs-panel);
+  border: 1px solid var(--rs-border);
+}
+
+.rp-form-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rp-form-heading strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.research-studio .rp-form-heading button {
+  width: 26px;
+  height: 26px;
+  color: var(--rs-muted);
+}
+
+.rp-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--rs-text);
+}
+
+.research-studio .rp-form input,
+.research-studio .rp-form select {
+  width: 100%;
+  min-width: 0;
+  height: 35px;
+  padding: 0 10px;
+  background: var(--rs-background);
+  color: var(--rs-text);
+  border: 1px solid #454b53;
+  border-radius: 3px;
+  font: inherit;
+  box-shadow: none;
+  outline: none;
+}
+
+.research-studio .rp-form input:focus,
+.research-studio .rp-form select:focus {
+  border-color: var(--rs-accent);
+}
+
+.rp-form small {
+  color: var(--rs-muted);
+  font-size: 11px;
+}
+
+.rp-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rp-error {
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border-left: 2px solid #d78c87;
+  color: #e2a39d;
+  background: #302425;
+  font-size: 12px;
+}
+
+/* Project search */
+
+.rp-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  color: var(--rs-muted);
+  font-size: 12px;
+}
+
+.rp-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 320px;
+  max-width: 75%;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--rs-panel);
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+}
+
+.rp-search:focus-within {
+  border-color: var(--rs-accent);
+}
+
+.rp-search > svg {
+  flex-shrink: 0;
+}
+
+.research-studio .rp-search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  background: transparent;
+  color: var(--rs-text);
+  border: 0;
+  font: inherit;
+  outline: none;
+  box-shadow: none;
+}
+
+/* Project table */
+
+.rp-table-container {
+  overflow-x: auto;
+}
+
+.research-studio .rp-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: 13px;
+}
+
+.rp-table th {
+  height: 32px;
+  padding: 0 12px;
+  color: var(--rs-muted);
+  border-bottom: 1px solid var(--rs-border);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-align: left;
+}
+
+.rp-table th:last-child {
+  text-align: right;
+}
+
+.rp-table td {
+  height: 56px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--rs-border);
+  color: var(--rs-muted);
+  vertical-align: middle;
+}
+
+.rp-table tbody tr:hover {
+  background: #252a30;
+}
+
+.research-studio .rp-project-link {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+  color: var(--rs-text);
+  text-align: left;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.research-studio .rp-project-link:hover {
+  color: #b3cde9;
+  background: transparent;
+}
+
+.rp-project-link > svg {
+  color: var(--rs-accent);
+}
+
+.rp-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.research-studio .rp-row-actions button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  color: var(--rs-muted);
+}
+
+.research-studio .rp-row-actions .rp-open {
+  color: #a4c5e8;
+  font-size: 12px;
+}
+
+.research-studio .rp-row-actions .rp-delete:hover {
+  color: #e2a39d;
+  background: #382a2a;
+}
+
+/* Empty project list */
+
+.rp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 200px;
+  color: var(--rs-muted);
+}
+
+.rp-empty p {
+  margin: 0;
+}
+
+@media (max-width: 700px) {
+  .rp-content {
+    padding: 28px 16px;
+  }
+
+  .rp-heading {
+    flex-wrap: wrap;
+  }
+
+  .rp-heading h1 {
+    font-size: 23px;
+  }
+}
