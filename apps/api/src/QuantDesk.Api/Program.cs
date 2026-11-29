@@ -400,6 +400,7 @@ builder.Services.AddAuthorization(options =>
 // Application middleware
 // -------------------------------------------------------
 
+QuantDesk.Api.ExchangeIntegration.OperationalExchangeApi.Add(builder);
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -795,6 +796,7 @@ app.MapPortfolioInsights();
 app.MapPlayerProfileEndpoints();
 app.MapIdentityAdministration();
 
+QuantDesk.Api.ExchangeIntegration.OperationalExchangeApi.Map(app);
 app.Run();
 
 public partial class Program { }

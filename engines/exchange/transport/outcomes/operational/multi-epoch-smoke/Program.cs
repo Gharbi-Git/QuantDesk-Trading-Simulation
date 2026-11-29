@@ -17,6 +17,8 @@ using QuantDesk.Modules.Portfolio.Domain.Entities;
 if (args.Length != 4 || args.Any(p => !File.Exists(p))) throw new ArgumentException("Pass native exchange, v1 SQL, v2 SQL and native verifier.");
 var raw = Environment.GetEnvironmentVariable("QD_TEST_CONNECTION_STRING") ?? throw new InvalidOperationException("QD_TEST_CONNECTION_STRING required.");
 if (new NpgsqlConnectionStringBuilder(raw).Database != "quantdesk_test") throw new InvalidOperationException("Use quantdesk_test only.");
+var apiComposition = Environment.GetEnvironmentVariable("QD_TEST_API_COMPOSITION") == "1";
+if (apiComposition) ApiCompositionSmoke.CheckGuards(raw);
 var options = new DbContextOptionsBuilder<QuantDeskDbContext>().UseNpgsql(raw).Options;
 var epoch = Guid.NewGuid();
 var directory = Path.Combine(Path.GetTempPath(), "qd-settlement-" + epoch.ToString("N"));
@@ -69,13 +71,14 @@ try
         var client = server.Client;
         Check((await client.GetStatusAsync()).HighWatermark == 0, "fresh V4 epoch");
         var dispatcher = new OperationalTradingFlow(client, options, schemaVersion: 2);
-        using (var disabled = MakeHost(client, enabled: false))
+        using (var disabled = MakeHost(client, server.Port, enabled: false))
         {
             await disabled.StartAsync();
             Check(disabled.Services.GetService<OperationalHostedRecovery>() is null,"default disabled");
+            if (apiComposition) await ApiCompositionSmoke.VerifyHttpAsync(disabled, enabled: false);
             await disabled.StopAsync();
         }
-        using (var unbound = MakeHost(client))
+        using (var unbound = MakeHost(client, server.Port))
         {
             bool refused = false;
             try { await unbound.StartAsync(); }
@@ -142,7 +145,7 @@ try
             await using var q=new NpgsqlCommand("SELECT qd_exchange_v4.assert_retirement_ready(@epoch,8::bigint)",conn);
             q.Parameters.AddWithValue("epoch",epoch); await q.ExecuteNonQueryAsync();
         }
-        using (var host=MakeHost(client))
+        using (var host=MakeHost(client, server.Port))
         {
             await host.StartAsync();
             try {
@@ -153,6 +156,7 @@ try
                     await Task.Delay(50,timeout.Token);
                 }
                 Check((await host.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync()).Status==HealthStatus.Healthy,"v2 host ready");
+                if (apiComposition) await ApiCompositionSmoke.VerifyHttpAsync(host, enabled: true);
             } finally { await host.StopAsync(); }
         }
         Console.WriteLine("PASS: schema v2 financial dispatch, recovery, drained terminal reservations and hosted recovery");
@@ -230,7 +234,7 @@ try
         {
             Check((await stale.Client.GetCommandReceiptAsync(buyCommand))?.Record.Accepted?.Submitted?.Fills.Count==2,"retired receipt readable");
             await MustDbReject(()=>new OperationalTradingFlow(stale.Client,options,2).ProcessNextAsync());
-            using var oldHost=MakeHost(stale.Client);
+            using var oldHost=MakeHost(stale.Client, stale.Port);
             await MustDbReject(()=>oldHost.StartAsync());
             Check(oldHost.Services.GetRequiredService<OperationalHostedRecovery>().Health.State=="Faulted","old host fenced");
             Check((await stale.Client.GetStatusAsync()).HighWatermark==8,"stale engine unchanged");
@@ -286,8 +290,9 @@ finally
     finally { Directory.Delete(directory, recursive: true); }
 }
 
-IHost MakeHost(OutcomeExchangeClient client, bool enabled = true, bool resume = false)
+IHost MakeHost(OutcomeExchangeClient client, int port, bool enabled = true, bool resume = false)
 {
+    if (apiComposition) return ApiCompositionSmoke.Create(raw, port, client.JournalEpoch, enabled);
     var builder = Host.CreateApplicationBuilder();
     builder.Services.AddOperationalRecoveryCandidate(client, raw, enabled, resume, schemaVersion: 2);
     builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(30));
