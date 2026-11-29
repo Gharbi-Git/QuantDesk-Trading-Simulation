@@ -93,6 +93,7 @@ try
     await Expect<InvalidOperationException>(async () => { await repo.ReadAsync(race.Id); });
     Console.WriteLine("PASS: invalid persisted aggregate fails closed");
     await ArenaCreationSmoke.RunAsync(connectionString);
+    await ArenaAccountFundingSmoke.RunAsync(connectionString);
 }
 finally
 {

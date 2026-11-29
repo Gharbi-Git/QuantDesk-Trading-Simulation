@@ -64,6 +64,16 @@ public sealed class ArenaMatchRepository
         if (snapshot.Version != expectedVersion) throw new ArenaConcurrencyException();
         var match = snapshot.Match;
         mutate(match);
+        var result = await PersistCoreAsync(connection, tx, match, expectedVersion, ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    // Shared transaction boundary for trusted Arena account provisioning.
+    internal static async Task<ArenaMatchSnapshot> PersistCoreAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
+        ArenaMatch match, long expectedVersion, CancellationToken ct)
+    {
+        var id = match.Id;
         long next = checked(expectedVersion + 1);
         await using (var cmd = new NpgsqlCommand("""
             UPDATE qd_arena.arena_matches SET state=@state,changed_ticks=@changed,warmup_end_ticks=@warmup,
@@ -103,11 +113,10 @@ public sealed class ArenaMatchRepository
             cmd.Parameters.AddWithValue("ready", p.IsReady);
             if (await cmd.ExecuteNonQueryAsync(ct) != 1) throw new InvalidOperationException("Stored participant identity differs.");
         }
-        await tx.CommitAsync(ct);
         return new(match, next);
     }
 
-    private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
+    internal async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
     {
         var connection = new NpgsqlConnection(_connection);
         try
@@ -127,7 +136,7 @@ public sealed class ArenaMatchRepository
     private static Guid? Uuid(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetGuid(i);
 
     // One statement gives a consistent snapshot even with concurrent writers.
-    private static async Task<ArenaMatchSnapshot?> ReadCoreAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, Guid id, CancellationToken ct)
+    internal static async Task<ArenaMatchSnapshot?> ReadCoreAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, Guid id, CancellationToken ct)
     {
         await using var cmd = new NpgsqlCommand("""
             SELECT m.session_id,m.mode,m.rules_version,m.starting_cash,m.warmup_ticks,m.countdown_ticks,m.trading_ticks,
