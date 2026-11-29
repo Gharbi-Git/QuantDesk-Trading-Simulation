@@ -24,6 +24,7 @@ import { getChildren, getNodePath, getSubtreeIds } from "../../types/workspace";
 
 import { validateWorkspaceMove } from "../../types/workspaceMoves";
 
+import { isRunnablePythonFile } from "../../types/executionActions";
 import type { NodeKind, WorkspaceNode } from "../../types/workspace";
 
 import type { ResearchWorkspace } from "../../hooks/useResearchWorkspace";
@@ -41,6 +42,7 @@ type Props = {
   setRootExpanded: Dispatch<SetStateAction<boolean>>;
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  onRunFile: (id: string) => void;
 };
 
 type Draft =
@@ -82,6 +84,7 @@ export function WorkspaceExplorer({
   setRootExpanded,
   onOpen,
   onDelete,
+  onRunFile,
 }: Props) {
   const { nodes } = workspace;
 
@@ -899,6 +902,19 @@ export function WorkspaceExplorer({
                   }}
                 >
                   Open file
+                </button>
+              )}
+
+              {isRunnablePythonFile(menuNode) && (
+                <button
+                  type="button"
+                  title="Runtime not connected ? show request target"
+                  onClick={() => {
+                    setMenu(null);
+                    onRunFile(menuNode.id);
+                  }}
+                >
+                  Run Python File
                 </button>
               )}
 

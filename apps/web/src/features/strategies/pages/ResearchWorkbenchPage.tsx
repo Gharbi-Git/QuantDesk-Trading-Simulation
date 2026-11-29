@@ -23,7 +23,6 @@ import {
 } from '../types/researchNavigation'
 import {
   ArrowLeft,
-  ChartLine,
   Columns2,
   Command,
   Files,
@@ -32,7 +31,6 @@ import {
   Minimize2,
   PanelBottom,
   PanelLeft,
-  Play,
   Rows2,
   Save,
   Search,
@@ -57,6 +55,9 @@ import {
   WorkspaceFileIcon,
 } from '../components/explorer/WorkspaceExplorer'
 
+import { ExecutionControls } from '../components/workbench/ExecutionControls'
+import { describeExecutionAction, isRunnablePythonFile } from '../types/executionActions'
+import type { ExecutionAction } from '../types/executionActions'
 import { ExecutionBottomPanel } from '../components/workbench/ExecutionBottomPanel'
 import { ResizeHandle } from '../components/workbench/ResizeHandle'
 import { AnimatedPanel } from '../components/feedback/AnimatedPanel'
@@ -243,6 +244,8 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
   // Temporary interface state
   // ----------------------------------------
+
+  const [executionNotice, setExecutionNotice] = useState('')
 
   const [focusMode, setFocusMode] =
     useState(false)
@@ -1065,6 +1068,16 @@ export default function ResearchWorkbenchPage({
   // Workbench command execution
   // ----------------------------------------
 
+  function handleExecutionAction(action: ExecutionAction) {
+    setExecutionNotice(
+      describeExecutionAction(action, workspace.nodes),
+    )
+
+    setFocusMode(false)
+    setActiveBottomPanel('output')
+    setOutputVisible(true)
+  }
+
   function executeAction(
     action: WorkbenchAction | 'settings',
   ) {
@@ -1112,6 +1125,25 @@ export default function ResearchWorkbenchPage({
       case 'output':
         setFocusMode(false)
         setOutputVisible(!showOutput)
+        break
+
+      case 'run-file':
+        handleExecutionAction({
+          kind: 'run-file',
+          fileId: currentFile?.id ?? null,
+        })
+        break
+
+      case 'run-project':
+        handleExecutionAction({
+          kind: 'run-project',
+        })
+        break
+
+      case 'stop-execution':
+        handleExecutionAction({
+          kind: 'stop',
+        })
         break
 
       case 'show-output':
@@ -1534,31 +1566,14 @@ export default function ResearchWorkbenchPage({
             Save
           </button>
 
-          {/* Python execution */}
-
-          <button
-            type="button"
-            className="rs-tool-button rs-run-button"
-            disabled
-            title="Python execution is not connected yet"
-          >
-            <Play size={15} />
-
-            Run
-          </button>
-
-          {/* Backtesting */}
-
-          <button
-            type="button"
-            className="rs-tool-button"
-            disabled
-            title="Backtesting engine is not connected yet"
-          >
-            <ChartLine size={16} />
-
-            Backtest
-          </button>
+          <ExecutionControls
+            activePythonFileId={
+              isRunnablePythonFile(currentFile)
+                ? currentFile.id
+                : null
+            }
+            onAction={handleExecutionAction}
+          />
 
           <span className="rs-toolbar-separator" />
 
@@ -1785,6 +1800,12 @@ export default function ResearchWorkbenchPage({
                     openFile(id)
                   }
                   onDelete={deleteNode}
+                  onRunFile={(id) =>
+                    handleExecutionAction({
+                      kind: 'run-file',
+                      fileId: id,
+                    })
+                  }
                 />
 
               ) : (
@@ -1993,6 +2014,12 @@ export default function ResearchWorkbenchPage({
                   nodes={workspace.nodes}
 
                   dirtyIds={workspace.dirtyIds}
+                  onRunFile={(id) =>
+                    handleExecutionAction({
+                      kind: 'run-file',
+                      fileId: id,
+                    })
+                  }
 
                   drag={drag}
 
@@ -2109,6 +2136,7 @@ export default function ResearchWorkbenchPage({
               height={outputHeight}
               projectName={project.name}
               saveError={workspace.saveError}
+              executionNotice={executionNotice}
               onSelect={setActiveBottomPanel}
               onClose={() => setOutputVisible(false)}
             />

@@ -10,6 +10,9 @@ export type WorkbenchAction =
   | 'show-problems'
   | 'show-results'
   | 'show-runs'
+  | 'run-file'
+  | 'run-project'
+  | 'stop-execution'
   | 'focus'
   | 'close-tab'
   | 'next-tab'
@@ -121,6 +124,21 @@ export const workbenchCommands:
       id: 'show-runs',
       label: 'View: Show Runs',
       detail: 'Open execution history',
+    },
+    {
+      id: 'run-file',
+      label: 'Execution: Run File',
+      detail: 'Target the active Python file (runtime unavailable)',
+    },
+    {
+      id: 'run-project',
+      label: 'Execution: Run Project',
+      detail: 'Target the project entry point (runtime unavailable)',
+    },
+    {
+      id: 'stop-execution',
+      label: 'Execution: Stop',
+      detail: 'No active execution while runtime is unavailable',
     },
     {
       id: 'focus',

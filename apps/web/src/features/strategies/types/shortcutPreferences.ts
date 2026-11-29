@@ -22,6 +22,9 @@ export const SHORTCUT_DEFINITIONS = [
   { action: 'focus-other-group', label: 'Focus other editor group', defaultLabel: 'Unassigned' },
   { action: 'move-other-group', label: 'Move tab to other group', defaultLabel: 'Unassigned' },
   { action: 'close-group', label: 'Close editor group', defaultLabel: 'Unassigned' },
+  { action: 'run-file', label: 'Run Python file', defaultLabel: 'Unassigned' },
+  { action: 'run-project', label: 'Run project', defaultLabel: 'Unassigned' },
+  { action: 'stop-execution', label: 'Stop execution', defaultLabel: 'Unassigned' },
 ] as const satisfies readonly {
   action: WorkbenchAction
   label: string

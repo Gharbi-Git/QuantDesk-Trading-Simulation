@@ -9,6 +9,7 @@ import {
   FileCode2,
   FolderOpen,
   Pin,
+  Play,
   Search,
   X,
 } from 'lucide-react'
@@ -25,6 +26,8 @@ import {
   getNodePath,
   isFile,
 } from '../../types/workspace'
+
+import { isRunnablePythonFile } from '../../types/executionActions'
 
 import type {
   WorkspaceNode,
@@ -86,6 +89,7 @@ type Props = {
   ) => void
 
   onCloseGroup: () => void
+  onRunFile: (id: string) => void
 
   onMenu: (
     menu: GroupTabMenu,
@@ -141,6 +145,7 @@ export function EditorGroupPane({
   onOpen,
   onClose,
   onCloseGroup,
+  onRunFile,
   onMenu,
   onDragStart,
   onDragEnd,
@@ -566,12 +571,24 @@ export function EditorGroupPane({
             name={currentFile.name}
           />
 
-          <span translate="no">
-            {getNodePath(
-              nodes,
-              currentFile.id,
-            )}
+          <span
+            className="rs-breadcrumb-path"
+            translate="no"
+          >
+            {getNodePath(nodes, currentFile.id)}
           </span>
+
+          {isRunnablePythonFile(currentFile) && (
+            <button
+              type="button"
+              className="rs-icon-button rs-editor-run"
+              title="Runtime not connected ? show request target"
+              aria-label={'Run ' + currentFile.name}
+              onClick={() => onRunFile(currentFile.id)}
+            >
+              <Play size={14} />
+            </button>
+          )}
 
         </div>
       )}

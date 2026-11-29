@@ -18,6 +18,7 @@ type Props = {
   height: number
   projectName: string
   saveError: string | null
+  executionNotice: string
   onSelect: (panel: BottomPanel) => void
   onClose: () => void
 }
@@ -51,6 +52,7 @@ export function ExecutionBottomPanel({
   height,
   projectName,
   saveError,
+  executionNotice,
   onSelect,
   onClose,
 }: Props) {
@@ -158,6 +160,15 @@ export function ExecutionBottomPanel({
               <div className="rs-output-muted">
                 Python execution environment not connected.
               </div>
+
+              {executionNotice && (
+                <div
+                  className="rs-execution-notice"
+                  role="status"
+                >
+                  {executionNotice}
+                </div>
+              )}
 
               {saveError && (
                 <div className="rs-save-error">
