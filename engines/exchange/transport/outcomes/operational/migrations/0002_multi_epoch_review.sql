@@ -1,11 +1,17 @@
--- M06.12c.6 — REVIEW CANDIDATE ONLY. Execute inside an explicit transaction.
--- No live deployment; no runtime v2 host/client yet. Stop all engine/backend/M07 writers.
+-- M06.12c.6 / M06.13.2: explicit transaction, isolated review or fresh local test provisioning.
+-- No production deployment. Stop all engine/backend/M07 writers.
 DO $$ BEGIN
-    IF current_database() <> 'quantdesk_test' OR current_setting('quantdesk.multi_epoch_review',true) IS DISTINCT FROM 'rollback-test' THEN
-        RAISE EXCEPTION 'Multi-epoch review requires explicit isolated rollback test';
+    IF current_database() <> 'quantdesk_test' OR COALESCE(current_setting('quantdesk.multi_epoch_review',true),'') NOT IN ('rollback-test','local-test-provision') THEN
+        RAISE EXCEPTION 'Multi-epoch review requires explicit isolated rollback test or local test provisioning';
     END IF;
     IF NOT pg_try_advisory_xact_lock(6061204::bigint) OR NOT pg_try_advisory_xact_lock(6061203::bigint) THEN
         RAISE EXCEPTION 'Operational host or flow still owns lease' USING ERRCODE='23514';
+    END IF;
+    IF current_setting('quantdesk.multi_epoch_review',true) = 'local-test-provision' THEN
+        LOCK TABLE qd_exchange_v4.journal_binding, qd_exchange_v4.commands, public.equity_order_reservations IN SHARE ROW EXCLUSIVE MODE;
+        IF EXISTS (SELECT 1 FROM qd_exchange_v4.journal_binding) OR EXISTS (SELECT 1 FROM qd_exchange_v4.commands) OR EXISTS (SELECT 1 FROM public.equity_order_reservations WHERE status='Active') THEN
+            RAISE EXCEPTION 'Local provisioning requires empty registry and no active reservations' USING ERRCODE='23514';
+        END IF;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM qd_exchange_v4.schema_version WHERE singleton AND version=1) THEN
         RAISE EXCEPTION 'Expected schema version 1';
@@ -180,4 +186,4 @@ BEGIN
 END $$;
 REVOKE ALL ON ALL TABLES IN SCHEMA qd_exchange_v4 FROM PUBLIC;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA qd_exchange_v4 FROM PUBLIC;
--- No service grants; no deployment or runtime wiring in this package.
+-- No service grants; explicit local test provisioning only.

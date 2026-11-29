@@ -43,6 +43,8 @@ try
     await using (var db = new QuantDeskDbContext(options))
     {
         await db.Database.MigrateAsync();
+        if (Environment.GetEnvironmentVariable("QD_TEST_PROVISIONING") == "1")
+            await ProvisioningSmoke.RunAsync(raw, args[0], args[1], args[2], directory);
         // Explicit test provisioning. Refuse to reuse any existing operational schema.
         await using (var schemaTx = await db.Database.BeginTransactionAsync())
         {
