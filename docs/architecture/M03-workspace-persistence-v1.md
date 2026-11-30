@@ -240,3 +240,47 @@ Frontend persistence integration belongs to Phase 5.
 
 Resolve these decisions before implementing
 the corresponding production functionality.
+## Phase 4.2B - Workspace hierarchy decisions
+
+Workspace source is represented by immutable logical nodes
+and validated WorkspaceSnapshot instances.
+
+Node identifiers are case-sensitive opaque ASCII strings.
+
+Filename collision keys use Unicode 16.0.0 full default
+case folding, using embedded Unicode C and F mappings.
+
+The pinned CaseFolding.txt file and its license are
+stored in the repository.
+
+Filename spelling is preserved. Non-NFC filenames
+are rejected rather than silently normalized.
+
+Initial workspace limits:
+
+- Maximum 511 logical nodes.
+- Maximum 2 MiB per source file.
+- Maximum 32 MiB aggregate source content.
+- Maximum 16 relative path segments.
+- Maximum 512 UTF-8 bytes per relative path.
+- Maximum 128 UTF-8 bytes per path segment.
+
+Archive generation must independently enforce:
+
+- Maximum 512 archive entries.
+- Maximum 8 MiB compressed size.
+- Maximum 32 MiB expanded size.
+- Maximum aggregate compression ratio of 100:1.
+
+Archive overhead and manifest size count toward
+the actual archive limits.
+
+Workspace snapshots preserve stable file identities
+across renames and moves.
+
+Python entry-point paths are resolved by the backend
+from validated stable file identifiers.
+
+Unicode normalization version parity and actual
+Windows/Linux filesystem staging remain subject
+to later cross-platform verification.
