@@ -763,3 +763,107 @@ connecting to a database.
 
 Actual database constraint enforcement is verified
 during PostgreSQL integration testing.
+## Phase 4.3B - Source archive and revision persistence
+
+SourceArchive is mapped to source_archives.
+
+WorkspaceRevision is mapped to workspace_revisions.
+
+Both use explicit IEntityTypeConfiguration mappings.
+
+Archive and revision identifiers are assigned
+by the domain.
+
+Source archive binary content is persisted in
+PostgreSQL bytea using the private _content field.
+
+The binary field is not exposed through a
+public mutable domain property.
+
+Archive database constraints enforce:
+
+- Nonempty identifiers.
+- Supported archive format version.
+- SHA-256 digest representation.
+- Compressed and expanded size bounds.
+- Archive entry-count bounds.
+- Aggregate compression-ratio bounds.
+- Equality between actual binary length and
+  recorded compressed size.
+
+Digest content verification remains an
+application and domain responsibility.
+
+Actual ZIP and manifest validation remains
+a responsibility of the archive service.
+
+SourceArchive defines an alternate key:
+
+(ProjectId, Id)
+
+WorkspaceRevision references SourceArchive through:
+
+(ProjectId, SourceArchiveId)
+
+This prevents cross-project archive references.
+
+WorkspaceRevision defines a unique index on:
+
+(ProjectId, RevisionNumber)
+
+WorkspaceRevision also defines an alternate key:
+
+(ProjectId, Id, RevisionNumber)
+
+ResearchProject references its current revision
+through:
+
+(Id, CurrentRevisionId, CurrentRevisionNumber)
+
+The referenced principal key is:
+
+(ProjectId, Id, RevisionNumber)
+
+This ensures that the current revision belongs
+to the project and matches its declared number.
+
+The current revision relationship is optional
+during initial project construction.
+
+Project, archive and revision relationships
+use restrictive foreign key deletion behavior.
+
+Multiple revisions may reference the same
+immutable archive within a project.
+
+Archive digest indexes are intentionally
+nonunique and project-scoped.
+
+Archive deduplication is not yet implemented.
+
+Initial project creation and subsequent workspace
+saves require atomic database transactions.
+
+The circular project/current-revision dependency
+must be handled using valid insertion ordering.
+
+Multiple SaveChanges operations may be used
+within one database transaction.
+
+Database foreign keys must never be disabled
+to accommodate application insertion ordering.
+
+Mapping tests verify combined model construction,
+composite keys, column types, check constraints
+and PostgreSQL SQL generation.
+
+Mapping tests do not connect to a live database.
+
+Historical immutability through the application
+write path remains mandatory.
+
+Restrictive foreign keys do not prohibit all
+direct SQL updates or explicit deletions.
+
+Actual database behavior, rollback and concurrency
+are verified in later integration checkpoints.
