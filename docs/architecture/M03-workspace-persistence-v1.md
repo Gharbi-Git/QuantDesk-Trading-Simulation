@@ -637,3 +637,71 @@ datasets.
 Public dataset attachment functionality remains
 disabled until the M01 authorization interface
 is available.
+## Phase 4.2G - Domain audit
+
+All five principal research persistence entities
+have been implemented:
+
+- ResearchProject.
+- WorkspaceRevision.
+- SourceArchive.
+- RunConfiguration.
+- DatasetAttachment.
+
+Supporting domain components include:
+
+- Immutable workspace nodes.
+- Validated workspace snapshots.
+- Portable path rules.
+- Pinned Unicode case folding.
+- Source archive resource limits.
+- QEC numeric validation.
+- Structured execution parameter validation.
+- Dataset attachment collection validation.
+- Run configuration collection validation.
+
+RunConfigurationSetRules enforces:
+
+- Same-project configuration ownership.
+- Unique configuration identities.
+- Unique normalized configuration names.
+- Maximum 50 configurations per project.
+- Consistent configuration metadata.
+
+Existing broken entry-point references remain permitted.
+
+Collection validation does not replace transactional
+database constraints or concurrency control.
+
+Cross-component domain regression tests verify:
+
+- Complete research workspace construction.
+- Source revision and archive relationships.
+- Stable entry-point identity across source changes.
+- Preservation of broken run configurations.
+- Independent dataset replacement.
+- Rejection of stale workspace saves.
+- Rejection of mutations on deleted projects.
+
+The domain does not establish authorization to
+execute code or access market datasets.
+
+Production acceptance requirements remain:
+
+- Database-enforced same-project relationships.
+- Transactional initial revision creation.
+- Optimistic concurrency.
+- Archive structure and manifest validation.
+- Transactional collection limits.
+- Owner-scoped HTTP authorization.
+- Dataset authorization.
+- Revision retention and storage quotas.
+- Stable node identity handling across revisions.
+- Cross-platform Unicode normalization verification.
+- Production QEC wire-policy parity.
+- Canonical submission fingerprint implementation.
+
+The domain audit is complete after successful local
+regression tests.
+
+This does not represent production security approval.
