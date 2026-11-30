@@ -480,3 +480,160 @@ preference and is not an execution authorization.
 Execution snapshots must copy resolved configuration
 intent rather than depend on mutable configuration
 records for historical reproducibility.
+## Phase 4.2E.2 - Structured execution parameters
+
+Named run configurations persist validated structured
+execution parameters through ParametersJson.
+
+Parameters must be a JSON object.
+
+Omitted parameters during creation default to {}.
+
+Omitted parameters during configuration updates
+preserve existing values.
+
+An explicit empty object clears stored parameters.
+
+Validation uses the original JSON tokens through
+Utf8JsonReader.
+
+Limits:
+
+- 64 KiB original parameter document.
+- 64 KiB compact parameter representation.
+- Maximum value depth of 16, with root depth zero.
+- Maximum 2048 JSON value nodes.
+- Maximum 128 properties per object.
+- Maximum 128 elements per array.
+- Maximum 128 UTF-8 bytes per property name.
+- Maximum 8192 UTF-8 bytes per string.
+- Maximum 128 characters per numeric token.
+
+Reject duplicate decoded object keys.
+
+Reject malformed JSON and invalid Unicode scalars.
+
+Numeric values must remain within the QEC safe range
+of plus or minus 9007199254740991.
+
+Numbers must preserve their decimal meaning through
+binary64 shortest round-trip serialization.
+
+Exact decimal coefficients and exponents are compared
+without relying on the limited C# decimal type.
+
+Arbitrary parameter strings are preserved without
+Unicode normalization or implicit numeric conversion.
+
+The original validated JSON text is retained.
+
+PostgreSQL text storage is proposed instead of jsonb
+to preserve original numeric lexemes, escaping and
+valid escaped Unicode values such as U+0000.
+
+Parameter changes advance configuration Version.
+
+Invalid updates leave all configuration fields unchanged.
+
+No-op detection currently uses exact JSON text equality.
+
+This validator does not implement execution admission,
+QEC canonical submission fingerprints or raw HTTP
+request-body validation.
+
+The production HTTP layer must validate original bytes
+before lossy DTO binding or numeric conversion.
+
+Full parity between the .NET shortest-round-trip
+representation and the Python QEC reference remains
+a mandatory production acceptance test.
+
+Stored parameters do not authorize execution or
+runtime capabilities.
+## Phase 4.2F - Dataset attachment domain
+
+DatasetAttachment represents an immutable,
+project-owned dataset selection reference.
+
+Each attachment contains:
+
+- Id.
+- ProjectId.
+- DatasetId.
+- DatasetVersion.
+- Alias.
+- Format.
+- CreatedAtUtc.
+
+Dataset identifiers and versions follow the existing
+QEC opaque identifier rules.
+
+Dataset versions must be explicit.
+
+The reserved latest version selector is rejected.
+
+Dataset aliases must match:
+
+[a-z][a-z0-9_]{0,63}
+
+Supported formats:
+
+- csv
+- parquet
+
+Dataset aliases must be unique within each project.
+
+An initial maximum of 32 saved attachments per
+project is proposed, matching the QEC execution
+dataset-count ceiling.
+
+The execution coordinator independently enforces
+execution-specific dataset count and byte limits.
+
+Attachments are immutable.
+
+Changing an alias, format or version requires
+transactional replacement of the attachment.
+
+Previously accepted executions retain independent
+immutable resolved dataset references.
+
+DatasetAttachmentSetRules validates collection
+ownership, identifier uniqueness, alias uniqueness
+and project attachment count.
+
+The database must enforce project-scoped alias
+uniqueness.
+
+Concurrent attachment count enforcement requires
+transactional application-layer coordination.
+
+Dataset IDs are opaque references, never URLs
+or filesystem paths.
+
+Logical filenames are derived exclusively from
+validated aliases and supported formats.
+
+Dataset contents are not included in source archives.
+
+The future runner receives independently authorized
+and verified dataset materializations under the
+reserved read-only datasets mount.
+
+Project ownership does not establish permission
+to access a referenced dataset.
+
+Dataset existence, availability, licensing,
+authorization, provenance, digest verification
+and materialization belong to M01 and execution
+admission.
+
+Saved project attachments do not automatically
+become execution inputs.
+
+QEC submissions explicitly select their effective
+datasets.
+
+Public dataset attachment functionality remains
+disabled until the M01 authorization interface
+is available.
