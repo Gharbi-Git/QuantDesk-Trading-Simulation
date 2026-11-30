@@ -1099,3 +1099,13 @@ the production archive manifest implementation.
 Database rejection tests, committed persistence,
 concurrent updates and migration rollback remain
 subject to subsequent integration checkpoints.
+PostgreSQL 18 reports restrictive foreign key
+deletion violations using SQLSTATE 23001
+(restrict_violation).
+
+Invalid dependent foreign key references continue
+to use SQLSTATE 23503.
+
+Integration tests explicitly distinguish these cases.
+
+The supported database version is PostgreSQL 18.
