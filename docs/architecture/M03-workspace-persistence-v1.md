@@ -867,3 +867,101 @@ direct SQL updates or explicit deletions.
 
 Actual database behavior, rollback and concurrency
 are verified in later integration checkpoints.
+## Phase 4.3C - Run configuration and dataset persistence
+
+RunConfiguration is mapped to run_configurations.
+
+DatasetAttachment is mapped to dataset_attachments.
+
+Both entities use explicit EF Core configurations
+and required research project foreign keys.
+
+Identifiers are assigned by the domain.
+
+Project deletion uses restrictive foreign key behavior.
+
+Run configuration names are unique within a project
+through the normalized name index.
+
+The database enforces uniqueness on:
+
+(ProjectId, NormalizedName)
+
+Stable entry-point identifiers are persisted as
+opaque strings without relational file foreign keys.
+
+Multiple configurations may reference the same
+workspace file identifier.
+
+Missing entry-point references remain representable.
+
+Execution modes are persisted as enum names.
+
+Optional environment and resource profile selectors
+remain nullable opaque identifiers.
+
+Profile storage does not authorize execution.
+
+Run configuration Version is an explicit optimistic
+concurrency token.
+
+ParametersJson is persisted as PostgreSQL text.
+
+The database enforces the original parameter
+document byte limit.
+
+Full JSON syntax, Unicode, duplicate key, numeric
+and structural validation remains an application
+and domain responsibility.
+
+No implicit conversion to jsonb is performed.
+
+Dataset attachments use explicit immutable
+dataset identifiers and versions.
+
+The reserved latest version selector is rejected.
+
+Dataset formats are persisted as Csv and Parquet.
+
+Public QEC serialization uses csv and parquet.
+
+Dataset aliases are unique within their project.
+
+The database enforces uniqueness on:
+
+(ProjectId, Alias)
+
+Multiple aliases may reference the same dataset version.
+
+Dataset references do not establish data authorization.
+
+No market data catalog foreign key is introduced
+before the M01 data infrastructure is available.
+
+Attachment replacement requires transactional
+application-layer coordination.
+
+Dataset attachment immutability is enforced through
+the domain and supported application write paths.
+
+Collection limits remain:
+
+- 50 run configurations per project.
+- 32 dataset attachments per project.
+
+Collection limits require transactional enforcement
+and cannot be guaranteed by ordinary row-level
+check constraints.
+
+All five research entity configurations are tested
+together using an isolated Npgsql EF Core model.
+
+Combined mapping tests verify foreign keys,
+indexes, check constraints, enum conversions,
+column types and generated PostgreSQL SQL.
+
+The shared production DbContext is registered
+in Phase 4.3D.
+
+Actual database constraint enforcement is verified
+in Phase 4.3F.
