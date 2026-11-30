@@ -1,3 +1,4 @@
+
 using QuantDesk.Modules.StrategyRegistry.Domain.Rules;
 using QuantDesk.Modules.StrategyRegistry.Domain.ValueObjects;
 
@@ -24,6 +25,9 @@ public sealed class RunConfiguration
 
     public string? ResourceProfileId { get; private set; }
 
+    public string ParametersJson { get; private set; } =
+        ExecutionParameterRules.EmptyParameters;
+
     public long Version { get; private set; }
 
     public DateTime CreatedAtUtc { get; private set; }
@@ -41,7 +45,8 @@ public sealed class RunConfiguration
         ResearchExecutionMode mode =
             ResearchExecutionMode.Script,
         string? environmentProfileId = null,
-        string? resourceProfileId = null)
+        string? resourceProfileId = null,
+        string? parametersJson = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -77,6 +82,9 @@ public sealed class RunConfiguration
             RunConfigurationRules.ValidateProfileId(
                 resourceProfileId);
 
+        var validatedParameters =
+            ExecutionParameterRules.Validate(parametersJson);
+
         return new RunConfiguration
         {
             Id = Guid.NewGuid(),
@@ -97,6 +105,8 @@ public sealed class RunConfiguration
 
             ResourceProfileId = validatedResources,
 
+            ParametersJson = validatedParameters,
+
             Version = 0,
 
             CreatedAtUtc = utcNow,
@@ -113,7 +123,8 @@ public sealed class RunConfiguration
         ResearchExecutionMode mode,
         string? environmentProfileId,
         string? resourceProfileId,
-        DateTime utcNow)
+        DateTime utcNow,
+        string? parametersJson = null)
     {
         EnsureOwningProject(project);
 
@@ -158,6 +169,15 @@ public sealed class RunConfiguration
             RunConfigurationRules.ValidateProfileId(
                 resourceProfileId);
 
+        // An omitted parameter document preserves
+        // the existing configuration parameters.
+        //
+        // An explicit empty JSON object clears them.
+
+        var validatedParameters = parametersJson is null
+            ? ParametersJson
+            : ExecutionParameterRules.Validate(parametersJson);
+
         // Identical updates do not advance the
         // optimistic concurrency version.
 
@@ -165,7 +185,8 @@ public sealed class RunConfiguration
             EntryPointFileId == validatedEntryPoint &&
             Mode == validatedMode &&
             EnvironmentProfileId == validatedEnvironment &&
-            ResourceProfileId == validatedResources)
+            ResourceProfileId == validatedResources &&
+            ParametersJson == validatedParameters)
         {
             return;
         }
@@ -186,6 +207,8 @@ public sealed class RunConfiguration
         EnvironmentProfileId = validatedEnvironment;
 
         ResourceProfileId = validatedResources;
+
+        ParametersJson = validatedParameters;
 
         UpdatedAtUtc = utcNow;
 
