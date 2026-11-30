@@ -398,3 +398,85 @@ against real PostgreSQL in subsequent checkpoints.
 
 No-op workspace saves and historical revision
 retention policies remain to be finalized.
+## Phase 4.2E.1 - Named run configuration domain
+
+RunConfiguration represents a mutable, named
+execution preference associated with a research project.
+
+Configurations have independent server-generated GUIDs.
+
+The Phase 5 migration must remap legacy frontend
+configuration identifiers, including default-main.
+
+Each configuration contains:
+
+- Id.
+- ProjectId.
+- Name.
+- NormalizedName.
+- EntryPointFileId.
+- Mode.
+- Optional EnvironmentProfileId.
+- Optional ResourceProfileId.
+- Version.
+- CreatedAtUtc.
+- UpdatedAtUtc.
+
+Structured parameters are introduced in Phase 4.2E.2.
+
+Configuration names contain 1 to 80 UTF-16 code units.
+
+Display labels use NFC normalization and invariant
+lowercase uniqueness keys.
+
+The maximum number of configurations per project is 50.
+
+Database uniqueness and transactional configuration
+count enforcement belong to Phase 4.7.
+
+Entry points reference stable workspace file identities.
+
+New or changed entry points must reference an existing
+Python file in the applicable workspace snapshot.
+
+Existing broken references may be preserved.
+
+Entry-point validity is derived from the workspace
+and is not persisted as a potentially stale flag.
+
+File renames and moves preserve configuration identity
+and entry-point references.
+
+Configuration changes advance the configuration Version.
+
+Identical updates do not advance Version.
+
+Deleted projects cannot create or modify configurations.
+
+Configurations cannot be reassigned to another project.
+
+The application layer must load the authenticated
+project's actual current workspace snapshot.
+
+Domain validation alone cannot prove that a supplied
+workspace snapshot belongs to the project.
+
+All five QEC modes can be represented by the domain.
+
+Runtime mode availability is independently enforced
+during execution admission.
+
+Optional environment and resource profile selectors
+use QEC-compatible identifiers.
+
+An omitted profile requests the approved runtime default.
+
+Storing a profile selector does not grant permission
+to use that profile or its computational resources.
+
+Active configuration selection remains a frontend
+preference and is not an execution authorization.
+
+Execution snapshots must copy resolved configuration
+intent rather than depend on mutable configuration
+records for historical reproducibility.
