@@ -705,3 +705,61 @@ The domain audit is complete after successful local
 regression tests.
 
 This does not represent production security approval.
+## Phase 4.3A - ResearchProject persistence mapping
+
+ResearchProject is mapped using an explicit
+IEntityTypeConfiguration implementation.
+
+The relational table is research_projects.
+
+The existing internal Utilisateur identity is
+referenced by owner_user_id.
+
+Owner deletion uses restrictive foreign key behavior.
+
+Project identifiers are assigned by the domain.
+
+Template values are persisted as strings.
+
+Version is an explicit EF Core optimistic
+concurrency token.
+
+UTC timestamps use PostgreSQL timestamp with time zone.
+
+The normalized_name column uses deterministic
+PostgreSQL C collation.
+
+Active project names are unique per owner through
+a partial unique index:
+
+(owner_user_id, normalized_name)
+WHERE deleted_at_utc IS NULL
+
+Soft-deleted projects do not reserve names.
+
+An additional filtered index supports owner-scoped
+project listing ordered by recent activity.
+
+Database check constraints protect identifiers,
+template values, timestamps, revision pointer state
+and nonnegative version counters.
+
+Computed domain properties are not persisted.
+
+No implicit global query filter is introduced.
+
+Application services must explicitly enforce ownership
+and exclude deleted projects from ordinary access.
+
+The current revision composite foreign key is
+introduced alongside WorkspaceRevision in Phase 4.3B.
+
+Production DbContext registration and migration
+generation are deferred until all five entity
+configurations are complete.
+
+Mapping tests use the Npgsql provider without
+connecting to a database.
+
+Actual database constraint enforcement is verified
+during PostgreSQL integration testing.
