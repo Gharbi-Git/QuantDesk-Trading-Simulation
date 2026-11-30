@@ -284,3 +284,44 @@ from validated stable file identifiers.
 Unicode normalization version parity and actual
 Windows/Linux filesystem staging remain subject
 to later cross-platform verification.
+## Phase 4.2C - Source archive domain
+
+SourceArchive represents immutable, project-owned
+compressed source bytes.
+
+Each archive records:
+
+- Archive identifier.
+- Owning project identifier.
+- Archive format version.
+- SHA-256 digest.
+- Compressed size.
+- Expanded size.
+- Archive entry count.
+- UTC creation timestamp.
+
+The archive owns a defensive copy of its binary content.
+
+Binary content is never exposed through a mutable
+public property.
+
+All content retrieval returns an independent copy
+after integrity verification.
+
+The SHA-256 digest is calculated from the exact
+stored bytes.
+
+The domain enforces aggregate QEC archive limits.
+
+ZIP structure, manifest validation, individual file
+limits, actual expanded sizes and safe entry handling
+are responsibilities of the archive service in Phase 4.5.
+
+Domain integrity verification is not a substitute
+for structural ZIP validation.
+
+Archive persistence will use PostgreSQL bytea with
+an explicit EF Core backing-field mapping.
+
+An empty logical workspace still requires a nonempty
+manifest-bearing archive.
