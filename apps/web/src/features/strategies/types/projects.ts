@@ -262,12 +262,13 @@ export function readProjectNodes(
 export function createProject(
   storage: StorageService,
   ownerId: string,
-  projects: ResearchProject[],
+  _projects: ResearchProject[],
   rawName: string,
   template: ProjectTemplate,
   sourceNodes?: WorkspaceNode[],
   sourceSettings?: ProjectExecutionSettings,
 ): ResearchProject[] {
+  const projects = loadProjects(storage, ownerId)
   const name = validateProjectName(projects, rawName)
 
   const project: ResearchProject = {
@@ -309,6 +310,87 @@ export function createProject(
 
     throw error
   }
+
+  return next
+}
+
+export function requireProject(
+  storage: StorageService,
+  ownerId: string,
+  projectId: string,
+): ResearchProject {
+  const project = loadProjects(storage, ownerId).find(
+    (item) => item.id === projectId,
+  )
+
+  if (!project) throw new Error('Project no longer exists.')
+
+  return project
+}
+
+export function renameProject(
+  storage: StorageService,
+  ownerId: string,
+  projectId: string,
+  rawName: string,
+): ResearchProject[] {
+  const projects = loadProjects(storage, ownerId)
+
+  if (!projects.some((item) => item.id === projectId)) {
+    throw new Error('Project no longer exists.')
+  }
+
+  const name = validateProjectName(projects, rawName, projectId)
+
+  const next = projects.map((item) =>
+    item.id === projectId ? { ...item, name } : item,
+  )
+
+  saveProjects(storage, ownerId, next)
+
+  return next
+}
+
+export function duplicateProject(
+  storage: StorageService,
+  ownerId: string,
+  projectId: string,
+): ResearchProject[] {
+  const projects = loadProjects(storage, ownerId)
+
+  const source = projects.find(
+    (item) => item.id === projectId,
+  )
+
+  if (!source) throw new Error('Project no longer exists.')
+
+  return createProject(
+    storage,
+    ownerId,
+    projects,
+    duplicateProjectName(projects, source.name),
+    source.template,
+    readProjectNodes(storage, ownerId, source),
+    source.executionSettings,
+  )
+}
+
+export function removeProjectFromCatalog(
+  storage: StorageService,
+  ownerId: string,
+  projectId: string,
+): ResearchProject[] {
+  const projects = loadProjects(storage, ownerId)
+
+  if (!projects.some((item) => item.id === projectId)) {
+    throw new Error('Project no longer exists.')
+  }
+
+  const next = projects.filter(
+    (item) => item.id !== projectId,
+  )
+
+  saveProjects(storage, ownerId, next)
 
   return next
 }

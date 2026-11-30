@@ -1,4 +1,4 @@
-import { getNodePath } from './workspace'
+import { getNodePath, resolveEditorLanguage } from './workspace'
 
 import type {
   WorkspaceFile,
@@ -22,7 +22,7 @@ export function isRunnablePythonFile(
   node: WorkspaceNode | null | undefined,
 ): node is WorkspaceFile {
   return node?.kind === 'file' &&
-    /\.py$/i.test(node.name)
+    resolveEditorLanguage(node.name) === 'python'
 }
 
 export function normalizeRunSettings(
@@ -121,6 +121,7 @@ export function normalizeRunSettings(
 export function validateRunSettings(
   settings: ProjectExecutionSettings,
   nodes: WorkspaceNode[],
+  previousSettings?: ProjectExecutionSettings,
 ): string | null {
   if (
     settings.configurations.length >
@@ -147,13 +148,21 @@ export function validateRunSettings(
       return 'Configuration names must be unique.'
     }
 
+    // Retain existing broken references, but never introduce a new one.
+    // Execution still independently validates the selected target.
+    const retainedTarget = Boolean(config.entryPointFileId) &&
+      previousSettings?.configurations.some(
+        (previous) => previous.id === config.id &&
+          previous.entryPointFileId === config.entryPointFileId,
+      )
+
     if (
       !isRunnablePythonFile(
         nodes.find(
           (node) =>
             node.id === config.entryPointFileId,
         ),
-      )
+      ) && !retainedTarget
     ) {
       return 'Select an existing Python script for ' +
         name + '.'

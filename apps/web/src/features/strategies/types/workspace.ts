@@ -18,6 +18,13 @@ export type WorkspaceNode = WorkspaceFile | WorkspaceFolder
 
 export type NodeKind = WorkspaceNode['kind']
 
+export function resolveEditorLanguage(filename: string): 'python' | 'markdown' | 'plaintext' {
+  const lower = filename.toLowerCase()
+  if (lower.endsWith('.py')) return 'python'
+  if (lower.endsWith('.md')) return 'markdown'
+  return 'plaintext'
+}
+
 export const PROJECT_NAME = 'momentum-research'
 
 export const initialWorkspace: WorkspaceNode[] = [

@@ -19,12 +19,13 @@ import {
 } from "../../types/session";
 import {
   createProject,
-  duplicateProjectName,
+  duplicateProject,
+  renameProject,
+  requireProject,
+  removeProjectFromCatalog,
   loadProjects,
   projectTemplates,
   readProjectNodes,
-  saveProjects,
-  validateProjectName,
   workspaceKey,
 } from "../../types/projects";
 import {
@@ -127,11 +128,6 @@ export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
     setError("");
   }
 
-  function persist(next: ResearchProject[]) {
-    saveProjects(localStorage, ownerId, next);
-    setProjects(next);
-  }
-
   function submit(event: FormEvent) {
     event.preventDefault();
 
@@ -153,13 +149,7 @@ export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
 
         onOpen(next[next.length - 1]);
       } else {
-        const newName = validateProjectName(projects, name, draft.id);
-
-        persist(
-          projects.map((project) =>
-            project.id === draft.id ? { ...project, name: newName } : project,
-          ),
-        );
+        setProjects(renameProject(localStorage, ownerId, draft.id, name));
 
         cancelDraft();
       }
@@ -171,10 +161,11 @@ export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
   function open(project: ResearchProject) {
     try {
       // Validate stored files before mounting the editor.
-      readProjectNodes(localStorage, ownerId, project);
+      const latest = requireProject(localStorage, ownerId, project.id);
+      readProjectNodes(localStorage, ownerId, latest);
 
       setError("");
-      onOpen(project);
+      onOpen(latest);
     } catch (exception) {
       setError(errorMessage(exception));
     }
@@ -184,17 +175,7 @@ export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
     if (blocked) return;
 
     try {
-      const nodes = readProjectNodes(localStorage, ownerId, project);
-
-      const next = createProject(
-        localStorage,
-        ownerId,
-        projects,
-        duplicateProjectName(projects, project.name),
-        project.template,
-        nodes,
-        project.executionSettings,
-      );
+      const next = duplicateProject(localStorage, ownerId, project.id);
 
       setProjects(next);
       setError("");
@@ -214,7 +195,7 @@ export function ProjectManager({ ownerId, onOpen, onExit }: Props) {
 
     try {
       // Update the catalog first.
-      persist(projects.filter((item) => item.id !== project.id));
+      setProjects(removeProjectFromCatalog(localStorage, ownerId, project.id));
 
       setDraft(null);
       setError("");
