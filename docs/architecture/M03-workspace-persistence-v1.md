@@ -965,3 +965,69 @@ in Phase 4.3D.
 
 Actual database constraint enforcement is verified
 in Phase 4.3F.
+## Phase 4.3D - Shared persistence integration
+
+All five StrategyRegistry entities are registered
+in the existing QuantDeskDbContext.
+
+The existing Npgsql provider and PostgreSQL database
+infrastructure are reused.
+
+No separate research DbContext or database service
+is introduced.
+
+Registered DbSets:
+
+- ResearchProjects.
+- SourceArchives.
+- WorkspaceRevisions.
+- RunConfigurations.
+- DatasetAttachments.
+
+All five mappings are registered explicitly.
+
+Existing identity, player profile, trading account,
+portfolio, position, reservation and settlement
+mappings remain unchanged.
+
+ResearchDbContextRegistrationTests verify the actual
+shared application EF Core model.
+
+Tests cover:
+
+- Research entity registration.
+- Existing entity registration.
+- Internal user ownership relationships.
+- Composite current revision foreign keys.
+- Composite archive foreign keys.
+- Private archive bytea storage.
+- Research concurrency tokens.
+- Existing identity and trading concurrency tokens.
+- Research unique indexes.
+- Restrictive research foreign keys.
+- Absence of unintended shadow properties.
+- Combined PostgreSQL schema generation.
+
+The ResearchWorkspacePersistence migration
+introduces five research tables.
+
+Migration generation follows synchronization
+with the current shared repository migration history.
+
+Generated migration SQL must be reviewed before
+database application.
+
+Existing nonresearch tables must not be modified
+by this migration without an explicit reason.
+
+Database constraints must not be disabled.
+
+The migration is first applied to a dedicated
+PostgreSQL test database.
+
+No existing development database is modified
+during this checkpoint.
+
+Actual migration application, rollback, persistence,
+concurrency and constraint behavior remain subject
+to PostgreSQL integration testing.

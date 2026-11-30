@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using QuantDesk.Modules.Administration.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Infrastructure.Persistence;
+using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 namespace QuantDesk.Modules.Infrastructure.Persistence;
 
@@ -20,10 +22,39 @@ public sealed class QuantDeskDbContext : DbContext
     public DbSet<PositionAction> PositionsAction => Set<PositionAction>();
     public DbSet<EquityTradeSettlement> EquitySettlements => Set<EquityTradeSettlement>();
     public DbSet<EquityOrderReservation> EquityOrderReservations => Set<EquityOrderReservation>();
+    public DbSet<ResearchProject> ResearchProjects =>
+    Set<ResearchProject>();
+
+public DbSet<SourceArchive> SourceArchives =>
+    Set<SourceArchive>();
+
+public DbSet<WorkspaceRevision> WorkspaceRevisions =>
+    Set<WorkspaceRevision>();
+
+public DbSet<RunConfiguration> RunConfigurations =>
+    Set<RunConfiguration>();
+
+public DbSet<DatasetAttachment> DatasetAttachments =>
+    Set<DatasetAttachment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        // M03 - Research Studio persistence.
+modelBuilder.ApplyConfiguration(
+    new ResearchProjectConfiguration());
+
+modelBuilder.ApplyConfiguration(
+    new SourceArchiveConfiguration());
+
+modelBuilder.ApplyConfiguration(
+    new WorkspaceRevisionConfiguration());
+
+modelBuilder.ApplyConfiguration(
+    new RunConfigurationConfiguration());
+
+modelBuilder.ApplyConfiguration(
+    new DatasetAttachmentConfiguration());
         modelBuilder.ApplyConfiguration(new EquityOrderReservationConfiguration());
 
         modelBuilder.Entity<Utilisateur>(entity =>
