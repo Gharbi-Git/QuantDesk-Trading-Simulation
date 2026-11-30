@@ -16,6 +16,8 @@
   --rs-accent: #86a9d2;
   --rs-hover: #2c3036;
   --rs-selection: #343d49;
+  --rs-danger: #ef8585;
+  --rs-success: #81c99b;
 
   position: fixed;
   inset: 0;
@@ -174,10 +176,6 @@
   height: 28px;
   padding: 0 9px;
   white-space: nowrap;
-}
-
-.research-studio .rs-run-button {
-  color: #9bc99e;
 }
 
 .research-studio .rs-icon-button {

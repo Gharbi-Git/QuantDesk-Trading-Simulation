@@ -199,6 +199,7 @@ export function RunConfigurationsDialog({
     const validation = validateRunSettings(
       next,
       nodes,
+      settings,
     )
 
     if (validation) {

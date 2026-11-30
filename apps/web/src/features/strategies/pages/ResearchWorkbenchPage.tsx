@@ -983,7 +983,7 @@ export default function ResearchWorkbenchPage({
   // ----------------------------------------
 
   async function confirmExit(): Promise<boolean> {
-    if (hasResearchDialog() || runConfigDialog) {
+    if (hasResearchDialog() || settingsOpen || runConfigDialog) {
       return false
     }
 

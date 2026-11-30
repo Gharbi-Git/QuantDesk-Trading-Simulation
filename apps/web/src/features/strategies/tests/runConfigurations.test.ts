@@ -6,6 +6,7 @@ import {
 
 import {
   normalizeRunSettings,
+  isRunnablePythonFile,
   validateRunSettings,
   newRunConfiguration,
   resolveRunConfiguration,
@@ -18,6 +19,8 @@ import {
   readProjectNodes,
   saveProjectRunSettings,
 } from '../types/projects'
+
+import { resolveEditorLanguage } from '../types/workspace'
 
 import type {
   WorkspaceNode,
@@ -203,6 +206,57 @@ describe('Named run configurations', () => {
         remaining,
       ),
     ).toBeNull()
+  })
+
+  it('recognizes Python and Markdown extensions without case sensitivity', () => {
+    for (const name of ['main.py', 'main.PY', 'main.Py']) {
+      expect(resolveEditorLanguage(name)).toBe('python')
+      expect(isRunnablePythonFile({ id: 'x', kind: 'file', parentId: null, name, content: '' })).toBe(true)
+    }
+    for (const name of ['README.md', 'README.MD', 'README.Md']) {
+      expect(resolveEditorLanguage(name)).toBe('markdown')
+    }
+    expect(resolveEditorLanguage('main.py.txt')).toBe('plaintext')
+    expect(resolveEditorLanguage('requirements.txt')).toBe('plaintext')
+  })
+
+  it('does not treat folders or non-Python files as executable scripts', () => {
+    expect(isRunnablePythonFile({ id: 'x', kind: 'folder', parentId: null, name: 'folder.PY' })).toBe(false)
+    expect(isRunnablePythonFile({ id: 'x', kind: 'file', parentId: null, name: 'README.MD', content: '' })).toBe(false)
+  })
+
+  it('allows unrelated edits while retaining an existing broken configuration', () => {
+    const previous = normalizeRunSettings(undefined, nodes)
+    const remaining = nodes.filter(node => node.id !== 'main')
+    const valid = { id: 'pricing-config', name: 'Pricing', entryPointFileId: 'pricing' }
+    const next = {
+      activeConfigurationId: valid.id,
+      configurations: [
+        { ...previous.configurations[0], name: 'Old main' },
+        valid,
+      ],
+    }
+    expect(validateRunSettings(next, remaining, previous)).toBeNull()
+    expect(resolveRunConfiguration(next, remaining).ok).toBe(true)
+    expect(resolveRunConfiguration({ ...next, activeConfigurationId: 'default-main' }, remaining).ok).toBe(false)
+  })
+
+  it('rejects new or retargeted broken configurations', () => {
+    const previous = normalizeRunSettings(undefined, nodes)
+    const remaining = nodes.filter(node => node.id !== 'main')
+    const copy = { ...previous.configurations[0], id: 'copy', name: 'Copy' }
+    expect(validateRunSettings({ ...previous, configurations: [...previous.configurations, copy] }, remaining, previous)).toContain('existing Python script')
+    const retargeted = { ...previous, configurations: [{ ...previous.configurations[0], entryPointFileId: 'missing' }] }
+    expect(validateRunSettings(retargeted, remaining, previous)).toContain('existing Python script')
+  })
+
+  it('allows repair or removal of an existing broken configuration', () => {
+    const previous = normalizeRunSettings(undefined, nodes)
+    const remaining = nodes.filter(node => node.id !== 'main')
+    const repaired = { ...previous, configurations: [{ ...previous.configurations[0], entryPointFileId: 'pricing' }] }
+    expect(validateRunSettings(repaired, remaining, previous)).toBeNull()
+    expect(resolveRunConfiguration(repaired, remaining).ok).toBe(true)
+    expect(validateRunSettings({ activeConfigurationId: null, configurations: [] }, remaining, previous)).toBeNull()
   })
 
   it('persists configurations independently by project and account', () => {

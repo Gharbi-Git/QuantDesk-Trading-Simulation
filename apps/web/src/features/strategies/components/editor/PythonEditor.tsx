@@ -1,4 +1,5 @@
 import { loader } from '@monaco-editor/react'
+import { resolveEditorLanguage } from '../../types/workspace'
 import { ThemedMonacoEditor as Editor } from '../settings/ThemedMonacoEditor'
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
@@ -27,11 +28,7 @@ export function PythonEditor({
   onChange,
   onMount,
 }: PythonEditorProps) {
-  const language = filename.endsWith(".py")
-    ? "python"
-    : filename.endsWith(".md")
-      ? "markdown"
-      : "plaintext";
+  const language = resolveEditorLanguage(filename);
 
   return (
     <Editor
