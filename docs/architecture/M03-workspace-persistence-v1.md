@@ -1031,3 +1031,71 @@ during this checkpoint.
 Actual migration application, rollback, persistence,
 concurrency and constraint behavior remain subject
 to PostgreSQL integration testing.
+## Phase 4.3E - Dedicated PostgreSQL test database
+
+The dedicated M03 PostgreSQL database is:
+
+quantdesk_m03_test
+
+The database uses the existing local PostgreSQL
+Docker service and qd_app application role.
+
+The environment variable is:
+
+QD_M03_TEST_CONNECTION_STRING
+
+Connection credentials are never committed.
+
+All eight migrations were successfully applied,
+including:
+
+20261130224959_ResearchWorkspacePersistence
+
+The database contains fourteen expected tables.
+
+Generated migration SQL was reviewed and introduces
+only the intended five research tables and related
+constraints and indexes.
+
+Repeated migration application correctly performs
+no additional migrations.
+
+The main development database remains unchanged.
+
+## Phase 4.3F.1 - PostgreSQL persistence integration
+
+M03PostgreSqlTestDatabase provides a dedicated
+integration test database connection factory.
+
+The helper validates the configured database name,
+local hostname, actual connected database name
+and absence of pending migrations.
+
+No destructive schema reset or automatic migration
+application is performed by the test helper.
+
+Research persistence integration tests cover:
+
+- Project persistence and materialization.
+- Internal user ownership.
+- Complete five-entity persistence.
+- Private binary archive materialization.
+- Exact archive content and digest preservation.
+- Composite current revision relationships.
+- Exact structured parameter JSON preservation.
+- Dataset reference persistence.
+- Transaction rollback.
+- Soft-deleted project name reuse.
+- Historical archive preservation.
+
+Tests execute inside isolated transactions.
+
+Test data is rolled back rather than removed
+using destructive database cleanup operations.
+
+The archive test builder is synthetic and is not
+the production archive manifest implementation.
+
+Database rejection tests, committed persistence,
+concurrent updates and migration rollback remain
+subject to subsequent integration checkpoints.
