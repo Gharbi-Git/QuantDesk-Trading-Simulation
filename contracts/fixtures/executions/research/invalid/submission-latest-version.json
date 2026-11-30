@@ -1,0 +1,29 @@
+{
+  "contractVersion": "1.0",
+  "projectId": "project-001",
+  "expectedRevision": "revision-012",
+  "entryPointFileId": "file-003",
+  "mode": "SCRIPT",
+  "environmentProfileId": "python-default",
+  "resourceProfileId": "standard",
+  "parameters": {
+    "initialCapital": "100000.00",
+    "lookback": 20,
+    "seed": 42,
+    "optional": null,
+    "nested": {
+      "a": [
+        1,
+        true
+      ]
+    }
+  },
+  "datasets": [
+    {
+      "datasetId": "dataset-001",
+      "version": "latest",
+      "alias": "equity_prices",
+      "format": "parquet"
+    }
+  ]
+}

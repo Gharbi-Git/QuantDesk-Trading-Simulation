@@ -1,0 +1,7 @@
+{
+  "contractVersion": "1.0",
+  "projectId": "../p",
+  "expectedRevision": "revision-012",
+  "entryPointFileId": "file-003",
+  "mode": "SCRIPT"
+}

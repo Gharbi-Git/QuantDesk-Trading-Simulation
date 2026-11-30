@@ -1,0 +1,8 @@
+{
+  "contractVersion": "1.0",
+  "projectId": "project-001",
+  "expectedRevision": "revision-012",
+  "entryPointFileId": "file-003",
+  "mode": "SCRIPT",
+  "ownerId": "player-001"
+}
