@@ -325,3 +325,76 @@ an explicit EF Core backing-field mapping.
 
 An empty logical workspace still requires a nonempty
 manifest-bearing archive.
+## Phase 4.2D - Immutable workspace revisions
+
+WorkspaceRevision represents an immutable reference
+to project-owned source archive content.
+
+Each revision contains:
+
+- Id.
+- ProjectId.
+- RevisionNumber.
+- SourceArchiveId.
+- CreatedAtUtc.
+
+ResearchProject controls revision creation.
+
+The project stores:
+
+- CurrentRevisionId.
+- CurrentRevisionNumber.
+- Version.
+
+The current revision number starts at zero.
+
+The first committed workspace revision has number one.
+Subsequent revisions advance sequentially.
+
+Project Version tracks all aggregate mutations.
+
+CurrentRevisionNumber tracks source revisions only.
+
+Workspace saves require the expected current
+revision identifier.
+
+A stale identifier produces a dedicated
+WorkspaceRevisionConflictException.
+
+The HTTP layer will translate this exception
+into a 409 Conflict response.
+
+All validation must complete before modifying
+the project aggregate.
+
+Historical revisions and archives are immutable
+through the domain API.
+
+Deleted projects cannot create additional revisions.
+
+Cross-project archive references are rejected.
+
+Database persistence must enforce:
+
+- Unique project and revision number combinations.
+- Same-project source archive references.
+- Same-project current revision references.
+- Consistency between current revision ID and number.
+- Optimistic concurrency using the project Version.
+- Atomic persistence of archives, revisions and
+  current revision pointer updates.
+
+EF Core insertion ordering must accommodate the
+project and current-revision relationship.
+
+The application may use multiple SaveChanges calls
+inside one database transaction when required.
+
+Domain validation alone does not prevent concurrent
+database transactions from racing.
+
+Workspace save conflict behavior will be verified
+against real PostgreSQL in subsequent checkpoints.
+
+No-op workspace saves and historical revision
+retention policies remain to be finalized.

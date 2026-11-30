@@ -18,6 +18,8 @@ public sealed class ResearchProject
 
     public Guid? CurrentRevisionId { get; private set; }
 
+    public long CurrentRevisionNumber { get; private set; }
+
     public long Version { get; private set; }
 
     public DateTime CreatedAtUtc { get; private set; }
@@ -27,6 +29,8 @@ public sealed class ResearchProject
     public DateTime? DeletedAtUtc { get; private set; }
 
     public bool IsDeleted => DeletedAtUtc.HasValue;
+
+    public bool HasRevision => CurrentRevisionId.HasValue;
 
     private ResearchProject() { }
 
@@ -58,21 +62,34 @@ public sealed class ResearchProject
         return new ResearchProject
         {
             Id = Guid.NewGuid(),
+
             OwnerUserId = ownerUserId,
+
             Name = validatedName,
+
             NormalizedName =
                 ResearchProjectNameRules.Normalize(validatedName),
+
             Template = template,
+
             CurrentRevisionId = null,
+
+            CurrentRevisionNumber = 0,
+
             Version = 0,
+
             CreatedAtUtc = utcNow,
+
             UpdatedAtUtc = utcNow
         };
     }
 
-    public void Rename(string name, DateTime utcNow)
+    public void Rename(
+        string name,
+        DateTime utcNow)
     {
         EnsureActive();
+
         EnsureValidMutationTime(utcNow);
 
         var validatedName =
@@ -92,9 +109,79 @@ public sealed class ResearchProject
         var nextVersion = checked(Version + 1);
 
         Name = validatedName;
+
         NormalizedName = normalizedName;
+
         UpdatedAtUtc = utcNow;
+
         Version = nextVersion;
+    }
+
+    public WorkspaceRevision CreateNextRevision(
+        Guid? expectedRevisionId,
+        SourceArchive archive,
+        DateTime utcNow)
+    {
+        EnsureActive();
+
+        EnsureValidMutationTime(utcNow);
+
+        EnsureRevisionStateIsConsistent();
+
+        ArgumentNullException.ThrowIfNull(archive);
+
+        if (expectedRevisionId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "The expected revision identifier is invalid.",
+                nameof(expectedRevisionId));
+        }
+
+        if (expectedRevisionId != CurrentRevisionId)
+        {
+            throw new WorkspaceRevisionConflictException(
+                expectedRevisionId,
+                CurrentRevisionId);
+        }
+
+        if (archive.ProjectId != Id)
+        {
+            throw new ArgumentException(
+                "The source archive belongs to another project.",
+                nameof(archive));
+        }
+
+        if (archive.CreatedAtUtc < CreatedAtUtc)
+        {
+            throw new ArgumentException(
+                "The source archive cannot precede the project.",
+                nameof(archive));
+        }
+
+        var nextRevisionNumber = checked(
+            CurrentRevisionNumber + 1);
+
+        var nextVersion = checked(
+            Version + 1);
+
+        // Complete validation and revision construction
+        // before modifying the project aggregate.
+
+        var revision = WorkspaceRevision.Create(
+            Id,
+            nextRevisionNumber,
+            archive,
+            utcNow);
+
+        CurrentRevisionId = revision.Id;
+
+        CurrentRevisionNumber = revision.RevisionNumber;
+
+        UpdatedAtUtc = utcNow;
+
+        Version = nextVersion;
+
+        return revision;
     }
 
     public void MarkDeleted(DateTime utcNow)
@@ -111,8 +198,34 @@ public sealed class ResearchProject
         var nextVersion = checked(Version + 1);
 
         DeletedAtUtc = utcNow;
+
         UpdatedAtUtc = utcNow;
+
         Version = nextVersion;
+    }
+
+    private void EnsureRevisionStateIsConsistent()
+    {
+        if (CurrentRevisionNumber < 0 ||
+            CurrentRevisionId == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                "The project revision state is invalid.");
+        }
+
+        if (CurrentRevisionNumber == 0 &&
+            CurrentRevisionId.HasValue)
+        {
+            throw new InvalidOperationException(
+                "A project without revisions cannot have a current revision.");
+        }
+
+        if (CurrentRevisionNumber > 0 &&
+            !CurrentRevisionId.HasValue)
+        {
+            throw new InvalidOperationException(
+                "A project with revisions must have a current revision.");
+        }
     }
 
     private void EnsureActive()
@@ -124,7 +237,8 @@ public sealed class ResearchProject
         }
     }
 
-    private void EnsureValidMutationTime(DateTime utcNow)
+    private void EnsureValidMutationTime(
+        DateTime utcNow)
     {
         EnsureUtc(utcNow);
 
