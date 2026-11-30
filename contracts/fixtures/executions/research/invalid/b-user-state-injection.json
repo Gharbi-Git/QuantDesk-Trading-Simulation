@@ -1,0 +1,26 @@
+{
+  "metrics": [
+    {
+      "metricId": "pnl",
+      "name": "P&L",
+      "value": "1245.75",
+      "unit": "USD",
+      "currency": "USD"
+    }
+  ],
+  "tables": [
+    {
+      "tableId": "trades",
+      "name": "Trades",
+      "relativePath": "trades.csv"
+    }
+  ],
+  "charts": [
+    {
+      "chartId": "equity",
+      "name": "Equity",
+      "relativePath": "equity.png"
+    }
+  ],
+  "state": "SUCCEEDED"
+}
