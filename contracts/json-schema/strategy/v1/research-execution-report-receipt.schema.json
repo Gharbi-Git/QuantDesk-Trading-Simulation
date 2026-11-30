@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-report-receipt.schema.json",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/version"
+    },
+    "executionId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "attemptId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "fenceGeneration": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+    },
+    "reportId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "reportSequence": {
+      "allOf": [
+        {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+        },
+        {
+          "maximum": 4096
+        }
+      ]
+    },
+    "acceptedAt": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+    },
+    "disposition": {
+      "enum": [
+        "ACCEPTED",
+        "TERMINAL_COMMITTED"
+      ]
+    },
+    "resultId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    }
+  },
+  "required": [
+    "contractVersion",
+    "executionId",
+    "attemptId",
+    "fenceGeneration",
+    "reportId",
+    "reportSequence",
+    "acceptedAt",
+    "disposition"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "ACCEPTED"
+          }
+        },
+        "required": [
+          "disposition"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "resultId"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "TERMINAL_COMMITTED"
+          }
+        },
+        "required": [
+          "disposition"
+        ]
+      },
+      "then": {
+        "required": [
+          "resultId"
+        ]
+      }
+    }
+  ]
+}

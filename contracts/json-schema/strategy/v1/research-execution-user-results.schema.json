@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-user-results.schema.json",
+  "type": "object",
+  "properties": {
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "metricId": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?![\\s\\S])"
+              }
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3,
+            "pattern": "^[A-Z]{3}(?![\\s\\S])"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "metricId",
+          "name",
+          "value",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tableId": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "relativePath": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/relativePath"
+          }
+        },
+        "required": [
+          "tableId",
+          "name",
+          "relativePath"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 32
+    },
+    "charts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "chartId": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "relativePath": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/relativePath"
+          }
+        },
+        "required": [
+          "chartId",
+          "name",
+          "relativePath"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 32
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

@@ -1,0 +1,12 @@
+{
+  "contractVersion": "1.0",
+  "recoveryId": "recovery-001",
+  "executionId": "execution-001",
+  "originalAttemptId": "attempt-001",
+  "originalFenceGeneration": 1,
+  "cleanupEvidence": {
+    "sandboxDisposition": "REMOVED",
+    "evidenceRef": "evidence-001",
+    "verifiedAt": "2026-11-30T17:00:04Z"
+  }
+}

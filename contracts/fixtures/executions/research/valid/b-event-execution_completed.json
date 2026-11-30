@@ -1,0 +1,13 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "eventSequence": 8,
+  "occurredAt": "2026-11-30T17:00:04Z",
+  "type": "EXECUTION_COMPLETED",
+  "payload": {
+    "state": "SUCCEEDED",
+    "stateRevision": 5,
+    "resultId": "result-001",
+    "completedAt": "2026-11-30T17:00:04Z"
+  }
+}

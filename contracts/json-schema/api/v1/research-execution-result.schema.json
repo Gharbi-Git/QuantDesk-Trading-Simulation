@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/api/v1/research-execution-result.schema.json",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/version"
+    },
+    "executionId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "resultId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "state": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/terminalState"
+    },
+    "submittedAt": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+    },
+    "completedAt": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+    },
+    "process": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+    },
+    "output": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/output"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/diagnostic"
+      },
+      "maxItems": 128
+    },
+    "structuredResults": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/structuredResults"
+    },
+    "artifacts": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/artifacts"
+    },
+    "resourceUsage": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/resourceUsage"
+    },
+    "reproducibility": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/reproducibility"
+    },
+    "stopReason": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/stopReason"
+    },
+    "error": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/error"
+    }
+  },
+  "required": [
+    "contractVersion",
+    "executionId",
+    "resultId",
+    "state",
+    "submittedAt",
+    "completedAt",
+    "process",
+    "output",
+    "diagnostics",
+    "structuredResults",
+    "artifacts",
+    "resourceUsage",
+    "reproducibility"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "SUCCEEDED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "process": {
+            "required": [
+              "startedAt",
+              "exitedAt",
+              "exitCode"
+            ],
+            "properties": {
+              "launched": {
+                "const": true
+              },
+              "exitCode": {
+                "const": 0
+              }
+            }
+          },
+          "output": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "COMPLETE",
+                  "PARTIAL",
+                  "UNAVAILABLE"
+                ]
+              }
+            }
+          }
+        },
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "stopReason"
+              ]
+            },
+            {
+              "required": [
+                "error"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "FAILED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "stopReason": {
+            "enum": [
+              "RESOURCE_LIMIT",
+              "POLICY_REVOKED",
+              "INFRASTRUCTURE_FAILURE"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "CANCELLED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "stopReason"
+        ],
+        "properties": {
+          "stopReason": {
+            "const": "USER_CANCELLED"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "TIMED_OUT"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "stopReason"
+        ],
+        "properties": {
+          "stopReason": {
+            "const": "DEADLINE_EXCEEDED"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "process": {
+            "properties": {
+              "launched": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "output": {
+            "properties": {
+              "status": {
+                "const": "NOT_APPLICABLE"
+              }
+            }
+          },
+          "structuredResults": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "DISABLED",
+                  "NOT_APPLICABLE"
+                ]
+              }
+            }
+          },
+          "artifacts": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "DISABLED",
+                  "NOT_APPLICABLE"
+                ]
+              }
+            }
+          },
+          "resourceUsage": {
+            "maxProperties": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "output": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "COMPLETE",
+                  "PARTIAL",
+                  "UNAVAILABLE"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

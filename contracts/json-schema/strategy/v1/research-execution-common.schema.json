@@ -1,0 +1,501 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json",
+  "title": "QEC v1 reusable types",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.:-]+(?![\\s\\S])"
+    },
+    "digest": {
+      "type": "string",
+      "minLength": 71,
+      "maxLength": 71,
+      "pattern": "^sha256:[a-f0-9]{64}(?![\\s\\S])"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z(?![\\s\\S])",
+      "maxLength": 40
+    },
+    "version": {
+      "const": "1.0"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "positiveCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "mode": {
+      "enum": [
+        "SCRIPT",
+        "RESEARCH",
+        "MODEL",
+        "BACKTEST",
+        "SIMULATION"
+      ]
+    },
+    "state": {
+      "enum": [
+        "QUEUED",
+        "PREPARING",
+        "RUNNING",
+        "STOPPING",
+        "FINALIZING",
+        "RECONCILING",
+        "SUCCEEDED",
+        "FAILED",
+        "CANCELLED",
+        "TIMED_OUT"
+      ]
+    },
+    "terminalState": {
+      "enum": [
+        "SUCCEEDED",
+        "FAILED",
+        "CANCELLED",
+        "TIMED_OUT"
+      ]
+    },
+    "stopReason": {
+      "enum": [
+        "USER_CANCELLED",
+        "DEADLINE_EXCEEDED",
+        "RESOURCE_LIMIT",
+        "POLICY_REVOKED",
+        "INFRASTRUCTURE_FAILURE"
+      ]
+    },
+    "capability": {
+      "enum": [
+        "python-entrypoint",
+        "process-output",
+        "cancellation",
+        "structured-parameters",
+        "dataset-inputs",
+        "file-artifacts",
+        "structured-results",
+        "managed-model",
+        "managed-backtest",
+        "managed-simulation"
+      ]
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!(?:\\.{1,2})(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]{1,128}(?:/(?!(?:\\.{1,2})(?:/|$))[^/\\\\:\\x00-\\x1f\\x7f]{1,128}){0,15}(?![\\s\\S])"
+    },
+    "pythonPath": {
+      "allOf": [
+        {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/relativePath"
+        },
+        {
+          "pattern": "\\.[pP][yY](?![\\s\\S])"
+        }
+      ]
+    },
+    "parameters": {
+      "type": "object",
+      "maxProperties": 128,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 0,
+        "maxLength": 128
+      },
+      "additionalProperties": {
+        "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/parameterValue"
+      }
+    },
+    "parameterValue": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8192
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/parameterValue"
+          },
+          "maxItems": 128,
+          "minItems": 0
+        },
+        {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/parameters"
+        }
+      ]
+    },
+    "datasetSelection": {
+      "type": "object",
+      "properties": {
+        "datasetId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "version": {
+          "allOf": [
+            {
+              "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+            },
+            {
+              "not": {
+                "const": "latest"
+              }
+            }
+          ]
+        },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"
+        },
+        "format": {
+          "enum": [
+            "csv",
+            "parquet"
+          ]
+        }
+      },
+      "required": [
+        "datasetId",
+        "version",
+        "alias",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "resolvedDataset": {
+      "type": "object",
+      "properties": {
+        "datasetId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "version": {
+          "allOf": [
+            {
+              "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+            },
+            {
+              "not": {
+                "const": "latest"
+              }
+            }
+          ]
+        },
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])"
+        },
+        "format": {
+          "enum": [
+            "csv",
+            "parquet"
+          ]
+        },
+        "contentRef": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "contentDigest": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/digest"
+        },
+        "sizeBytes": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/count"
+        },
+        "schemaRef": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "provenanceRef": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        }
+      },
+      "required": [
+        "datasetId",
+        "version",
+        "alias",
+        "format",
+        "contentRef",
+        "contentDigest",
+        "sizeBytes",
+        "schemaRef",
+        "provenanceRef"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "revisionId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "snapshotId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "archiveRef": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "entryPointFileId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "archiveDigest": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/digest"
+        },
+        "archiveSizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8388608
+        },
+        "entryPointPath": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/pythonPath"
+        }
+      },
+      "required": [
+        "projectId",
+        "revisionId",
+        "snapshotId",
+        "archiveRef",
+        "entryPointFileId",
+        "archiveDigest",
+        "archiveSizeBytes",
+        "entryPointPath"
+      ],
+      "additionalProperties": false
+    },
+    "environment": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "environmentId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "version": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "digest": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/digest"
+        },
+        "pythonVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[A-Za-z0-9.+-]+)?(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "profileId",
+        "environmentId",
+        "version",
+        "digest",
+        "pythonVersion"
+      ],
+      "additionalProperties": false
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "policyVersion": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "cpuMillicores": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "memoryBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "wallTimeMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxProcesses": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "writableBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxWritableFiles": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxOutputBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxDatasetBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "maxDatasetCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "maxArtifactBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "maxArtifactFileBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "maxArtifactCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "cpuMillicores",
+            "memoryBytes",
+            "wallTimeMs",
+            "maxProcesses",
+            "writableBytes",
+            "maxWritableFiles",
+            "maxOutputBytes",
+            "maxDatasetBytes",
+            "maxDatasetCount",
+            "maxArtifactBytes",
+            "maxArtifactFileBytes",
+            "maxArtifactCount"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "profileId",
+        "policyVersion",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "INVALID_REQUEST",
+            "CONTRACT_VERSION_UNSUPPORTED",
+            "AUTHENTICATION_REQUIRED",
+            "ACCESS_DENIED",
+            "RESOURCE_NOT_FOUND",
+            "REVISION_CONFLICT",
+            "IDEMPOTENCY_CONFLICT",
+            "ENTRY_POINT_INVALID",
+            "SOURCE_INVALID",
+            "MODE_UNAVAILABLE",
+            "CAPABILITY_UNAVAILABLE",
+            "ENVIRONMENT_UNAVAILABLE",
+            "RESOURCE_PROFILE_UNAVAILABLE",
+            "PARAMETERS_INVALID",
+            "DATASET_UNAVAILABLE",
+            "DATASET_POLICY_DENIED",
+            "INPUT_LIMIT_EXCEEDED",
+            "REQUEST_TOO_LARGE",
+            "QUOTA_EXCEEDED",
+            "CAPACITY_UNAVAILABLE",
+            "RESULT_NOT_READY",
+            "CONTENT_UNAVAILABLE",
+            "EVENT_CURSOR_INVALID",
+            "EVENT_REPLAY_GAP",
+            "INTERNAL_ERROR",
+            "PREPARATION_FAILED",
+            "INPUT_INTEGRITY_FAILED",
+            "ENVIRONMENT_INTEGRITY_FAILED",
+            "PROCESS_FAILED",
+            "MEMORY_LIMIT_EXCEEDED",
+            "PROCESS_LIMIT_EXCEEDED",
+            "STORAGE_LIMIT_EXCEEDED",
+            "CPU_LIMIT_EXCEEDED",
+            "POLICY_VIOLATION",
+            "POLICY_REVOKED",
+            "INFRASTRUCTURE_FAILURE",
+            "FINALIZATION_FAILED",
+            "USER_CANCELLED",
+            "QUEUE_TIMEOUT",
+            "PREPARATION_TIMEOUT",
+            "EXECUTION_TIMEOUT",
+            "FINALIZATION_TIMEOUT"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "correlationId": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "additionalProperties": false
+    },
+    "internalErrorCode": {
+      "enum": [
+        "ATTEMPT_STALE",
+        "REPORT_SEQUENCE_GAP",
+        "REPORT_CONFLICT",
+        "LEASE_EXPIRED",
+        "WORKER_UNAUTHORIZED"
+      ]
+    }
+  }
+}
