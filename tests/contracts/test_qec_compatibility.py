@@ -12,6 +12,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from validate_qec import ROOT, SCHEMAS, FIXTURES, read_json, unique_object, reject_constant, finite_float
 
+from qec_wire_policy import read_wire, WireError
+
 LANGUAGES = ('python', 'typescript', 'rust', 'dotnet')
 MAX_SAFE = 2**53 - 1
 COMPAT = ROOT / 'tests/contracts/compatibility'
@@ -79,11 +81,14 @@ def load_cases():
     add('b-user-results', 'edge-financial-decimal-string', lambda v: v['metrics'][0].update(value='12345678901234567890.123456789'))
     add('submission-minimal', 'edge-optional-empty', lambda v: v.update(parameters={}, datasets=[]))
     add('c-report-stdout', 'edge-report-max-sequence', lambda v: v.update(reportSequence=4096))
+    add('submission-dataset-parameters', 'edge-numeric-policy-boundaries', lambda v: v['parameters'].update({
+        'smallestSubnormal': 5e-324, 'small': 1.25e-6, 'preciseApproximation': 1.2345678901234567,
+        'safeMax': MAX_SAFE, 'exactLarge': '9007199254740993'}))
     if len({c['name'] for c in cases}) != len(cases):
         raise ValueError('Duplicate case identity')
     for c in cases:
         validators[c['schema']].validate(strict(c['payload']))
-        strict(c['payload'], exact=True)
+        read_wire(c['payload'])
     return cases, validators
 
 
@@ -134,8 +139,8 @@ def verify(originals, outputs, validators, lang):
         if not isinstance(output, dict) or output.keys() != original.keys() or any(output[k] != original[k] for k in ('name','schema')):
             raise ValueError(f'{lang}: case identity changed: {name}')
         try:
-            before = strict(original['payload'], exact=True)
-            after = strict(output['payload'], exact=True)
+            before = read_wire(original['payload'])
+            after = read_wire(output['payload'])
             if not exact_equal(before, after):
                 raise ValueError('JSON values changed (including number precision, types or omitted fields)')
             validators[original['schema']].validate(strict(output['payload']))
@@ -144,22 +149,21 @@ def verify(originals, outputs, validators, lang):
     print(f'PASS {lang}: {len(originals)} schema-valid, value-preserving round trips', flush=True)
 
 
-def numeric_gap_probe(validators, cases, node):
-    # An explicitly documented gap, not a compatible payload or a passing production policy.
+def numeric_policy_probe(cases):
     base = next(c for c in cases if c['name'] == 'submission-minimal')
     obj = strict(base['payload'])
-    samples = [('unsafe integer', '9007199254740993'),
-               ('over-precise fraction', '0.10000000000000001')]
-    for label, numeric_literal in samples:
-        # Construct the raw number lexeme without a preliminary Python float conversion.
+    for label, literal, expected in [('unsafe integer', '9007199254740993', 'NUMBER_RANGE'),
+                                     ('over-precise fraction', '0.10000000000000001', 'NUMBER_PRECISION')]:
         obj['parameters'] = {'probe': '__QEC_NUMERIC_PROBE__'}
-        raw = checked_dump(obj).replace('"__QEC_NUMERIC_PROBE__"', numeric_literal)
-        validators['submission'].validate(strict(raw))
-        result = subprocess.run([node, '-e', 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1])))', raw],
-                                cwd=ROOT, check=True, capture_output=True, text=True, encoding='utf-8').stdout
-        if exact_equal(strict(raw, exact=True), strict(result, exact=True)):
-            raise ValueError(f'Expected {label} precision gap was not reproduced; review policy')
-        print(f'KNOWN GAP: schema permits {label} {numeric_literal} in generic parameters; JavaScript rounds it. Resolve before freeze.', flush=True)
+        raw = checked_dump(obj).replace('"__QEC_NUMERIC_PROBE__"', literal)
+        try:
+            read_wire(raw)
+        except WireError as exc:
+            if str(exc) != expected:
+                raise
+        else:
+            raise ValueError(f'Numeric policy accepted {label}')
+        print(f'PASS ingress policy rejects {label} before lossy decoding', flush=True)
 
 
 def main():
@@ -185,14 +189,13 @@ def main():
             else:
                 run([*command, source, target])
             verify(cases, strict(target.read_text(encoding='utf-8')), validators, lang)
-        if 'typescript' in args.languages:
-            numeric_gap_probe(validators, cases, executable('node'))
+        numeric_policy_probe(cases)
     print(f'{len(cases)} cases x {len(args.languages)} languages = {len(cases)*len(args.languages)} compatibility checks passed; 0 failures.')
     missing = [x for x in LANGUAGES if x not in args.languages]
     if missing:
         print('PARTIAL verification; not run: ' + ', '.join(missing))
     else:
-        print('All four language adapters exercised. Known policy gaps still require review before contract freeze.')
+        print('All four language adapters exercised. Numeric ingress regression probes passed.')
     return 0
 
 

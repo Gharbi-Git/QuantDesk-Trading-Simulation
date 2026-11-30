@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from threading import RLock
 from functools import wraps
 import qec_semantics as sem
+from qec_wire_policy import parsed_submission_digest
 
 TERMINAL = frozenset({'SUCCEEDED','FAILED','CANCELLED','TIMED_OUT'})
 ACTIVE = frozenset({'PREPARING','RUNNING','STOPPING','FINALIZING'})
@@ -111,15 +112,16 @@ class Coordinator:
     @atomic
     def submit(self,owner,key,intent,spec,*,admitted=True):
         k=(owner,key)
+        fingerprint=parsed_submission_digest(intent)
         if k in self.keys:
-            old,eid=self.keys[k]; require(sem.json_equal(old,intent),'IDEMPOTENCY_CONFLICT'); return eid
+            old,eid=self.keys[k]; require(old==fingerprint,'IDEMPOTENCY_CONFLICT'); return eid
         require(admitted,'ADMISSION_REJECTED')
         sem.submission(intent,{'SCRIPT'},sem.BASE); sem.specification(spec)
         require(intent['projectId']==spec['source']['projectId'] and intent['expectedRevision']==spec['source']['revisionId'] and intent['entryPointFileId']==spec['source']['entryPointFileId'] and intent['mode']==spec['mode'],'SPECIFICATION_MISMATCH')
         require(sum(e.owner==owner and e.state=='QUEUED' for e in self.executions.values())<2,'QUOTA_EXCEEDED')
         eid=f'execution-{len(self.executions)+1:03d}'
         self.executions[eid]=Execution(eid,owner,deepcopy(spec),self.now,self.now+120_000)
-        self.keys[k]=(deepcopy(intent),eid); return eid
+        self.keys[k]=(fingerprint,eid); return eid
     def _owned(self,owner,eid):
         e=self.executions.get(eid); require(e is not None and e.owner==owner,'ACCESS_DENIED'); return e
     @atomic

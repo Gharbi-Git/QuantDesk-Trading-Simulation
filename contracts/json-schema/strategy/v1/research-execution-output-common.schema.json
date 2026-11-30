@@ -192,7 +192,9 @@
         "value": {
           "anyOf": [
             {
-              "type": "number"
+              "type": "number",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
             },
             {
               "type": "string",
