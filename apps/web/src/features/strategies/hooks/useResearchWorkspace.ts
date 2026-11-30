@@ -2,15 +2,14 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from 'react'
 
 import {
   getDuplicateName,
   getSubtreeIds,
-  initialWorkspace,
   isFile,
-  isValidWorkspace,
   validateName,
 } from '../types/workspace'
 import { moveWorkspaceNode } from '../types/workspaceMoves'
@@ -23,47 +22,19 @@ import type {
 } from '../types/workspace'
 import { workspaceKey } from '../types/projects'
 
-function loadWorkspace(storageKey: string | null) {
-  if (!storageKey) {
-    return {
-      nodes: initialWorkspace,
-      stored: false,
-      error: null,
-    }
-  }
+import {
+  inMemoryWorkspace,
+  loadWorkspaceSnapshot,
+  saveWorkspaceSnapshot,
+} from '../types/workspacePersistence'
 
-  try {
-    const raw = localStorage.getItem(storageKey)
-
-    if (raw) {
-      const parsed = JSON.parse(raw)
-
-      if (
-        parsed.version !== 1 ||
-        !isValidWorkspace(parsed.nodes)
-      ) {
-        throw new Error('Invalid workspace data.')
-      }
-
-      return {
-        nodes: parsed.nodes as WorkspaceNode[],
-        stored: true,
-        error: null,
-      }
-    }
-
-    return {
-      nodes: initialWorkspace,
-      stored: false,
-      error: null,
-    }
-  } catch {
-    return {
-      nodes: initialWorkspace,
-      stored: false,
-      error: 'Could not restore the saved workspace.',
-    }
-  }
+// Access browser storage inside the persistence helper's
+// exception handling rather than during argument evaluation.
+const browserStorage = {
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) =>
+    localStorage.setItem(key, value),
+  removeItem: (key: string) => localStorage.removeItem(key),
 }
 
 export function useResearchWorkspace(
@@ -76,8 +47,15 @@ export function useResearchWorkspace(
     : null
 
   const [initial] = useState(
-    () => loadWorkspace(storageKey),
+    () => ownerId
+      ? loadWorkspaceSnapshot(browserStorage, ownerId, projectId)
+      : inMemoryWorkspace(),
   )
+
+  const baseline = useRef({
+    raw: initial.raw,
+    error: initial.error,
+  })
 
   const [nodes, setNodes] = useState(initial.nodes)
 
@@ -119,7 +97,7 @@ export function useResearchWorkspace(
   )
 
   const save = useCallback((): boolean => {
-    if (!storageKey) {
+    if (!ownerId) {
       setSaveError(
         'Account unavailable. Local saving is disabled.',
       )
@@ -127,34 +105,35 @@ export function useResearchWorkspace(
       return false
     }
 
-    try {
-      localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          version: 1,
-          nodes,
-          savedAt: new Date().toISOString(),
-        }),
-      )
+    const result = saveWorkspaceSnapshot(
+      browserStorage,
+      ownerId,
+      projectId,
+      baseline.current,
+      nodes,
+    )
 
-      setSavedNodes(nodes)
-      setHasStoredWorkspace(true)
-      setSaveError(null)
-
-      return true
-    } catch {
-      setSaveError(
-        'Unable to save. Browser storage may be full or blocked.',
-      )
-
+    if (!result.ok) {
+      setSaveError(result.error)
       return false
     }
-  }, [nodes, storageKey])
+
+    baseline.current = {
+      raw: result.raw,
+      error: null,
+    }
+
+    setSavedNodes(nodes)
+    setHasStoredWorkspace(true)
+    setSaveError(null)
+
+    return true
+  }, [nodes, ownerId, projectId])
 
   // Save shortly after the user stops editing.
 
   useEffect(() => {
-    if (!autosave.enabled) return
+    if (!autosave.enabled || saveError) return
     if (!dirty || !storageKey) return
 
     const timeout = window.setTimeout(() => {
@@ -165,7 +144,7 @@ export function useResearchWorkspace(
       window.clearTimeout(timeout)
     }
   }, [dirty, save,autosave.enabled,
-autosave.delayMs, storageKey])
+autosave.delayMs, storageKey, saveError])
 
   // Protect edits that have not yet been saved.
 

@@ -1042,7 +1042,7 @@ export default function ResearchWorkbenchPage({
             'Your changes could not be saved. Research Studio will remain open.',
 
           detail:
-            'Check the available browser storage and try saving again.',
+            'Check the workspace status. Your local edits remain open. Copy any unsaved code before reloading or discarding changes.',
 
           tone: 'danger',
 
