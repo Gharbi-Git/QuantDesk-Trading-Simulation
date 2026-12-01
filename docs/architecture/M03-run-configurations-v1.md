@@ -190,3 +190,96 @@ in Phase 4.8.
 
 Execution coordinator and Rust Strategy Runner
 integration remain subsequent project phases.
+## 10. Phase 4.7B - Owner-scoped configuration reads
+
+ResearchRunConfigurationReader implements the
+read side of run configuration management.
+
+Supported operations:
+
+- List configurations belonging to an active
+  research project owned by the requesting player.
+
+- Retrieve a specific configuration scoped
+  to its project and owner.
+
+The reader establishes project ownership before
+reading configuration records or source archives.
+
+Foreign, nonexistent and deleted projects
+return no configuration data.
+
+Configuration identifiers cannot be used
+to bypass project ownership.
+
+All entity queries use AsNoTracking.
+
+Configuration lists are ordered by normalized
+configuration name and identifier.
+
+The reader owns a PostgreSQL RepeatableRead
+transaction to establish a consistent read snapshot.
+
+Project metadata, configuration records and
+workspace contents are resolved within that
+same database snapshot.
+
+The injected workspace service must share
+the reader's scoped database context.
+
+Current workspace contents are loaded through
+the existing research workspace service.
+
+A list operation decompresses the current
+workspace archive at most once.
+
+Empty configuration collections and missing
+configuration detail requests do not load archives.
+
+Legacy projects without saved workspace revisions
+do not require archive loading.
+
+Entry-point availability is resolved against
+the current workspace snapshot.
+
+The result includes the workspace revision
+used for entry-point resolution.
+
+Supported statuses remain:
+
+- Available
+- Missing
+- NotPythonFile
+- NoSavedWorkspace
+
+Workspace changes do not modify persisted
+configuration metadata or concurrency versions.
+
+Reading configurations does not create
+archives, revisions or configuration records.
+
+A configuration remains persisted after
+its project is soft-deleted but becomes
+inaccessible through owner-scoped reads.
+
+Twelve integration test cases validate:
+
+- Empty configuration collections.
+- Metadata fidelity and ordering.
+- Single archive loading per list.
+- Stable entry-point references.
+- Broken entry-point references.
+- Legacy compatibility.
+- Ownership and project isolation.
+- Soft deletion protection.
+- Invalid identifiers and cancellation.
+- Consistent reads during concurrent workspace saves.
+
+Test-only configuration seeding uses the
+existing domain entity and persistence mapping.
+
+The configuration reader will be composed into
+IResearchRunConfigurationService in Phase 4.7C.
+
+No REST endpoints, database migrations or
+external dependencies are introduced.
