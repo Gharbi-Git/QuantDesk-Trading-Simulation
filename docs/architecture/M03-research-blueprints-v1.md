@@ -1,0 +1,870 @@
+
+# QuantDesk M03 - Research Blueprints v1.0
+
+## 1. Purpose
+
+Research Blueprints provide optional, structured
+starting points for quantitative research projects.
+
+They describe research organization and methodology
+rather than predefined financial strategies.
+
+The previous Momentum and Options project templates
+are superseded by methodology-oriented blueprints.
+
+Researchers remain responsible for their hypotheses,
+mathematical models, numerical methods, financial
+assumptions and implementation decisions.
+
+## 2. Design principles
+
+Research blueprints must be:
+
+- Independent of financial strategies.
+- Independent of asset classes.
+- Independent of execution modes.
+- Independent of numerical libraries.
+- Editable after project creation.
+- Reproducible and versioned.
+- Compatible with the virtual workspace model.
+- Compatible with immutable source archives.
+- Compatible with future execution environments.
+
+A blueprint is an initial workspace organization.
+
+It is not a mandatory software architecture,
+execution contract or financial model.
+
+The platform must not enforce the original blueprint
+directory structure after project creation.
+
+## 3. Blueprint catalog
+
+The initial catalog contains five blueprints.
+
+| Identifier | Display name | Version |
+|---|---|---|
+| blank | Blank Workspace | 1.0 |
+| exploratory | Exploratory Research | 1.0 |
+| modular | Modular Quantitative Research | 1.0 |
+| experiment | Experiment-Driven Research | 1.0 |
+| pipeline | Research Pipeline | 1.0 |
+
+Identifiers are stable, lowercase wire values.
+
+Display names and descriptions are presentation
+metadata and are not used as persistent identities.
+
+Blueprint versions identify immutable scaffold
+definitions.
+
+Publishing a new blueprint version must not
+modify existing research projects.
+
+## 4. Blank Workspace
+
+Identifier: blank
+
+Version: 1.0
+
+Complexity: unrestricted
+
+Purpose:
+
+Provide a completely empty virtual workspace
+for researchers who prefer their own methodology.
+
+Initial workspace:
+
+    project/
+
+Generated node count: 0
+
+Default entry point: none
+
+No files, folders, dependencies or sample code
+are generated.
+
+Project creation still creates revision 1 using
+a valid manifest-only source archive.
+
+## 5. Exploratory Research
+
+Identifier: exploratory
+
+Version: 1.0
+
+Complexity: lightweight
+
+Purpose:
+
+Investigate financial questions, explore market
+data and evaluate statistical hypotheses.
+
+Recommended workflow:
+
+1. Define the research question.
+2. Identify relevant data.
+3. Explore and validate the data.
+4. Formulate a measurable hypothesis.
+5. Conduct statistical analysis.
+6. Evaluate findings and limitations.
+
+Initial workspace:
+
+    project/
+    ├── README.md
+    ├── research/
+    │   ├── explore.py
+    │   └── hypothesis.py
+    ├── utils/
+    └── requirements.txt
+
+Suggested entry point:
+
+    research/explore.py
+
+Recommended applications:
+
+- Financial data exploration.
+- Return distribution analysis.
+- Statistical hypothesis testing.
+- Correlation and dependence analysis.
+- Exploratory factor research.
+- Econometric studies.
+
+Directory responsibilities:
+
+research/
+
+    Contains exploratory research and hypothesis
+    testing scripts.
+
+utils/
+
+    Contains reusable numerical or data-processing
+    helper functions.
+
+README.md
+
+    Describes the research question, data,
+    assumptions and validation methodology.
+
+requirements.txt
+
+    Documents requested Python dependencies.
+
+No actual financial strategy or statistical
+model is generated.
+
+## 6. Modular Quantitative Research
+
+Identifier: modular
+
+Version: 1.0
+
+Complexity: intermediate
+
+Purpose:
+
+Separate quantitative research responsibilities
+into reusable and independently testable modules.
+
+Initial workspace:
+
+    project/
+    ├── README.md
+    ├── main.py
+    ├── config/
+    ├── src/
+    │   ├── __init__.py
+    │   ├── data/
+    │   ├── models/
+    │   ├── signals/
+    │   ├── portfolio/
+    │   ├── risk/
+    │   └── evaluation/
+    ├── tests/
+    └── requirements.txt
+
+Suggested entry point:
+
+    main.py
+
+Module responsibilities:
+
+config/
+
+    Research parameters and configuration.
+
+src/data/
+
+    Authorized dataset access, transformations
+    and data quality checks.
+
+src/models/
+
+    Mathematical, statistical and computational
+    model implementations.
+
+src/signals/
+
+    Factors, indicators and quantitative signals.
+
+src/portfolio/
+
+    Portfolio construction, allocation and
+    optimization methods.
+
+src/risk/
+
+    Risk measurement, exposure analysis and
+    research constraints.
+
+src/evaluation/
+
+    Model evaluation, performance analysis,
+    backtesting and robustness checks.
+
+tests/
+
+    Numerical correctness tests and regression
+    tests for research implementations.
+
+Recommended applications:
+
+- General quantitative research.
+- Financial engineering.
+- Systematic investment research.
+- Derivative pricing.
+- Portfolio optimization.
+- Quantitative risk modeling.
+
+The researcher may remove unused modules.
+
+The blueprint does not require every research
+project to generate signals or construct portfolios.
+
+## 7. Experiment-Driven Research
+
+Identifier: experiment
+
+Version: 1.0
+
+Complexity: advanced
+
+Purpose:
+
+Organize reproducible quantitative experiments
+around explicit hypotheses and configurations.
+
+Initial workspace:
+
+    project/
+    ├── README.md
+    ├── experiments/
+    │   └── experiment_001.py
+    ├── configs/
+    ├── src/
+    │   ├── models/
+    │   ├── metrics/
+    │   └── validation/
+    ├── tests/
+    └── requirements.txt
+
+Suggested entry point:
+
+    experiments/experiment_001.py
+
+Directory responsibilities:
+
+experiments/
+
+    Independently executable research experiments.
+
+configs/
+
+    Experiment parameters and configurations.
+
+src/models/
+
+    Reusable mathematical and numerical models.
+
+src/metrics/
+
+    Evaluation metrics and comparative statistics.
+
+src/validation/
+
+    Robustness tests, out-of-sample evaluation
+    and other validation procedures.
+
+tests/
+
+    Numerical correctness and reproducibility tests.
+
+Recommended applications:
+
+- Machine learning research.
+- Model calibration.
+- Monte Carlo simulation.
+- Sensitivity analysis.
+- Hyperparameter research.
+- Model comparison.
+- Stochastic modeling.
+
+The research guide should encourage:
+
+- Explicit dataset versions.
+- Documented random seeds.
+- Controlled experiment parameters.
+- Comparable evaluation metrics.
+- Out-of-sample validation.
+- Reproducible numerical results.
+
+Experiment results belong to QuantDesk execution
+artifacts rather than persistent source archives.
+
+## 8. Research Pipeline
+
+Identifier: pipeline
+
+Version: 1.0
+
+Complexity: advanced
+
+Purpose:
+
+Organize repeatable quantitative workflows as
+explicit computational stages.
+
+Initial workspace:
+
+    project/
+    ├── README.md
+    ├── pipeline.py
+    ├── stages/
+    │   ├── prepare.py
+    │   ├── features.py
+    │   ├── fit.py
+    │   └── evaluate.py
+    ├── configs/
+    ├── tests/
+    └── requirements.txt
+
+Suggested entry point:
+
+    pipeline.py
+
+Stage responsibilities:
+
+prepare.py
+
+    Load authorized inputs, validate observations,
+    align timestamps and prepare research data.
+
+features.py
+
+    Construct explanatory variables, factors
+    and other model inputs.
+
+fit.py
+
+    Estimate, calibrate or train research models.
+
+evaluate.py
+
+    Evaluate model behavior, numerical accuracy
+    and research performance.
+
+pipeline.py
+
+    Provides the researcher-controlled entry
+    point for coordinating computational stages.
+
+Recommended applications:
+
+- Systematic quantitative research.
+- Factor modeling.
+- Repeated model estimation.
+- Data transformation workflows.
+- Sequential numerical experiments.
+
+No external workflow orchestration framework
+is required.
+
+The initial pipeline is ordinary Python source
+code and does not establish a QuantDesk-managed
+DAG execution engine.
+
+## 9. Generated source policy
+
+Generated Python files contain documentation
+and lightweight implementation skeletons.
+
+They must not contain:
+
+- Predefined trading strategies.
+- Financial predictions.
+- Automatically generated trading signals.
+- Hardcoded market instruments.
+- Hardcoded financial assumptions.
+- Automatically submitted orders.
+- Embedded market datasets.
+- External service credentials.
+- Network-dependent initialization.
+- Automatically installed dependencies.
+
+The researcher implements the actual financial
+and mathematical logic.
+
+Generated Python skeletons must be syntactically
+valid.
+
+Suggested entry points must refer to existing
+Python source files within the generated workspace.
+
+A suggested entry point is advisory.
+
+It does not automatically execute a file or
+create an execution request.
+
+Blank workspaces have no suggested entry point.
+
+## 10. Research documentation policy
+
+Each nonblank blueprint includes a README.md.
+
+The README explains:
+
+- Blueprint purpose.
+- Intended research methodology.
+- Directory responsibilities.
+- Suggested entry point.
+- Hypothesis formulation.
+- Data requirements.
+- Mathematical assumptions.
+- Validation methodology.
+- Reproducibility requirements.
+- Risk and research limitations.
+- Interpretation of results.
+
+Documentation must explain that the researcher
+may freely modify the generated structure.
+
+The README is a source workspace file and can
+be edited by the researcher.
+
+The backend catalog also retains independent
+blueprint descriptions for future UI guidance.
+
+## 11. Dependency management
+
+Nonblank blueprints include requirements.txt.
+
+The initial requirements file contains comments
+or is empty.
+
+No third-party Python library is mandatory.
+
+A researcher may request libraries appropriate
+to the chosen methodology.
+
+The requirements file documents dependencies.
+
+It does not authorize arbitrary installation
+inside execution sandboxes.
+
+Runtime dependencies remain controlled by
+QuantDesk environment profiles and future
+environment resolution services.
+
+## 12. Market data separation
+
+Research blueprints must respect the existing
+QuantDesk source-only archive architecture.
+
+Generated source folders may contain data access
+logic and data transformation code.
+
+They must not contain downloaded market datasets.
+
+Market data remains managed through:
+
+- The centralized Market Data module.
+- Authorized dataset selection.
+- Immutable dataset versions.
+- Dataset attachments.
+- Execution-specific data resolution.
+
+Authorized datasets will be mounted into execution
+sandboxes through the execution infrastructure.
+
+Dataset storage is independent of blueprint
+selection.
+
+## 13. Execution output separation
+
+Research blueprints must not establish persistent
+source folders for generated runtime results.
+
+Execution outputs remain managed through:
+
+- Execution artifacts.
+- Numerical results.
+- Research metrics.
+- Diagnostic messages.
+- Execution history.
+
+Generated artifacts are not automatically
+included in subsequent source workspace archives.
+
+## 14. Blueprint and execution independence
+
+Blueprint selection does not determine
+the QEC execution mode.
+
+Supported execution modes remain:
+
+- SCRIPT.
+- RESEARCH.
+- MODEL.
+- BACKTEST.
+- SIMULATION.
+
+Runtime availability of these modes remains
+governed by their implementation status.
+
+A blueprint does not grant additional
+execution permissions or resources.
+
+Execution configurations, environment profiles,
+resource profiles and dataset bindings remain
+independent application concepts.
+
+## 15. Blueprint catalog architecture
+
+The initial blueprint catalog is backend-managed
+and implemented as versioned definitions.
+
+No dedicated database catalog table is required
+for the initial static catalog.
+
+Each definition exposes:
+
+- Stable identifier.
+- Version.
+- Display name.
+- Description.
+- Complexity.
+- Recommended research applications.
+- Research methodology.
+- Workspace structure preview.
+- Optional suggested entry point.
+
+The catalog must return only active,
+selectable blueprint definitions.
+
+Blueprint definitions are immutable once
+published under a specific version.
+
+A changed scaffold requires a new version.
+
+## 16. Workspace generation
+
+Blueprint workspace generation is a pure
+backend operation.
+
+The generator receives a selected blueprint
+identifier and supported version.
+
+It returns a validated WorkspaceSnapshot.
+
+Generated nodes must have stable identifiers
+within the workspace.
+
+Node identifiers are deterministic for the
+same blueprint version.
+
+Node identifiers are scoped to their workspace
+and are not globally unique database identities.
+
+After creation, renaming or moving a node
+must preserve its existing identifier.
+
+The generator must reuse:
+
+- WorkspaceNode.
+- WorkspaceSnapshot.
+- WorkspacePathRules.
+- WorkspaceLimits.
+- Existing domain validation.
+
+The generator must not access:
+
+- PostgreSQL.
+- The host filesystem.
+- Market data providers.
+- Docker.
+- Execution workers.
+- External services.
+
+## 17. Initial project creation
+
+New project creation materializes the selected
+blueprint into its initial workspace.
+
+The creation service must:
+
+1. Validate the trusted owner identifier.
+2. Validate the project name.
+3. Resolve the selected blueprint and version.
+4. Generate the initial WorkspaceSnapshot.
+5. Create the ResearchProject aggregate.
+6. Generate the immutable source archive.
+7. Create workspace revision 1.
+8. Persist the complete graph atomically.
+
+The PostgreSQL transaction includes:
+
+- Research project metadata.
+- Initial source archive.
+- Initial workspace revision.
+- Current revision pointer.
+
+If any persistence operation fails, all new
+project records must be rolled back.
+
+Successful new projects have:
+
+    CurrentRevisionId != null
+    CurrentRevisionNumber = 1
+    Version = 1
+
+The same rules apply to Blank Workspace,
+which has an empty logical workspace and
+a manifest-only source archive.
+
+## 18. Existing project compatibility
+
+The existing persisted template values are:
+
+- Blank.
+- Momentum.
+- Options.
+
+Momentum and Options become legacy values.
+
+Existing projects using these values remain
+readable, editable, savable and deletable.
+
+They must not be silently converted into
+different blueprint architectures.
+
+Momentum and Options must no longer be offered
+for new project creation.
+
+New selectable blueprint values are:
+
+- Blank.
+- Exploratory.
+- Modular.
+- Experiment.
+- Pipeline.
+
+Existing metadata-only projects may have no
+initial workspace revision.
+
+They remain supported by existing load
+and initial-save behavior.
+
+No existing project contents are overwritten
+during the blueprint migration.
+
+## 19. Blueprint version provenance
+
+Newly created projects should retain the
+identifier and version of the blueprint
+used during project creation.
+
+Existing projects may have unknown blueprint
+version provenance.
+
+Legacy records must not be falsely assigned
+a version that was never materialized.
+
+A forward database migration will extend the
+existing template constraint and introduce
+blueprint version provenance.
+
+The exact domain mapping and migration are
+implemented in Phase 4.6E.2.
+
+Blueprint provenance is descriptive metadata.
+
+It does not restrict future workspace editing.
+
+## 20. REST API direction
+
+Proposed blueprint discovery endpoints:
+
+    GET /api/research/blueprints
+
+    GET /api/research/blueprints/{blueprintId}
+
+The catalog endpoints expose descriptions and
+workspace structure previews.
+
+Blueprint discovery requires an authenticated
+player under the existing PlayerOnly policy.
+
+Project creation continues to use:
+
+    POST /api/research/projects
+
+The existing template wire field is retained
+initially to minimize compatibility changes.
+
+New template values represent research
+blueprint identifiers.
+
+New project creation will also support
+explicit blueprint version selection.
+
+The final request and response contracts are
+defined during the API implementation.
+
+Unsupported or retired blueprint selections
+must be rejected using a documented client error.
+
+## 21. Future frontend integration
+
+The Research Studio project creation interface
+will replace strategy-specific template cards
+with blueprint selection cards.
+
+Each card will expose:
+
+- Display name.
+- Description.
+- Complexity.
+- Recommended research applications.
+- Workspace structure preview.
+
+The interface must include Blank Workspace.
+
+A future Research Guide panel may explain
+the selected blueprint and its methodology.
+
+The guide provides recommendations rather
+than mandatory steps.
+
+Researchers can rename, move, delete and add
+workspace nodes freely within existing limits.
+
+The frontend must not independently generate
+production blueprint source trees.
+
+The backend is the authoritative generator.
+
+Frontend implementation belongs to Phase 5.
+
+## 22. Deferred blueprints
+
+An Event-Driven Strategy blueprint may be
+introduced later.
+
+It depends on stable contracts for:
+
+- Market events.
+- Strategy signals.
+- Portfolio state.
+- Order decisions.
+- Risk evaluation.
+- Backtesting.
+- Simulated execution.
+
+It must not introduce speculative interfaces
+before these runtime contracts are available.
+
+Notebook-based research is also deferred until
+the execution environment explicitly supports it.
+
+## 23. Security and resource requirements
+
+All generated workspaces must satisfy existing
+workspace and source archive constraints.
+
+Blueprint generation does not bypass:
+
+- Node identifier validation.
+- Path validation.
+- Unicode collision detection.
+- File size limits.
+- Workspace size limits.
+- ZIP entry limits.
+- Compression limits.
+- Archive integrity verification.
+
+The catalog does not execute user source code.
+
+Selecting a blueprint does not create a
+container or allocate a dedicated worker.
+
+Existing authentication and ownership policies
+remain mandatory.
+
+## 24. Acceptance criteria
+
+The initial implementation is accepted when:
+
+- Exactly five active v1.0 blueprints exist.
+- Every active blueprint generates a valid workspace.
+- Blank produces an empty workspace.
+- Generated structures match their specifications.
+- Generated Python files are syntactically valid.
+- Suggested entry points are valid when present.
+- Stable identifiers are deterministic.
+- All generated workspaces survive archive round trips.
+- No predefined financial strategy is generated.
+- Legacy persisted templates remain accessible.
+- Retired templates cannot create new projects.
+- New projects receive immutable revision 1.
+- Initial project creation is atomic.
+- Failed creation leaves no orphan records.
+- Blueprint versions do not mutate existing projects.
+- Existing regression suites remain green.
+
+## 25. Implementation sequence
+
+4.6E.1 - Research blueprint specification.
+
+4.6E.2 - Blueprint domain and database compatibility.
+
+4.6E.3 - Versioned backend blueprint catalog.
+
+4.6E.4 - Deterministic workspace scaffolding generator.
+
+4.6E.5 - Atomic project creation with initial revision.
+
+4.6E.6 - Blueprint discovery REST endpoints.
+
+4.6E.7 - Blueprint integration and regression validation.
+
+4.6F - Workspace REST endpoints.
+
+4.6G - Final workspace integration and concurrency tests.
+
+## 26. Architectural conclusion
+
+Research Blueprints organize research source code.
+
+They do not define financial strategies,
+execution permissions or mandatory workflows.
+
+QuantDesk supplies the infrastructure required
+for rigorous quantitative research.
+
+Researchers retain control over their financial
+questions, mathematical models, algorithms and
+validation methodology.
