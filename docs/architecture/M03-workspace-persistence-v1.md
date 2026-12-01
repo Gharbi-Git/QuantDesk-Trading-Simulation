@@ -1919,3 +1919,93 @@ for production HTTP endpoint consumption.
 
 No database migration or external dependency
 is introduced.
+## Phase 4.6C - Transactional workspace saving
+
+ResearchWorkspaceService implements both loading
+and saving using the existing workspace contracts.
+
+The service depends on:
+
+- QuantDeskDbContext.
+- ISourceArchiveReader.
+- ISourceArchiveWriter.
+- TimeProvider.
+
+Workspace saves require a trusted owner identifier.
+
+The service verifies ownership and active project
+state before accessing source archive contents.
+
+Expected revision validation occurs before
+unchanged-workspace detection.
+
+The first workspace save creates an immutable
+revision, including for empty workspaces.
+
+Subsequent identical logical workspaces do not
+generate additional revisions or archives.
+
+Logical equality compares node identifiers,
+parent identifiers, names, node kinds and exact
+source contents independently of node ordering.
+
+Candidate archives are generated before opening
+the write transaction.
+
+The project state is checked again before writes.
+
+The service owns an independent transaction and
+rejects existing explicit transactions or pending
+DbContext changes.
+
+The transaction inserts:
+
+1. Immutable source archive.
+2. Immutable workspace revision.
+3. Updated project revision pointer and version.
+
+The project update uses an explicit conditional
+ExecuteUpdateAsync operation.
+
+The update requires matching project identity,
+owner identity, active status, original project
+version and expected workspace revision.
+
+A failed conditional update rolls back the
+candidate archive and revision.
+
+The unique project revision number constraint
+protects against competing revision creation.
+
+Only the specific revision uniqueness conflict
+is translated into a revision conflict result.
+
+Unexpected infrastructure exceptions propagate.
+
+Stored archive corruption remains an integrity
+failure rather than a normal save rejection.
+
+The production writer's archive limit failures
+are translated into ArchiveLimitExceeded.
+
+Project mutation timestamps use UTC and
+PostgreSQL-compatible microsecond precision.
+
+Seventeen PostgreSQL integration test cases
+validate transactional workspace saving.
+
+Committed test fixture data is cleaned up using
+fixture-specific project and owner identifiers.
+
+A test-only SaveChangesInterceptor verifies
+rollback following a failure after archive insertion.
+
+The workspace service is not yet exposed through
+production HTTP endpoints.
+
+True simultaneous save requests, additional
+transaction failure scenarios and cancellation
+during persistence remain subsequent validation
+requirements.
+
+No migration or external dependency is introduced.

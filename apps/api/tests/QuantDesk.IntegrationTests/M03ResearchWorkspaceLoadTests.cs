@@ -82,7 +82,9 @@ public sealed class M03ResearchWorkspaceLoadTests
             var service =
                 new ResearchWorkspaceService(
                     context,
-                    new ZipSourceArchiveReader());
+                    new ZipSourceArchiveReader(),
+                    new ZipSourceArchiveWriter(),
+                    TimeProvider.System);
 
             var environment =
                 new TestEnvironment(
