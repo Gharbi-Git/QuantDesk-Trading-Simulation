@@ -407,3 +407,180 @@ and removal follow in Phase 4.8C.
 No REST endpoint, database migration,
 production dataset resolver or external
 dependency is introduced.
+
+## 15. Phase 4.8C.1 - Authorized transactional attachment creation
+
+ResearchDatasetAttachmentWriter implements
+authorized persistent dataset attachment creation.
+
+### Request validation
+
+Creation requires:
+
+- An active research project owned by the requester.
+- A valid dataset identifier.
+- An exact immutable dataset version.
+- A valid logical alias.
+- A supported dataset representation format.
+- Successful trusted dataset authorization.
+
+Project ownership is established before
+contacting the dataset authorization provider.
+
+Detailed request validation is delegated
+to the existing DatasetAttachment domain entity.
+
+Invalid dataset references do not reach
+the authorization provider.
+
+The preliminary domain candidate is not
+tracked or persisted.
+
+### Dataset authorization
+
+IResearchDatasetAccessResolver supplies
+the trusted dataset authorization boundary.
+
+Authorization is performed before beginning
+the PostgreSQL mutation transaction.
+
+The returned resolution must match:
+
+- Requesting owner identifier.
+- Research project identifier.
+- Dataset identifier.
+- Exact dataset version.
+- Requested dataset format.
+
+A missing or mismatched authorization
+resolution returns DatasetUnavailable.
+
+Unauthorized or unavailable references
+are not persisted.
+
+Unexpected resolver exceptions propagate.
+
+Cancellation is checked after authorization
+and before beginning local persistence.
+
+### Fail-closed resolver
+
+UnavailableResearchDatasetAccessResolver
+implements the safe default authorization
+behavior when no trusted dataset provider
+is available.
+
+The resolver never authorizes dataset access.
+
+It does not generate dataset references,
+download links or synthetic authorization.
+
+The future M01 Market Data adapter will
+replace this implementation when real
+catalog authorization becomes available.
+
+Integration tests use explicitly scoped
+test authorization implementations.
+
+### Transactional persistence
+
+Successful authorization is followed by
+a PostgreSQL ReadCommitted transaction.
+
+The parent research project is locked using
+SELECT FOR NO KEY UPDATE.
+
+The existing run configuration project-row
+locking policy is reused.
+
+Project ownership and active state are
+revalidated after acquiring the lock.
+
+A project deleted during authorization
+cannot receive a new dataset attachment.
+
+The attachment domain entity is created
+against the locked project state.
+
+Aliases remain unique within a project,
+independently of dataset format.
+
+The maximum attachment collection size
+is 32 records per project.
+
+Alias uniqueness and collection capacity
+are checked under the project lock.
+
+The database unique index remains the
+final alias uniqueness safeguard.
+
+Attachment timestamps are aligned with
+PostgreSQL microsecond precision.
+
+### Persistence independence
+
+Attachment creation does not modify:
+
+- Project concurrency version.
+- Workspace revision pointer.
+- Workspace revision history.
+- Source archives.
+- Run configurations.
+- Blueprint provenance.
+- Underlying market dataset contents.
+
+Legacy projects without saved workspace
+revisions support authorized attachments.
+
+Uncommitted transactions are rolled back
+through asynchronous transaction disposal.
+
+Candidate attachment entities are detached
+after successful or failed persistence.
+
+Nested transactions, ambient transactions
+and unrelated pending changes are rejected.
+
+### Authorization lifecycle
+
+Attachment creation does not establish
+permanent dataset access authorization.
+
+The authorization provider and attachment
+database do not participate in a distributed
+atomic transaction.
+
+Dataset access must be authorized again
+during download and execution preparation.
+
+### Validation
+
+Nineteen integration test cases validate:
+
+- Authorized CSV and Parquet creation.
+- Saved and legacy project compatibility.
+- Exact dataset metadata persistence.
+- Denied and unavailable authorization.
+- Authorization scope substitution protection.
+- Domain validation before authorization.
+- Ownership validation before authorization.
+- Project deletion during authorization.
+- Alias uniqueness across formats.
+- Independent project alias scope.
+- Maximum attachment collection capacity.
+- Transaction rollback after insertion.
+- Resolver exception propagation.
+- Cancellation handling.
+- Mutation context and transaction guards.
+
+The shared HTTP fixture removes fixture-owned
+dataset attachments during test cleanup.
+
+Concurrent collection mutation validation
+remains Phase 4.8D.
+
+Attachment deletion and complete application
+service composition follow in Phase 4.8C.2.
+
+No REST endpoint, database migration or
+external dependency is introduced.
