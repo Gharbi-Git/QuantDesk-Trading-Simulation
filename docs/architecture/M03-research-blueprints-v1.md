@@ -1097,3 +1097,69 @@ Production API integration is Phase 4.6E.5B.
 
 No database migration or external dependency
 is introduced.
+## 33. Phase 4.6E.6 - Blueprint discovery API
+
+The Research Studio exposes an authenticated,
+read-only blueprint discovery API.
+
+Available endpoints:
+
+GET /api/research/blueprints
+
+GET /api/research/blueprints/{blueprintId}
+
+GET /api/research/blueprints/{blueprintId}?version=1.0
+
+The catalog endpoint returns all active research
+blueprint definitions in deterministic catalog order.
+
+Individual discovery resolves the active version
+when no explicit version is supplied.
+
+Explicit version selection uses exact ordinal
+identifier and version matching.
+
+Unknown, retired and unsupported blueprint
+selections return HTTP 404.
+
+Empty, whitespace-only and repeated version
+parameters return HTTP 400.
+
+Public response contracts expose:
+
+- Blueprint identifier and version.
+- Display name and description.
+- Complexity.
+- Recommended research applications.
+- Suggested methodology.
+- Workspace structure and node responsibilities.
+- Suggested entry point.
+
+Node kinds and complexity values use explicit
+lowercase wire identifiers.
+
+Discovery does not expose source file contents,
+archive metadata, owner identities or internal
+domain selection objects.
+
+The endpoints enforce PlayerOnly authorization
+and a valid internal player identity.
+
+Responses produced by the authorized endpoints
+use a no-store cache policy.
+
+Read-only discovery does not require antiforgery.
+
+Discovery does not create projects, generate
+workspaces or persist records.
+
+The frontend will consume the authoritative
+backend catalog during Phase 5.
+
+Twenty-four HTTP integration test cases validate
+catalog discovery, exact version resolution,
+response consistency, invalid requests,
+authentication and authorization.
+
+No database migration or external dependency
+is introduced.

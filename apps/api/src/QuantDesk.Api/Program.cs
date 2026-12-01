@@ -841,6 +841,7 @@ app.MapPlayerProfileEndpoints();
 app.MapIdentityAdministration();
 // M03 - Research Studio.
 app.MapResearchProjectEndpoints();
+app.MapResearchBlueprintEndpoints();
 
 app.Run();
 
