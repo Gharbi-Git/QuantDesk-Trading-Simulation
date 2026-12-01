@@ -1845,3 +1845,77 @@ is introduced in this checkpoint.
 Owner-scoped loading, transactional saving,
 revision history and template materialization
 remain subsequent implementation requirements.
+## Phase 4.6B - Owner-scoped workspace loading
+
+ResearchWorkspaceService implements the workspace
+loading operation defined by IResearchWorkspaceService.
+
+Loading uses the existing QuantDeskDbContext and
+ISourceArchiveReader abstraction.
+
+The trusted internal owner identifier is mandatory.
+
+Project queries require matching ownership,
+project identity and active project state.
+
+Foreign-owned, nonexistent and soft-deleted
+projects return null.
+
+Ownership is established before querying workspace
+revisions or retrieving source archive bytes.
+
+A metadata-only project with no current revision
+returns an empty WorkspaceSnapshot and null
+revision metadata.
+
+A saved empty workspace retains its immutable
+workspace revision and source archive.
+
+The current revision is resolved using project
+identity, revision identity and revision number.
+
+Archive queries require matching project identity
+and source archive identity.
+
+All loading queries use AsNoTracking.
+
+The production archive reader reconstructs source
+content and applies all existing ZIP, SHA-256,
+CRC32, manifest and workspace validation rules.
+
+Missing referenced records and invalid archive
+contents represent integrity failures.
+
+Stored archive corruption must not be interpreted
+as an empty workspace or ordinary not-found result.
+
+The load operation returns the immutable revision
+identified by its initial authorized project read.
+
+A concurrent save may advance the current revision
+without invalidating the previously read immutable
+revision and source archive.
+
+This behavior depends on retention of historical
+revisions and archives.
+
+Cancellation is propagated.
+
+Loading does not modify persisted project state.
+
+Eleven PostgreSQL integration test cases validate
+the workspace loading operation.
+
+The tests use the dedicated quantdesk_m03_test
+database and transaction-scoped fixture data.
+
+Test transactions are rolled back.
+
+Transactional saving remains unimplemented
+until Phase 4.6C.
+
+ResearchWorkspaceService is not yet registered
+for production HTTP endpoint consumption.
+
+No database migration or external dependency
+is introduced.
