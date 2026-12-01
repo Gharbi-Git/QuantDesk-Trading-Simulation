@@ -2009,3 +2009,86 @@ during persistence remain subsequent validation
 requirements.
 
 No migration or external dependency is introduced.
+## Phase 4.6D - Workspace revision history
+
+IResearchWorkspaceHistoryService defines separate
+owner-scoped revision history operations.
+
+ResearchWorkspaceHistoryService implements
+paginated history listing and historical
+workspace reconstruction.
+
+The trusted internal owner identifier is
+required for both operations.
+
+Only active projects owned by the requesting
+user are accessible.
+
+Foreign-owned, nonexistent and soft-deleted
+projects return null.
+
+History listing uses explicit metadata
+projection without retrieving source archive
+binary contents.
+
+Revision metadata is ordered by descending
+revision number.
+
+Cursor-based pagination uses an exclusive
+beforeRevisionNumber boundary.
+
+Default page size is 50.
+
+Maximum page size is 100.
+
+The query retrieves one additional record
+to determine whether another page exists.
+
+Newly created revisions do not shift existing
+exclusive cursor boundaries.
+
+Each operation observes the current revision
+boundary from its initial authorized project read.
+
+Historical revision retrieval requires matching
+project identity and revision identity.
+
+Source archive retrieval additionally requires
+matching archive identity and project identity.
+
+HistoricalResearchWorkspaceSnapshot separates
+historical workspace contents from the current
+project revision snapshot contract.
+
+Historical workspace reconstruction uses the
+existing validated source archive reader.
+
+Archive corruption propagates as an integrity
+failure.
+
+Metadata listing does not establish archive
+binary integrity.
+
+All history operations are read-only and use
+AsNoTracking queries.
+
+Historical revisions and source archives are
+not modified by history access.
+
+Future restoration will create a new revision
+using the existing revision-aware save operation.
+
+Seventeen PostgreSQL integration test cases
+validate revision history behavior.
+
+Test data is isolated using rollback
+transactions in quantdesk_m03_test.
+
+Production HTTP endpoints and dependency
+injection registration remain subsequent work.
+
+Long-term history retention and aggregate
+project storage quotas remain open decisions.
+
+No database migration or external dependency
+is introduced.
