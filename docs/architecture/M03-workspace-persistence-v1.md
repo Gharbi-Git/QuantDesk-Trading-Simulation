@@ -1392,3 +1392,83 @@ antiforgery and exception handling remain active.
 
 Framework-generated binding errors are not required
 to use the research-specific error envelope.
+## Phase 4.5A - Production source archive writer
+
+ISourceArchiveWriter defines the application
+abstraction for creating immutable source archives.
+
+ZipSourceArchiveWriter implements the archive
+construction process using System.IO.Compression.
+
+Source archives use ZIP format version 1.0.
+
+The ZIP contains:
+
+- One manifest.json entry.
+- Source file entries under source/.
+- Explicit directory entries for workspace folders.
+
+The source/ root prefix is implicit and does not
+consume an additional ZIP entry.
+
+The manifest stores stable node identifiers,
+parent identifiers, node names and node kinds.
+
+File contents are stored in separate ZIP entries.
+
+Workspace paths are derived from the validated
+workspace tree.
+
+The manifest does not contain ownership,
+database identity or execution configuration.
+
+Source text uses strict UTF-8 without BOM.
+
+Source line endings are preserved exactly.
+
+Manifest nodes and source entries use deterministic
+ordinal workspace path ordering.
+
+ZIP entries use a fixed timestamp and explicitly
+controlled external attributes.
+
+Identical workspaces produce identical archive
+bytes under the tested runtime.
+
+Cross-runtime and cross-platform reproducibility
+remain subsequent verification requirements.
+
+Existing domain workspace limits are reused.
+
+The manifest introduces an additional 1 MiB limit.
+
+Expanded archive size includes manifest bytes.
+
+Directory entries count towards the entry limit
+but contain no source bytes.
+
+The writer prefers compressed ZIP entries.
+
+If the overall compression ratio exceeds the
+permitted maximum, a deterministic subset of
+entries is stored without compression.
+
+The final archive is validated again against
+compressed size and compression ratio limits.
+
+SourceArchive owns the immutable binary content,
+SHA-256 digest and associated metadata.
+
+The writer does not access PostgreSQL,
+the filesystem, Docker or execution workers.
+
+Nine unit tests cover the archive writer.
+
+No database migration is introduced.
+
+The archive reader, strict ZIP validation,
+malicious archive rejection and workspace
+reconstruction remain subsequent checkpoints.
+
+The writer is not yet connected to production
+project creation or workspace save endpoints.
