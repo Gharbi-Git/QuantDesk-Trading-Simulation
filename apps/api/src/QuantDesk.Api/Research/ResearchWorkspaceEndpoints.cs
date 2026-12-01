@@ -1,7 +1,5 @@
 
-using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Http.Features;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
 
@@ -9,12 +7,6 @@ namespace QuantDesk.Api.Research;
 
 public static class ResearchWorkspaceEndpoints
 {
-    private const int MaxSaveRequestBytes =
-        64 * 1024 * 1024;
-
-    private const int ReadBufferBytes =
-        64 * 1024;
-
     public static IEndpointRouteBuilder MapResearchWorkspaceEndpoints(
         this IEndpointRouteBuilder app)
     {
@@ -38,6 +30,10 @@ public static class ResearchWorkspaceEndpoints
 
         return app;
     }
+
+    // ---------------------------------------------------
+    // Load the current workspace
+    // ---------------------------------------------------
 
     private static async Task<IResult> LoadAsync(
         Guid projectId,
@@ -71,6 +67,10 @@ public static class ResearchWorkspaceEndpoints
                 workspace));
     }
 
+    // ---------------------------------------------------
+    // Save a new immutable workspace revision
+    // ---------------------------------------------------
+
     private static async Task<IResult> SaveAsync(
         Guid projectId,
         HttpContext context,
@@ -92,8 +92,8 @@ public static class ResearchWorkspaceEndpoints
         }
 
         if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
-    context,
-    antiforgery))
+                context,
+                antiforgery))
         {
             return Error(
                 StatusCodes.Status400BadRequest,
@@ -106,83 +106,28 @@ public static class ResearchWorkspaceEndpoints
             return ProjectNotFound();
         }
 
-        if (context.Request.ContentLength
-            is > MaxSaveRequestBytes)
-        {
-            return RequestTooLarge();
-        }
+        // Use the shared bounded UTF-8 JSON reader.
+        //
+        // The reader preserves stricter server limits
+        // and independently bounds the received body.
 
-        // Configure a request-specific server limit
-        // before reading the JSON body.
-
-        var sizeFeature =
-            context.Features.Get<
-                IHttpMaxRequestBodySizeFeature>();
-
-        if (sizeFeature is { IsReadOnly: false })
-        {
-            sizeFeature.MaxRequestBodySize =
-                MaxSaveRequestBytes;
-        }
-
-        SaveResearchWorkspaceBody? body;
-
-        try
-        {
-            // Independently enforce the HTTP payload
-            // limit even when the hosting server does
-            // not provide a request-size feature.
-
-            using var payload =
-                new MemoryStream();
-
-            var buffer =
-                new byte[ReadBufferBytes];
-
-            while (true)
-            {
-                var bytesRead =
-                    await context.Request.Body.ReadAsync(
-                        buffer.AsMemory(),
-                        ct);
-
-                if (bytesRead == 0)
-                {
-                    break;
-                }
-
-                if (payload.Length + bytesRead >
-                    MaxSaveRequestBytes)
-                {
-                    return RequestTooLarge();
-                }
-
-                await payload.WriteAsync(
-                    buffer.AsMemory(0, bytesRead),
+        var payload =
+            await ResearchJsonRequestReader
+                .ReadAsync<SaveResearchWorkspaceBody>(
+                    context,
+                    ResearchRequestLimits.WorkspaceBytes,
+                    ResearchWorkspaceSaveRequestMapper.Deserialize,
+                    InvalidWorkspace,
+                    RequestTooLarge,
                     ct);
-            }
 
-            body =
-                ResearchWorkspaceSaveRequestMapper
-                    .Deserialize(
-                        payload.GetBuffer()
-                            .AsSpan(
-                                0,
-                                checked((int)payload.Length)));
-        }
-        catch (JsonException)
+        if (payload.Error is not null)
         {
-            return InvalidWorkspace();
-        }
-        catch (BadHttpRequestException exception)
-            when (exception.StatusCode ==
-                  StatusCodes.Status413PayloadTooLarge)
-        {
-            return RequestTooLarge();
+            return payload.Error;
         }
 
         if (!ResearchWorkspaceSaveRequestMapper.TryMap(
-                body,
+                payload.Body,
                 out var request))
         {
             return InvalidWorkspace();
@@ -204,6 +149,10 @@ public static class ResearchWorkspaceEndpoints
             ResearchWorkspaceSaveResponse.FromReceipt(
                 result.Receipt!));
     }
+
+    // ---------------------------------------------------
+    // Application status translation
+    // ---------------------------------------------------
 
     private static IResult SaveFailure(
         ResearchWorkspaceSaveResult result)
@@ -239,6 +188,10 @@ public static class ResearchWorkspaceEndpoints
         };
     }
 
+    // ---------------------------------------------------
+    // Authenticated owner resolution
+    // ---------------------------------------------------
+
     private static bool TryGetOwner(
         HttpContext context,
         out Guid ownerUserId)
@@ -259,6 +212,10 @@ public static class ResearchWorkspaceEndpoints
                    out ownerUserId)
                && ownerUserId != Guid.Empty;
     }
+
+    // ---------------------------------------------------
+    // Standardized HTTP errors
+    // ---------------------------------------------------
 
     private static IResult InvalidWorkspace()
     {

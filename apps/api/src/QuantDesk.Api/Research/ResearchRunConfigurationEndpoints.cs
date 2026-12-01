@@ -10,7 +10,7 @@ namespace QuantDesk.Api.Research;
 public static class ResearchRunConfigurationEndpoints
 {
     private const int MaximumRequestBodyBytes =
-        256 * 1024;
+    ResearchRequestLimits.RunConfigurationBytes;
 
     public static IEndpointRouteBuilder
         MapResearchRunConfigurationEndpoints(

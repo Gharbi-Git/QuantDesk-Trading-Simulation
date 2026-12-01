@@ -1,4 +1,6 @@
 
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Antiforgery;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
@@ -7,14 +9,23 @@ namespace QuantDesk.Api.Research;
 
 public static class ResearchProjectEndpoints
 {
+    private static readonly JsonSerializerOptions StrictJson =
+        new(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = false,
+            UnmappedMemberHandling =
+                JsonUnmappedMemberHandling.Disallow,
+            NumberHandling =
+                JsonNumberHandling.Strict,
+            AllowDuplicateProperties = false,
+            MaxDepth = 8
+        };
+
     public static IEndpointRouteBuilder MapResearchProjectEndpoints(
         this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/research/projects")
             .RequireAuthorization("PlayerOnly");
-
-        // Project metadata belongs to an authenticated
-        // player and must not be stored by shared caches.
 
         group.AddEndpointFilter(async (context, next) =>
         {
@@ -36,6 +47,10 @@ public static class ResearchProjectEndpoints
 
         return app;
     }
+
+    // ---------------------------------------------------
+    // Project collection
+    // ---------------------------------------------------
 
     private static async Task<IResult> ListAsync(
         HttpContext context,
@@ -81,6 +96,10 @@ public static class ResearchProjectEndpoints
         return Results.Ok(response);
     }
 
+    // ---------------------------------------------------
+    // Project detail
+    // ---------------------------------------------------
+
     private static async Task<IResult> GetAsync(
         Guid projectId,
         HttpContext context,
@@ -108,8 +127,11 @@ public static class ResearchProjectEndpoints
                 ResearchProjectResponse.FromSnapshot(project));
     }
 
+    // ---------------------------------------------------
+    // Create a project from a versioned blueprint
+    // ---------------------------------------------------
+
     private static async Task<IResult> CreateAsync(
-        CreateResearchProjectBody? body,
         HttpContext context,
         IAntiforgery antiforgery,
         IResearchBlueprintProjectCreationService service,
@@ -120,12 +142,29 @@ public static class ResearchProjectEndpoints
             return Results.Unauthorized();
         }
 
+        if (!context.Request.HasJsonContentType())
+        {
+            return UnsupportedContentType();
+        }
+
         if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
-    context,
-    antiforgery))
+                context,
+                antiforgery))
         {
             return InvalidCsrf();
         }
+
+        var payload =
+            await ReadBodyAsync<CreateResearchProjectBody>(
+                context,
+                ct);
+
+        if (payload.Error is not null)
+        {
+            return payload.Error;
+        }
+
+        var body = payload.Body;
 
         if (body is null)
         {
@@ -134,12 +173,6 @@ public static class ResearchProjectEndpoints
                 "INVALID_INPUT",
                 "A research project creation body is required.");
         }
-
-        // Blueprint selection and version validation
-        // are owned by the application creation service.
-        //
-        // The service atomically persists the project,
-        // initial source archive and workspace revision.
 
         var request =
             new CreateResearchBlueprintProjectRequest(
@@ -166,9 +199,12 @@ public static class ResearchProjectEndpoints
             response);
     }
 
+    // ---------------------------------------------------
+    // Rename a project
+    // ---------------------------------------------------
+
     private static async Task<IResult> RenameAsync(
         Guid projectId,
-        RenameResearchProjectBody? body,
         HttpContext context,
         IAntiforgery antiforgery,
         IResearchProjectService service,
@@ -179,9 +215,14 @@ public static class ResearchProjectEndpoints
             return Results.Unauthorized();
         }
 
+        if (!context.Request.HasJsonContentType())
+        {
+            return UnsupportedContentType();
+        }
+
         if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
-    context,
-    antiforgery))
+                context,
+                antiforgery))
         {
             return InvalidCsrf();
         }
@@ -190,6 +231,18 @@ public static class ResearchProjectEndpoints
         {
             return ProjectNotFound();
         }
+
+        var payload =
+            await ReadBodyAsync<RenameResearchProjectBody>(
+                context,
+                ct);
+
+        if (payload.Error is not null)
+        {
+            return payload.Error;
+        }
+
+        var body = payload.Body;
 
         if (body is null ||
             string.IsNullOrWhiteSpace(body.Name) ||
@@ -222,6 +275,10 @@ public static class ResearchProjectEndpoints
                 result.Project!));
     }
 
+    // ---------------------------------------------------
+    // Soft-delete a project
+    // ---------------------------------------------------
+
     private static async Task<IResult> DeleteAsync(
         Guid projectId,
         long? expectedVersion,
@@ -236,8 +293,8 @@ public static class ResearchProjectEndpoints
         }
 
         if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
-    context,
-    antiforgery))
+                context,
+                antiforgery))
         {
             return InvalidCsrf();
         }
@@ -273,6 +330,32 @@ public static class ResearchProjectEndpoints
         return Results.NoContent();
     }
 
+    // ---------------------------------------------------
+    // Shared bounded project metadata reading
+    // ---------------------------------------------------
+
+    private static Task<(T? Body, IResult? Error)>
+        ReadBodyAsync<T>(
+            HttpContext context,
+            CancellationToken ct)
+        where T : class
+    {
+        return ResearchJsonRequestReader.ReadAsync<T>(
+            context,
+            ResearchRequestLimits.ProjectMetadataBytes,
+            bytes =>
+                JsonSerializer.Deserialize<T>(
+                    bytes,
+                    StrictJson),
+            InvalidInput,
+            RequestTooLarge,
+            ct);
+    }
+
+    // ---------------------------------------------------
+    // Authenticated owner resolution
+    // ---------------------------------------------------
+
     private static bool TryGetOwner(
         HttpContext context,
         out Guid ownerUserId)
@@ -294,16 +377,17 @@ public static class ResearchProjectEndpoints
                && ownerUserId != Guid.Empty;
     }
 
+    // ---------------------------------------------------
+    // Application status translation
+    // ---------------------------------------------------
+
     private static IResult CommandFailure(
         ResearchProjectCommandResult result)
     {
         return result.Status switch
         {
             ResearchProjectCommandStatus.InvalidInput =>
-                Error(
-                    StatusCodes.Status400BadRequest,
-                    "INVALID_INPUT",
-                    "The research project request is invalid."),
+                InvalidInput(),
 
             ResearchProjectCommandStatus.NotFound =>
                 ProjectNotFound(),
@@ -325,6 +409,18 @@ public static class ResearchProjectEndpoints
         };
     }
 
+    // ---------------------------------------------------
+    // Standardized HTTP errors
+    // ---------------------------------------------------
+
+    private static IResult InvalidInput()
+    {
+        return Error(
+            StatusCodes.Status400BadRequest,
+            "INVALID_INPUT",
+            "The research project request is invalid.");
+    }
+
     private static IResult ProjectNotFound()
     {
         return Error(
@@ -339,6 +435,22 @@ public static class ResearchProjectEndpoints
             StatusCodes.Status400BadRequest,
             "INVALID_CSRF_TOKEN",
             "Invalid or missing CSRF token.");
+    }
+
+    private static IResult UnsupportedContentType()
+    {
+        return Error(
+            StatusCodes.Status415UnsupportedMediaType,
+            "UNSUPPORTED_CONTENT_TYPE",
+            "A JSON research project request is required.");
+    }
+
+    private static IResult RequestTooLarge()
+    {
+        return Error(
+            StatusCodes.Status413PayloadTooLarge,
+            "PROJECT_REQUEST_TOO_LARGE",
+            "The research project request exceeds the HTTP payload limit.");
     }
 
     private static IResult Error(

@@ -8,7 +8,8 @@ namespace QuantDesk.Api.Research;
 
 public static class ResearchDatasetAttachmentEndpoints
 {
-    private const int MaximumRequestBodyBytes = 4 * 1024;
+    private const int MaximumRequestBodyBytes =
+    ResearchRequestLimits.DatasetAttachmentBytes;
 
     public static IEndpointRouteBuilder
         MapResearchDatasetAttachmentEndpoints(
