@@ -756,3 +756,125 @@ translation follow in Phase 4.7E.2.
 
 No database migration or external dependency
 is introduced.
+
+## 17. Phase 4.7E.2 - Authenticated REST endpoints
+
+ResearchRunConfigurationEndpoints exposes
+the complete run configuration application service.
+
+Base resource:
+
+/api/research/projects/{projectId}/run-configurations
+
+Supported operations:
+
+- GET collection: list configurations.
+- GET configuration: retrieve configuration detail.
+- POST collection: create configuration.
+- PUT configuration: update configuration.
+- DELETE configuration: remove configuration.
+
+All routes require the PlayerOnly authorization policy.
+
+The authenticated internal quantdesk_user_id
+claim supplies the owner identifier.
+
+Client-provided owner identifiers are not accepted.
+
+POST, PUT and DELETE require valid CSRF tokens.
+
+POST and PUT require a JSON content type.
+
+Create and update request bodies use strict
+endpoint-specific JSON deserialization.
+
+The transport request body limit is 256 KiB.
+
+The endpoint preserves stricter existing server
+request body limits.
+
+The actual received byte count is validated
+independently of the Content-Length header.
+
+Domain execution parameter limits remain unchanged.
+
+Malformed request bodies return HTTP 400.
+
+Oversized request bodies return HTTP 413.
+
+Unsupported content types return HTTP 415.
+
+Application command failures are translated
+into standardized research API errors.
+
+Entry-point unavailability returns HTTP 422.
+
+Name, capacity, workspace revision and configuration
+version conflicts return HTTP 409.
+
+Inaccessible resources return HTTP 404.
+
+Configuration detail reads do not distinguish
+inaccessible projects from inaccessible configurations.
+
+Successful configuration creation returns HTTP 201
+with the configuration resource Location header.
+
+Successful updates return HTTP 200.
+
+Mutation responses expose committed configuration
+metadata without an additional workspace read.
+
+Successful deletion returns HTTP 204.
+
+Deletion requires a single non-negative
+expectedVersion query parameter.
+
+Configuration handler responses use
+Cache-Control: no-store.
+
+Authorization middleware may reject requests
+before the endpoint filter executes.
+
+### Dependency injection
+
+The following components are registered as scoped:
+
+- ResearchRunConfigurationReader
+- ResearchRunConfigurationWriter
+- IResearchRunConfigurationService
+
+ResearchRunConfigurationService composes
+the reader and writer.
+
+All three components share the existing scoped
+QuantDeskDbContext and research workspace service.
+
+Existing archive codec lifetimes remain unchanged.
+
+The existing Program.cs authentication,
+authorization and shared application services
+are preserved.
+
+### Validation
+
+One authenticated HTTP lifecycle smoke test
+exercises all five production endpoints.
+
+The test creates a modular research project,
+resolves its Python entry-point identifier,
+creates a run configuration, retrieves it,
+updates it and deletes it.
+
+Configuration metadata, structured parameters,
+optimistic versions, Location headers and
+cache-control behavior are verified.
+
+The project and workspace revision remain unchanged
+throughout the configuration lifecycle.
+
+Comprehensive negative HTTP integration
+validation follows in Phase 4.7E.3.
+
+No database migration or external dependency
+is introduced.

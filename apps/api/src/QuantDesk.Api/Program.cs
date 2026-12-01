@@ -137,6 +137,17 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     IResearchWorkspaceHistoryService,
     ResearchWorkspaceHistoryService>();
+    // M03 - Persistent research run configurations.
+
+builder.Services.AddScoped<
+    ResearchRunConfigurationReader>();
+
+builder.Services.AddScoped<
+    ResearchRunConfigurationWriter>();
+
+builder.Services.AddScoped<
+    IResearchRunConfigurationService,
+    ResearchRunConfigurationService>();
 
 // -------------------------------------------------------
 // Keycloak configuration
@@ -1166,9 +1177,7 @@ app.MapPlayerProfileEndpoints();
 
 app.MapIdentityAdministration();
 
-// -------------------------------------------------------
-// M03 - Research Studio endpoints
-// -------------------------------------------------------
+// M03 - Research Studio endpoints.
 
 app.MapResearchProjectEndpoints();
 
@@ -1177,6 +1186,8 @@ app.MapResearchBlueprintEndpoints();
 app.MapResearchWorkspaceEndpoints();
 
 app.MapResearchWorkspaceHistoryEndpoints();
+
+app.MapResearchRunConfigurationEndpoints();
 
 // -------------------------------------------------------
 // Start application
