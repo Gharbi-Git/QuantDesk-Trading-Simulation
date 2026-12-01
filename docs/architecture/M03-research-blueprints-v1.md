@@ -925,3 +925,54 @@ Persistence of new blueprint values requires
 the Phase 4.6E.2B database migration.
 
 No external dependency is introduced.
+## 29. Phase 4.6E.3 - Versioned research blueprint catalog
+
+IResearchBlueprintCatalog defines read-only blueprint
+discovery and exact version resolution.
+
+ResearchBlueprintCatalog provides five active
+methodology-oriented blueprint definitions:
+
+- Blank.
+- Exploratory.
+- Modular.
+- Experiment.
+- Pipeline.
+
+Every initial definition uses version 1.0.
+
+Definitions contain display metadata, complexity,
+recommended research applications, methodology,
+workspace node definitions and optional entry points.
+
+Workspace node definitions describe relative paths,
+node kinds and research responsibilities.
+
+The catalog is the authoritative source for both
+workspace previews and future scaffold generation.
+
+Catalog definitions and collections are immutable
+from the perspective of consumers.
+
+The catalog performs exact identifier and version
+matching using ordinal string comparison.
+
+Retired and unsupported selections are not resolved.
+
+Parent folder definitions precede child nodes.
+
+The catalog does not contain financial algorithms,
+market datasets or mandatory library dependencies.
+
+Twenty-eight unit test cases validate catalog
+metadata, exact structure, version resolution,
+collection immutability and workspace domain
+compatibility.
+
+The static catalog requires no database table,
+migration or external service.
+
+Actual source generation remains Phase 4.6E.4.
+
+Production dependency injection and catalog HTTP
+discovery remain subsequent implementation work.
