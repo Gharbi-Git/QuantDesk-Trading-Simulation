@@ -1,7 +1,5 @@
 
-using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
@@ -305,106 +303,23 @@ public static class ResearchDatasetAttachmentEndpoints
     // Bounded HTTP request body reading
     // ---------------------------------------------------
 
-    private static async Task<(
-        CreateResearchDatasetAttachmentBody? Body,
-        IResult? Error)>
-        ReadBodyAsync(
-            HttpContext context,
-            CancellationToken cancellationToken)
-    {
-        var request =
-            context.Request;
-
-        // Reject known oversized request bodies
-        // before allocating or reading their content.
-
-        if (request.ContentLength >
-            MaximumRequestBodyBytes)
-        {
-            return (
-                null,
-                RequestTooLarge());
-        }
-
-        var sizeFeature =
-            context.Features
-                .Get<IHttpMaxRequestBodySizeFeature>();
-
-        // Preserve any stricter server-configured limit.
-
-        if (sizeFeature is not null &&
-            !sizeFeature.IsReadOnly &&
-            (
-                sizeFeature.MaxRequestBodySize is null ||
-                sizeFeature.MaxRequestBodySize >
-                    MaximumRequestBodyBytes
-            ))
-        {
-            sizeFeature.MaxRequestBodySize =
-                MaximumRequestBodyBytes;
-        }
-
-        try
-        {
-            using var stream =
-                new MemoryStream();
-
-            var buffer =
-                new byte[1024];
-
-            while (true)
-            {
-                var bytesRead =
-                    await request.Body.ReadAsync(
-                        buffer.AsMemory(),
-                        cancellationToken);
-
-                if (bytesRead == 0)
-                {
-                    break;
-                }
-
-                // Independently enforce the actual
-                // received body size for requests
-                // without a known Content-Length.
-
-                if (stream.Length + bytesRead >
-                    MaximumRequestBodyBytes)
-                {
-                    return (
-                        null,
-                        RequestTooLarge());
-                }
-
-                stream.Write(
-                    buffer,
-                    0,
-                    bytesRead);
-            }
-
-            var body =
-                ResearchDatasetAttachmentRequestMapper
-                    .DeserializeCreate(
-                        stream.ToArray());
-
-            return (body, null);
-        }
-        catch (JsonException)
-        {
-            return (
-                null,
-                InvalidInput());
-        }
-        catch (BadHttpRequestException exception)
-            when (
-                exception.StatusCode ==
-                    StatusCodes.Status413PayloadTooLarge)
-        {
-            return (
-                null,
-                RequestTooLarge());
-        }
-    }
+    private static Task<(
+    CreateResearchDatasetAttachmentBody? Body,
+    IResult? Error)>
+    ReadBodyAsync(
+        HttpContext context,
+        CancellationToken cancellationToken)
+{
+    return ResearchJsonRequestReader
+        .ReadAsync<CreateResearchDatasetAttachmentBody>(
+            context,
+            MaximumRequestBodyBytes,
+            ResearchDatasetAttachmentRequestMapper
+                .DeserializeCreate,
+            InvalidInput,
+            RequestTooLarge,
+            cancellationToken);
+}
 
     // ---------------------------------------------------
     // Application result translation

@@ -136,3 +136,70 @@ constitute a complete penetration test.
 
 No database migration or external
 dependency is introduced.
+
+## 4. Phase 4.9A.2.1 - Shared bounded JSON request reader
+
+### Finding
+
+Research Studio resources contain duplicated
+bounded JSON request-reading implementations.
+
+The existing implementations allocate an
+additional complete request body during
+deserialization.
+
+### Remediation
+
+ResearchJsonRequestReader centralizes
+bounded UTF-8 JSON request reading.
+
+The shared reader:
+
+- Requires a positive endpoint-specific limit.
+- Preserves stricter server-configured limits.
+- Enforces the effective limit independently
+  of the server transport implementation.
+- Rejects oversized declared content lengths.
+- Enforces actual received byte counts.
+- Reads at most one byte beyond the limit.
+- Respects request cancellation.
+- Avoids an additional complete body copy.
+- Preserves resource-specific HTTP errors.
+- Propagates unexpected transport failures.
+
+The reader retains the existing endpoint-specific
+strict JSON deserializers.
+
+### Initial integration
+
+Run Configuration Management retains its
+256 KiB request limit.
+
+Dataset Attachment Management retains its
+4 KiB request limit.
+
+Authentication, authorization, CSRF protection
+and application-level validation remain unchanged.
+
+### Validation
+
+Twelve direct request-reader test cases cover
+exact boundaries, unknown-length content,
+stricter server limits, malformed JSON,
+cancellation and transport error propagation.
+
+The existing authenticated HTTP regression
+suites verify endpoint compatibility.
+
+### Remaining work
+
+Workspace and project mutation transport
+consolidation follows in Phase 4.9A.2.2.
+
+Accepted JSON bodies remain buffered in memory.
+
+Deployment-level Kestrel and reverse-proxy
+transport validation remains pending.
+
+No database migration or external dependency
+is introduced.

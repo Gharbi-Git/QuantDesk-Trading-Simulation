@@ -1,8 +1,6 @@
 
 using System.Globalization;
-using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
@@ -181,14 +179,12 @@ public static class ResearchRunConfigurationEndpoints
         }
 
         var payload =
-            await ReadBodyAsync(
-                context,
-
-                bytes =>
-                    ResearchRunConfigurationRequestMapper
-                        .DeserializeCreate(bytes),
-
-                cancellationToken);
+    await ReadBodyAsync<CreateResearchRunConfigurationBody>(
+        context,
+        bytes =>
+            ResearchRunConfigurationRequestMapper
+                .DeserializeCreate(bytes),
+        cancellationToken);
 
         if (payload.Error is not null)
         {
@@ -272,14 +268,12 @@ public static class ResearchRunConfigurationEndpoints
         }
 
         var payload =
-            await ReadBodyAsync(
-                context,
-
-                bytes =>
-                    ResearchRunConfigurationRequestMapper
-                        .DeserializeUpdate(bytes),
-
-                cancellationToken);
+    await ReadBodyAsync<UpdateResearchRunConfigurationBody>(
+        context,
+        bytes =>
+            ResearchRunConfigurationRequestMapper
+                .DeserializeUpdate(bytes),
+        cancellationToken);
 
         if (payload.Error is not null)
         {
@@ -453,109 +447,21 @@ public static class ResearchRunConfigurationEndpoints
     // Bounded JSON body reading
     // ---------------------------------------------------
 
-    private static async Task<(
-        T? Body,
-        IResult? Error)>
-        ReadBodyAsync<T>(
-            HttpContext context,
-            Func<byte[], T?> deserialize,
-            CancellationToken cancellationToken)
-        where T : class
-    {
-        var request =
-            context.Request;
-
-        // Reject oversized requests before
-        // reading their body whenever possible.
-
-        if (request.ContentLength >
-            MaximumRequestBodyBytes)
-        {
-            return (
-                null,
-                RequestTooLarge());
-        }
-
-        var sizeFeature =
-            context.Features
-                .Get<IHttpMaxRequestBodySizeFeature>();
-
-        // Apply our transport limit while preserving
-        // any stricter server-configured limit.
-
-        if (sizeFeature is not null &&
-            !sizeFeature.IsReadOnly &&
-            (
-                sizeFeature.MaxRequestBodySize is null ||
-                sizeFeature.MaxRequestBodySize >
-                    MaximumRequestBodyBytes
-            ))
-        {
-            sizeFeature.MaxRequestBodySize =
-                MaximumRequestBodyBytes;
-        }
-
-        try
-        {
-            using var stream =
-                new MemoryStream();
-
-            var buffer =
-                new byte[8192];
-
-            while (true)
-            {
-                var bytesRead =
-                    await request.Body.ReadAsync(
-                        buffer.AsMemory(),
-                        cancellationToken);
-
-                if (bytesRead == 0)
-                {
-                    break;
-                }
-
-                // Enforce the actual received byte count.
-                //
-                // Content-Length may be unavailable
-                // for streamed or chunked requests.
-
-                if (stream.Length + bytesRead >
-                    MaximumRequestBodyBytes)
-                {
-                    return (
-                        null,
-                        RequestTooLarge());
-                }
-
-                stream.Write(
-                    buffer,
-                    0,
-                    bytesRead);
-            }
-
-            var body =
-                deserialize(
-                    stream.ToArray());
-
-            return (body, null);
-        }
-        catch (JsonException)
-        {
-            return (
-                null,
-                InvalidInput());
-        }
-        catch (BadHttpRequestException exception)
-            when (
-                exception.StatusCode ==
-                    StatusCodes.Status413PayloadTooLarge)
-        {
-            return (
-                null,
-                RequestTooLarge());
-        }
-    }
+private static Task<(T? Body, IResult? Error)>
+    ReadBodyAsync<T>(
+        HttpContext context,
+        ResearchJsonRequestReader.JsonDeserializer<T> deserialize,
+        CancellationToken cancellationToken)
+    where T : class
+{
+    return ResearchJsonRequestReader.ReadAsync(
+        context,
+        MaximumRequestBodyBytes,
+        deserialize,
+        InvalidInput,
+        RequestTooLarge,
+        cancellationToken);
+}
 
     // ---------------------------------------------------
     // Application status translation
