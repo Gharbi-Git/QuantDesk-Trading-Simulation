@@ -5,12 +5,13 @@ using QuantDesk.Modules.Infrastructure.Persistence;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
 using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
+using QuantDesk.Modules.StrategyRegistry.Domain.Rules;
 
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 public sealed partial class ResearchRunConfigurationWriter
 {
-    private const int MaximumConfigurationsPerProject = 50;
+  
 
     private readonly QuantDeskDbContext _context;
 
@@ -154,7 +155,7 @@ public sealed partial class ResearchRunConfigurationWriter
                         cancellationToken);
 
             if (existingCount >=
-                MaximumConfigurationsPerProject)
+                RunConfigurationRules.MaxConfigurationsPerProject)
             {
                 return ResearchRunConfigurationCommandResult
                     .LimitExceeded();

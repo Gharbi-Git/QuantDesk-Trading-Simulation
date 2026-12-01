@@ -1,10 +1,12 @@
 using System.Text;
+using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
 
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
 
 internal static class SourceArchiveFormat
 {
-    public const string Version = "1.0";
+   public const string Version =
+    SourceArchive.CurrentFormatVersion;
 
     public const string ManifestPath = "manifest.json";
 

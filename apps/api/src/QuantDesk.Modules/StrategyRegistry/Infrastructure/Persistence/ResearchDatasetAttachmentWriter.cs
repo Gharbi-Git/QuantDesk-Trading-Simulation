@@ -5,12 +5,13 @@ using QuantDesk.Modules.Infrastructure.Persistence;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
 using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
+using QuantDesk.Modules.StrategyRegistry.Domain.Rules;
 
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 public sealed partial class ResearchDatasetAttachmentWriter
 {
-    private const int MaximumAttachmentsPerProject = 32;
+
 
     private readonly QuantDeskDbContext _context;
 
@@ -197,7 +198,7 @@ public sealed partial class ResearchDatasetAttachmentWriter
                         cancellationToken);
 
             if (existingCount >=
-                MaximumAttachmentsPerProject)
+                DatasetAttachmentRules.MaxAttachmentsPerProject)
             {
                 return ResearchDatasetAttachmentCommandResult
                     .LimitExceeded();
