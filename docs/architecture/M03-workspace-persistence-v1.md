@@ -2182,3 +2182,58 @@ dependency is introduced.
 Deployment-specific request-size configuration
 and simultaneous transaction races remain
 subject to final integration validation.
+## Phase 4.6G.1 - Concurrent creation and workspace saves
+
+Concurrent persistence operations are validated
+against the dedicated PostgreSQL test database.
+
+Each competing operation uses an independent
+EF Core database context.
+
+A test-only SaveChangesInterceptor coordinates
+two transactions at their first persistence call.
+
+Both transactions must be open before the
+synchronization gate releases either operation.
+
+Synchronization uses bounded asynchronous waiting.
+
+Concurrent project creation validates:
+
+- Owner-scoped active project name uniqueness.
+- Exactly one successful same-owner creation.
+- Name conflict translation for the losing creation.
+- Independent creation for different owners.
+
+Concurrent workspace saving validates:
+
+- Competing saves against an existing revision.
+- Competing initial saves of an unsaved legacy project.
+- Exactly one committed new workspace revision.
+- Conflict translation for the losing transaction.
+- Preservation of original blueprint provenance.
+- Preservation of existing historical revisions.
+
+Independent verification contexts inspect the
+committed project, archive and revision graph.
+
+Revision numbering remains contiguous.
+
+The current revision pointer identifies the
+latest committed revision.
+
+Every committed revision has a valid source archive.
+
+No unreferenced source archives remain within
+the tested projects after competing operations.
+
+Archive digest integrity and structural
+readability are verified.
+
+Four concurrent integration test cases are added.
+
+Repeated execution exercises different possible
+transaction scheduling outcomes.
+
+No production synchronization mechanism,
+database migration or dependency is introduced.
