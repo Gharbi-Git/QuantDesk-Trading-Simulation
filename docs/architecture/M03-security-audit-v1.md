@@ -350,3 +350,48 @@ or user authorization.
 
 No database migration, external dependency
 or production code modification is introduced.
+
+## 10. Phase 4.9D - Domain validation consistency
+
+The StrategyRegistry constant inventory
+was reviewed for duplicated business policies.
+
+The following duplicated declarations
+were consolidated:
+
+- Dataset attachment capacity.
+- Run configuration capacity.
+- Source archive format version.
+
+ResearchDatasetAttachmentWriter now uses
+DatasetAttachmentRules.MaxAttachmentsPerProject.
+
+ResearchRunConfigurationWriter now uses
+RunConfigurationRules.MaxConfigurationsPerProject.
+
+SourceArchiveFormat.Version now references
+SourceArchive.CurrentFormatVersion.
+
+Independent business policies remain separate,
+even when their current values are identical.
+
+Examples include:
+
+- Dataset attachments per project.
+- Datasets permitted per execution.
+- Project and configuration name lengths.
+- Project and revision history pagination.
+- Blueprint and archive format versions.
+
+HTTP transport limits remain separate
+from domain business limits.
+
+Historical database migrations remain unchanged.
+
+No business limit, persistence behavior,
+HTTP contract or execution contract is changed.
+
+Existing capacity, concurrency and archive
+regression tests validate the refactoring.
+
+No external dependency or migration is introduced.
