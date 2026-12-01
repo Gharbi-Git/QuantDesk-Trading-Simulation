@@ -1109,3 +1109,19 @@ to use SQLSTATE 23503.
 Integration tests explicitly distinguish these cases.
 
 The supported database version is PostgreSQL 18.
+### Deferred technical debt
+
+The existing 17 xUnit2031 analyzer warnings
+are intentionally retained for later cleanup.
+
+These warnings concern assertion syntax and
+do not invalidate the passing test results.
+
+No global analyzer suppression is introduced.
+
+Migration lifecycle verification uses generated
+SQL scripts against the explicitly named
+quantdesk_m03_migration_test database.
+
+A database identity guard prevents accidental
+execution against another database.
