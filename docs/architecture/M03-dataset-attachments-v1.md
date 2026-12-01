@@ -1,0 +1,292 @@
+
+# M03 - Research Dataset Attachments V1
+
+## 1. Purpose
+
+Dataset attachments associate a research project
+with exact versions of authorized research datasets.
+
+Dataset attachments are persistent references,
+not copies of dataset contents.
+
+Market data ingestion, dataset generation,
+storage and catalog management belong to M01.
+
+Research project association and attachment
+management belong to M03.
+
+## 2. Persistence boundaries
+
+Research Studio maintains separate persistence
+boundaries for:
+
+- Workspace source archives.
+- Run configurations.
+- Dataset attachments.
+
+Attaching or removing a dataset does not create
+a workspace revision or modify Python source.
+
+Dataset attachment mutations do not modify
+run configuration versions.
+
+Dataset contents are not stored in workspace
+source archives.
+
+## 3. Dataset attachment identity
+
+Each attachment stores:
+
+- Attachment identifier.
+- Research project identifier.
+- Dataset identifier.
+- Exact immutable dataset version.
+- Logical dataset alias.
+- Dataset representation format.
+- Creation timestamp.
+
+Supported dataset formats:
+
+- CSV.
+- Parquet.
+
+Logical filenames are derived using the
+existing dataset attachment domain rules.
+
+## 4. Collection invariants
+
+A project may contain at most 32 attachments.
+
+Aliases must be unique within a project,
+independently of their dataset format.
+
+The same authorized dataset version may be
+attached under different aliases.
+
+Existing domain validation remains authoritative.
+
+Attachments are immutable.
+
+Changing a dataset reference, version, alias
+or format requires removal and new attachment.
+
+Removing an attachment does not delete the
+underlying market dataset.
+
+## 5. Authorization boundary
+
+Dataset identity syntax does not establish
+dataset access authorization.
+
+IResearchDatasetAccessResolver defines the
+trusted dataset authorization and resolution
+boundary used by M03.
+
+Authorization is scoped to:
+
+- Requesting owner identifier.
+- Research project identifier.
+- Dataset identifier.
+- Exact dataset version.
+- Requested dataset format.
+
+The resolver returns a matching
+ResearchDatasetAccessResolution only after
+successful authorization.
+
+An inaccessible or unavailable dataset
+resolution returns null.
+
+The resolver must not substitute a newer
+version, different dataset or different format.
+
+Unexpected infrastructure failures propagate.
+
+The access resolution contains no bearer token,
+storage path, download URL or credentials.
+
+The future M01 adapter will implement
+real catalog resolution and authorization.
+
+Production attachment creation must fail
+closed until a real authorization provider
+is available.
+
+An allow-all production resolver is prohibited.
+
+## 6. Authorization lifecycle
+
+An attachment is not a permanent dataset
+access entitlement.
+
+Existing attachment metadata may remain
+persisted when dataset access changes.
+
+Dataset downloads and execution submissions
+must perform fresh authorization.
+
+Execution-time resolution must use the exact
+dataset versions selected for the immutable
+execution specification.
+
+Dataset availability and runtime materialization
+are separate concerns from attachment persistence.
+
+## 7. Application contracts
+
+Phase 4.8A introduces:
+
+- CreateResearchDatasetAttachmentRequest.
+- ResearchDatasetAttachmentSnapshot.
+- ResearchDatasetAttachmentList.
+- ResearchDatasetAttachmentCommandResult.
+- ResearchDatasetAccessResolution.
+- IResearchDatasetAccessResolver.
+- IResearchDatasetAttachmentService.
+
+Application request contracts perform preliminary
+shape validation.
+
+Detailed identifier, version, alias and format
+validation remains in the existing domain.
+
+Attachment collections are bounded and do
+not require pagination in V1.
+
+Application contracts remain independent
+of ASP.NET Core and HTTP status codes.
+
+## 8. Command statuses
+
+- Success.
+- InvalidInput.
+- ProjectNotFound.
+- AttachmentNotFound.
+- AliasConflict.
+- LimitExceeded.
+- DatasetUnavailable.
+
+DatasetUnavailable intentionally does not
+distinguish missing datasets from inaccessible
+dataset versions or unavailable formats.
+
+Successful commands contain attachment metadata.
+
+Failed commands do not contain attachment metadata.
+
+## 9. Planned transaction policy
+
+All mutations require an active research project
+owned by the requesting player.
+
+Attachment mutations will reuse project-scoped
+PostgreSQL row synchronization.
+
+Authorization resolution should occur outside
+the project mutation transaction to avoid
+holding database locks during external calls.
+
+Project ownership, active state, alias uniqueness
+and collection capacity must be validated again
+under the project lock where appropriate.
+
+The existing database unique index remains
+the final alias uniqueness safeguard.
+
+Dataset authorization and M03 persistence are
+not a distributed atomic transaction.
+
+Reauthorization is required at dataset consumption.
+
+## 10. Planned REST API
+
+Base resource:
+
+/api/research/projects/{projectId}/dataset-attachments
+
+Supported operations:
+
+- GET collection.
+- GET attachment detail.
+- POST attachment.
+- DELETE attachment.
+
+No attachment update endpoint is introduced.
+
+Attachments have immutable identifiers and
+no independent concurrency version.
+
+Attachment deletion is scoped to the owner,
+project and attachment identifier.
+
+Workspace revision identifiers are not required
+for attachment creation or deletion.
+
+## 11. Future execution integration
+
+Dataset attachments are references selected
+during execution specification construction.
+
+The execution coordinator must authorize
+the exact dataset versions before dispatch.
+
+The worker will materialize authorized
+dataset representations into a read-only
+dataset directory.
+
+Proposed logical execution directories:
+
+- /workspace/ for Python source.
+- /datasets/ for read-only dataset inputs.
+- /outputs/ for generated research artifacts.
+
+Python researchers can consume attached
+CSV and Parquet files through approved libraries.
+
+Researchers may generate CSV files as
+research outputs.
+
+Arbitrary external URLs and unrestricted
+filesystem paths are not trusted dataset references.
+
+Dataset materialization, integrity verification,
+storage and runtime resource limits remain
+subsequent implementation phases.
+
+## 12. Validation
+
+Phase 4.8A introduces 32 unit test cases.
+
+The tests cover:
+
+- Preliminary request validation.
+- CSV and Parquet attachment snapshot mapping.
+- Exact authorization resolution matching.
+- Invalid authorization scopes.
+- Command result invariants.
+
+No database migration, external dependency,
+REST endpoint or production resolver is
+introduced by this checkpoint.
+
+## 13. Implementation roadmap
+
+Phase 4.8B: Owner-scoped attachment reads.
+
+Phase 4.8C: Transactional attachment
+creation and removal.
+
+Phase 4.8D: Collection limits, alias uniqueness
+and concurrency validation.
+
+Phase 4.8E: Authenticated REST endpoints.
+
+Phase 4.8F: HTTP validation and final acceptance.
+
+Phase 4.9: Security and architecture audit.
+
+Phase 4.10: Final integration and pull request.
+
+Market Data Explorer, dataset generation
+and Python runtime integration follow
+in later implementation phases.
