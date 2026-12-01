@@ -1163,3 +1163,88 @@ authentication and authorization.
 
 No database migration or external dependency
 is introduced.
+## 34. Phase 4.6E.7 - End-to-end blueprint acceptance
+
+The complete research blueprint workflow is
+validated against the production HTTP endpoints
+and PostgreSQL persistence services.
+
+The acceptance tests discover each active
+blueprint through the authenticated API and
+submit its exact identifier and version to
+the production project creation endpoint.
+
+Independent database contexts verify that
+creation commits:
+
+- Research project metadata.
+- Blueprint identifier and version.
+- Initial immutable source archive.
+- Initial workspace revision.
+- Current revision pointer.
+- Project concurrency version.
+
+All five active blueprints are validated.
+
+Advertised blueprint paths and node kinds are
+compared with the persisted workspace.
+
+Deterministic scaffold identities and source
+contents are verified after archive restoration.
+
+Workspace and revision history services enforce
+owner isolation.
+
+Project creation does not automatically create
+run configurations or dataset attachments.
+
+Legacy Blank, Momentum and Options projects
+remain accessible without assigning fabricated
+blueprint provenance.
+
+Momentum and Options remain retired for new
+production project creation.
+
+Generated workspaces are fully editable.
+
+Saving an edited workspace creates a new
+immutable revision while preserving the
+original blueprint identifier and version.
+
+Historical revisions remain accessible.
+
+Identical workspace saves do not generate
+redundant revisions.
+
+Nine end-to-end acceptance test cases validate
+the complete blueprint architecture.
+
+No new production service, database migration
+or external dependency is introduced.
+
+## 35. Research blueprint implementation completion
+
+The backend research blueprint implementation
+is complete following successful validation
+of Phase 4.6E.7.
+
+Completed components:
+
+- Versioned domain blueprint identities.
+- Immutable project blueprint provenance.
+- PostgreSQL persistence and migration.
+- Authoritative static blueprint catalog.
+- Deterministic workspace scaffold generator.
+- Atomic project and revision creation.
+- Authenticated production creation API.
+- Authenticated blueprint discovery API.
+- Legacy project compatibility.
+- End-to-end acceptance validation.
+
+The frontend migration remains Phase 5.
+
+Workspace loading, saving and revision history
+will be exposed through REST in Phase 4.6F.
+
+Concurrency and transaction race validation
+remain Phase 4.6G.
