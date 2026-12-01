@@ -6,6 +6,10 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using QuantDesk.Api.Research;
+using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 using QuantDesk.Modules;
 using QuantDesk.Modules.Administration.Infrastructure.Services;
 using QuantDesk.Modules.Infrastructure.Persistence;
@@ -19,6 +23,7 @@ using QuantDesk.Api.Portfolio;
 using QuantDesk.Api.Auth;
 using QuantDesk.Api.Admin;
 using QuantDesk.Modules.Administration.Domain.Entities;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -57,6 +62,14 @@ builder.Services.AddDbContext<QuantDeskDbContext>(options =>
 
 builder.Services.AddScoped<UtilisateurProvisioningService>();
 builder.Services.AddScoped<UserIdentityLifecycleService>();
+// M03 - Research Studio application services.
+
+builder.Services.TryAddSingleton<TimeProvider>(
+    TimeProvider.System);
+
+builder.Services.AddScoped<
+    IResearchProjectService,
+    ResearchProjectService>();
 builder.Services.AddHttpClient<KeycloakAdminRoleService>();
 
 // -------------------------------------------------------
@@ -792,6 +805,8 @@ app.MapGet("/api/accounts/{id:guid}/journal",
 app.MapPortfolioInsights();
 app.MapPlayerProfileEndpoints();
 app.MapIdentityAdministration();
+// M03 - Research Studio.
+app.MapResearchProjectEndpoints();
 
 app.Run();
 

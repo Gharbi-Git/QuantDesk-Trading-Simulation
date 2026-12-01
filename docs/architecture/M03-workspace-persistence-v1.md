@@ -1296,3 +1296,84 @@ remain Phase 4.4C responsibilities.
 Production project template materialization
 and initial workspace archive creation remain
 future workspace service responsibilities.
+## Phase 4.4C - Authenticated research project REST API
+
+ResearchProjectEndpoints exposes five project
+management endpoints under:
+
+/api/research/projects
+
+Supported operations:
+
+- GET collection.
+- POST creation.
+- GET individual project.
+- PATCH project rename.
+- DELETE soft deletion.
+
+All endpoints require the existing PlayerOnly
+authorization policy.
+
+The authenticated quantdesk_user_id claim supplies
+the trusted internal project owner identifier.
+
+POST, PATCH and DELETE explicitly validate CSRF
+using the existing IAntiforgery infrastructure.
+
+No new authentication mechanism is introduced.
+
+Public HTTP contracts are separate from the
+internal application contracts.
+
+Public template values are:
+
+- blank
+- momentum
+- options
+
+Unknown JSON properties are rejected for project
+creation and rename request bodies.
+
+Browser requests cannot assign project ownership.
+
+Rename requires an explicitly supplied
+expectedVersion JSON property.
+
+Delete requires an explicitly supplied
+expectedVersion query parameter.
+
+Project version conflicts return HTTP 409.
+
+Duplicate active project names return HTTP 409.
+
+Valid requests for nonexistent, foreign-owned and
+soft-deleted projects return identical HTTP 404
+project-not-found responses.
+
+Project responses exclude internal owner IDs,
+normalized names, deleted timestamps and
+source archive content.
+
+Successful endpoint handler responses use
+Cache-Control: no-store.
+
+Application errors use stable public error codes.
+
+Framework-level JSON and parameter binding errors
+may use the framework response format.
+
+IResearchProjectService is registered as a
+scoped dependency.
+
+TimeProvider.System is registered without
+overwriting an existing clock registration.
+
+The existing QuantDeskDbContext is reused.
+
+No database migration is required.
+
+Project creation currently persists metadata only.
+
+HTTP authorization, CSRF enforcement, JSON binding
+and dependency injection are subject to
+Phase 4.4D integration testing.
