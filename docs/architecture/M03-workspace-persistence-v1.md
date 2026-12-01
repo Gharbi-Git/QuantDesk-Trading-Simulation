@@ -1628,3 +1628,71 @@ PostgreSQL or execute user source code.
 
 No database migration or external dependency
 is introduced.
+## Phase 4.5C.2 - Adversarial archive security tests
+
+ZipSourceArchiveSecurityTests introduces
+33 adversarial and boundary test cases.
+
+Malformed test archives are independently
+constructed instead of using the production
+archive writer.
+
+Malformed archives retain valid SHA-256 digests
+to exercise structural and domain validation.
+
+Coverage includes:
+
+- Workspace path traversal.
+- Absolute and platform-specific paths.
+- Reserved device filenames.
+- Invalid trailing filename characters.
+- Exact manifest-to-ZIP path matching.
+- Case-insensitive path collisions.
+- Full Unicode case-folding collisions.
+- Unicode normalization collisions.
+- Duplicate workspace node identifiers.
+- Missing parent references.
+- File nodes used as parents.
+- Circular folder relationships.
+- Excessive workspace path depth.
+
+Resource-boundary coverage includes:
+
+- Exact maximum manifest size.
+- Oversized manifest rejection.
+- Exact maximum source file size.
+- Oversized source file rejection.
+- Maximum workspace node count.
+- Excessive physical ZIP entry count.
+- Exact maximum expanded archive size.
+- Oversized expanded archive rejection.
+- Expanded size including manifest overhead.
+- Oversized compressed archive rejection.
+- Highly compressible source reconstruction.
+
+All archive resource limits must be satisfied
+simultaneously.
+
+A logically valid workspace may exceed the
+physical archive storage limits.
+
+Expanded archive size includes the manifest.
+
+Boundary tests construct inconsistent stored
+metadata where necessary to exercise reader
+validation independently of domain metadata
+constraints.
+
+The archive codec does not extract files onto
+the host filesystem.
+
+No database schema change or external
+dependency is introduced.
+
+The archive test suite contains 81 test cases.
+
+Cross-platform verification and final archive
+format acceptance remain Phase 4.5D.
+
+Worker-side archive staging and extraction
+security remain separate runtime requirements.
