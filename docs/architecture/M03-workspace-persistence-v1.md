@@ -1696,3 +1696,65 @@ format acceptance remain Phase 4.5D.
 
 Worker-side archive staging and extraction
 security remain separate runtime requirements.
+## Phase 4.5D - Source archive portability
+
+ZipSourceArchiveCompatibilityTests introduces
+two reference workspace test cases.
+
+The portable fixture covers nested workspace
+structure, stable node identifiers, Unicode
+filenames, Unicode source content, empty files,
+empty directories and original line endings.
+
+The compressible fixture covers highly
+compressible source content.
+
+Both fixtures support opt-in export through:
+
+QD_ARCHIVE_FIXTURE_OUTPUT
+
+Both fixtures support opt-in import through:
+
+QD_ARCHIVE_FIXTURE_INPUT
+
+Normal unit tests remain self-contained and do
+not generate repository files.
+
+Windows reference archives are independently
+read by the Linux .NET test application.
+
+Linux reference archives are independently
+read by the Windows .NET test application.
+
+The Linux test environment uses Docker and
+a clean snapshot of committed source code.
+
+An independent Python standard-library verifier
+checks reference archive metadata, SHA-256,
+CRC32, manifest content, entry names, source bytes
+and resource limits.
+
+The shared reference corpus is located at:
+
+tests/contracts/fixtures/source-archives/v1
+
+Logical workspace equivalence is mandatory
+across supported runtimes.
+
+Same-runtime deterministic generation is
+mandatory.
+
+Cross-runtime byte equivalence is measured
+but is not required.
+
+The archive codec contains 83 unit test cases.
+
+The source archive format remains an internal
+QuantDesk storage format.
+
+Rust worker interoperability and secure
+sandbox staging require separate validation.
+
+The archive reader and writer are ready for
+transactional workspace service integration
+after successful acceptance testing.
