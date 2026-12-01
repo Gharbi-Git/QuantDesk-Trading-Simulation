@@ -584,3 +584,158 @@ service composition follow in Phase 4.8C.2.
 
 No REST endpoint, database migration or
 external dependency is introduced.
+
+## 16. Phase 4.8C.2 - Attachment removal and service composition
+
+ResearchDatasetAttachmentWriter now implements
+both attachment creation and removal.
+
+### Attachment removal
+
+Removal requires an active research project
+owned by the requesting player.
+
+The selected attachment must belong to
+the specified research project.
+
+Removal physically deletes the attachment
+reference from PostgreSQL.
+
+Removal does not delete the underlying
+market dataset or its immutable version.
+
+Dataset authorization resolution is not
+required for attachment removal.
+
+Unavailable or unauthorized dataset
+references remain removable.
+
+Workspace revision identifiers and independent
+attachment concurrency versions are not required.
+
+Removal returns the deleted attachment snapshot
+to the application layer.
+
+Repeated removal of a missing attachment
+returns AttachmentNotFound.
+
+### Transaction policy
+
+Attachment removal owns a PostgreSQL
+ReadCommitted transaction.
+
+The parent project row is locked using
+SELECT FOR NO KEY UPDATE.
+
+Creation and removal follow the same
+project-first locking policy.
+
+The selected attachment is retrieved from
+committed database state after acquiring
+the parent project lock.
+
+Previously tracked copies are not used
+as authoritative persistence state.
+
+Unrelated pending context changes are rejected.
+
+Uncommitted mutations roll back through
+transaction disposal.
+
+Mutation entities are detached after
+successful or unsuccessful commands.
+
+Unexpected persistence exceptions propagate.
+
+### Identity and capacity
+
+Removing an attachment releases its alias
+and one attachment collection slot.
+
+New attachments receive new identifiers,
+including when a previous alias is reused.
+
+Delayed removal requests referencing old
+attachment identifiers cannot remove
+replacement attachments.
+
+Attachment removal preserves other
+attachments belonging to the project.
+
+### Persistence independence
+
+Attachment removal does not modify:
+
+- Project concurrency version.
+- Current workspace revision.
+- Historical workspace revisions.
+- Source archives.
+- Python source contents.
+- Run configuration metadata.
+- Run configuration concurrency versions.
+- Blueprint provenance.
+- Underlying market dataset contents.
+
+Python source referencing a removed
+dataset is not automatically rewritten.
+
+Entry-point availability is independent
+of dataset availability.
+
+The future execution coordinator must
+validate dataset selection, authorization
+and materialization before dispatch.
+
+### Application service composition
+
+ResearchDatasetAttachmentService implements
+IResearchDatasetAttachmentService.
+
+Read operations delegate to
+ResearchDatasetAttachmentReader.
+
+Creation and removal delegate to
+ResearchDatasetAttachmentWriter.
+
+All components must share the existing
+scoped QuantDeskDbContext.
+
+Reads use RepeatableRead isolation.
+
+Mutations use ReadCommitted isolation
+with parent project row synchronization.
+
+Only creation calls the trusted
+dataset access resolver.
+
+Dependency injection and HTTP endpoint
+registration remain deferred to Phase 4.8E.
+
+### Validation
+
+Seven integration test cases validate:
+
+- Removal from saved and legacy projects.
+- Removal without dataset authorization.
+- Preservation of other attachments.
+- Alias reuse with new attachment identifiers.
+- Protection against delayed removal requests.
+- Ownership and project isolation.
+- Parent project soft deletion protection.
+- Collection capacity recovery.
+- Workspace and configuration independence.
+- Rollback after actual SQL deletion.
+- Invalid identifiers and cancellation.
+- Mutation context and transaction guards.
+
+The shared M03 fixture removes remaining
+fixture-owned attachments during cleanup.
+
+The complete dataset attachment application
+service is implemented at this checkpoint.
+
+Concurrent attachment mutation validation
+follows in Phase 4.8D.
+
+No REST endpoint, database migration or
+external dependency is introduced.
