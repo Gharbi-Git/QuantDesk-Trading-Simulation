@@ -1125,3 +1125,86 @@ quantdesk_m03_migration_test database.
 
 A database identity guard prevents accidental
 execution against another database.
+## Phase 4.4A - Research project application contracts
+
+The StrategyRegistry application layer follows
+the existing QuantDesk module organization.
+
+Application contracts are located in:
+
+Application/Contracts
+
+Application abstractions are located in:
+
+Application/Abstractions
+
+ResearchProjectSnapshot is an immutable
+application-level read model.
+
+It excludes internal ownership information,
+normalized names and source archive content.
+
+The snapshot is separate from the public HTTP
+serialization contract.
+
+IResearchProjectService exposes:
+
+- ListOwnedAsync.
+- GetOwnedAsync.
+- CreateOwnedAsync.
+- RenameOwnedAsync.
+- DeleteOwnedAsync.
+
+All operations explicitly require the trusted
+internal QuantDesk owner identifier.
+
+Ownership is never supplied by browser request
+payloads.
+
+Inaccessible, deleted and nonexistent projects
+must not be distinguishable by public responses.
+
+Project rename and deletion require an explicit
+expected project version.
+
+Application-level expected version checks and
+database concurrency tokens provide separate
+optimistic concurrency safeguards.
+
+Project commands return typed outcomes:
+
+- Success.
+- InvalidInput.
+- NotFound.
+- NameConflict.
+- VersionConflict.
+
+Failure results contain no project snapshot.
+
+Infrastructure failures and cancellation are
+not ordinary business outcomes.
+
+HTTP response mapping belongs to the API layer.
+
+Project listing uses bounded offset pagination.
+
+The default page size is 50.
+
+The maximum page size is 100.
+
+The intended ordering is UpdatedAtUtc descending,
+with the project identifier as a deterministic
+tie-breaker.
+
+Only active projects owned by the authenticated
+internal user are returned.
+
+Project creation does not generate a source
+archive or initial workspace revision at this stage.
+
+Template materialization and transactional initial
+workspace creation are implemented separately.
+
+The application service implementation,
+authentication binding and HTTP endpoints
+remain subsequent checkpoints.
