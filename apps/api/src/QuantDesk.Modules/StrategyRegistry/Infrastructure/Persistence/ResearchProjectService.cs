@@ -69,7 +69,8 @@ public sealed class ResearchProjectService
                 project.Version,
                 project.CreatedAtUtc,
                 project.UpdatedAtUtc,
-                project.DeletedAtUtc))
+                project.DeletedAtUtc,
+                project.BlueprintVersion))
             .ToListAsync(cancellationToken);
 
         var hasMore = projects.Count > limit;

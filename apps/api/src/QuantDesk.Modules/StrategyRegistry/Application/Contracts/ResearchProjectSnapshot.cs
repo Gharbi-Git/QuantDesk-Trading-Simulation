@@ -17,7 +17,8 @@ public sealed record ResearchProjectSnapshot(
     long Version,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
-    DateTime? DeletedAtUtc)
+    DateTime? DeletedAtUtc,
+    string? BlueprintVersion = null)
 {
     public static ResearchProjectSnapshot FromProject(
         ResearchProject project)
@@ -33,6 +34,7 @@ public sealed record ResearchProjectSnapshot(
             project.Version,
             project.CreatedAtUtc,
             project.UpdatedAtUtc,
-            project.DeletedAtUtc);
+            project.DeletedAtUtc,
+            project.BlueprintVersion);
     }
 }

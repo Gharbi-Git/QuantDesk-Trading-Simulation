@@ -1,3 +1,4 @@
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using QuantDesk.Modules.Administration.Domain.Entities;
@@ -32,7 +33,34 @@ public sealed class ResearchProjectConfiguration
 
             table.HasCheckConstraint(
                 "ck_research_projects_template",
-                "template IN ('Blank', 'Momentum', 'Options')");
+                "template IN ('Blank', 'Momentum', 'Options', " +
+                "'Exploratory', 'Modular', 'Experiment', 'Pipeline')");
+
+            table.HasCheckConstraint(
+                "ck_research_projects_blueprint_version",
+                """
+                (
+                    blueprint_version IS NULL
+                    AND template NOT IN (
+                        'Exploratory',
+                        'Modular',
+                        'Experiment',
+                        'Pipeline'
+                    )
+                )
+                OR
+                (
+                    blueprint_version IS NOT NULL
+                    AND blueprint_version = '1.0'
+                    AND template IN (
+                        'Blank',
+                        'Exploratory',
+                        'Modular',
+                        'Experiment',
+                        'Pipeline'
+                    )
+                )
+                """);
 
             table.HasCheckConstraint(
                 "ck_research_projects_version",
@@ -104,6 +132,11 @@ public sealed class ResearchProjectConfiguration
             .HasConversion<string>()
             .HasMaxLength(16)
             .IsRequired();
+
+        entity.Property(project => project.BlueprintVersion)
+            .HasColumnName("blueprint_version")
+            .HasMaxLength(32)
+            .IsRequired(false);
 
         entity.Property(project => project.CurrentRevisionId)
             .HasColumnName("current_revision_id");

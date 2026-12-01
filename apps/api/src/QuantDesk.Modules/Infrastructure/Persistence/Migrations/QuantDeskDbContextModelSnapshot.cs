@@ -474,6 +474,11 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("BlueprintVersion")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("blueprint_version");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
@@ -536,6 +541,8 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.ToTable("research_projects", null, t =>
                         {
+                            t.HasCheckConstraint("ck_research_projects_blueprint_version", "(\r\n    blueprint_version IS NULL\r\n    AND template NOT IN (\r\n        'Exploratory',\r\n        'Modular',\r\n        'Experiment',\r\n        'Pipeline'\r\n    )\r\n)\r\nOR\r\n(\r\n    blueprint_version IS NOT NULL\r\n    AND blueprint_version = '1.0'\r\n    AND template IN (\r\n        'Blank',\r\n        'Exploratory',\r\n        'Modular',\r\n        'Experiment',\r\n        'Pipeline'\r\n    )\r\n)");
+
                             t.HasCheckConstraint("ck_research_projects_deleted_at", "deleted_at_utc IS NULL\r\nOR\r\n(\r\n    deleted_at_utc >= created_at_utc\r\n    AND deleted_at_utc <= updated_at_utc\r\n)");
 
                             t.HasCheckConstraint("ck_research_projects_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
@@ -550,7 +557,7 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_research_projects_revision_state", "(\r\n    current_revision_number = 0\r\n    AND current_revision_id IS NULL\r\n)\r\nOR\r\n(\r\n    current_revision_number > 0\r\n    AND current_revision_id IS NOT NULL\r\n    AND current_revision_id <>\r\n        '00000000-0000-0000-0000-000000000000'::uuid\r\n)");
 
-                            t.HasCheckConstraint("ck_research_projects_template", "template IN ('Blank', 'Momentum', 'Options')");
+                            t.HasCheckConstraint("ck_research_projects_template", "template IN ('Blank', 'Momentum', 'Options', 'Exploratory', 'Modular', 'Experiment', 'Pipeline')");
 
                             t.HasCheckConstraint("ck_research_projects_timestamps", "updated_at_utc >= created_at_utc");
 

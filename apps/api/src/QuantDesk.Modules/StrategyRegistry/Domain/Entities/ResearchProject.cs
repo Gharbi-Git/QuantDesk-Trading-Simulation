@@ -15,6 +15,7 @@ public sealed class ResearchProject
         string.Empty;
 
     public ResearchProjectTemplate Template { get; private set; }
+    public string? BlueprintVersion { get; private set; }
 
     public Guid? CurrentRevisionId { get; private set; }
 
@@ -34,11 +35,11 @@ public sealed class ResearchProject
 
     private ResearchProject() { }
 
-    public static ResearchProject Create(
-        Guid ownerUserId,
-        string name,
-        ResearchProjectTemplate template,
-        DateTime utcNow)
+    private static ResearchProject CreateCore(
+    Guid ownerUserId,
+    string name,
+    ResearchProjectTemplate template,
+    DateTime utcNow)
     {
         if (ownerUserId == Guid.Empty)
         {
@@ -83,6 +84,54 @@ public sealed class ResearchProject
             UpdatedAtUtc = utcNow
         };
     }
+    public static ResearchProject Create(
+    Guid ownerUserId,
+    string name,
+    ResearchProjectTemplate template,
+    DateTime utcNow)
+{
+    // Transitional factory retained for existing
+    // metadata-only project creation and fixtures.
+    //
+    // New methodology-oriented blueprints require
+    // an explicit validated selection.
+
+    if (template is
+        ResearchProjectTemplate.Exploratory or
+        ResearchProjectTemplate.Modular or
+        ResearchProjectTemplate.Experiment or
+        ResearchProjectTemplate.Pipeline)
+    {
+        throw new ArgumentException(
+            "A versioned research blueprint selection is required.",
+            nameof(template));
+    }
+
+    return CreateCore(
+        ownerUserId,
+        name,
+        template,
+        utcNow);
+}
+
+public static ResearchProject Create(
+    Guid ownerUserId,
+    string name,
+    ResearchBlueprintSelection selection,
+    DateTime utcNow)
+{
+    ArgumentNullException.ThrowIfNull(selection);
+
+    var project = CreateCore(
+        ownerUserId,
+        name,
+        selection.Template,
+        utcNow);
+
+    project.BlueprintVersion = selection.Version;
+
+    return project;
+}
 
     public void Rename(
         string name,
