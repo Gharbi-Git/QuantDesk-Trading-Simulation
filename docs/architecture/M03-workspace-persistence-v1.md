@@ -1208,3 +1208,91 @@ workspace creation are implemented separately.
 The application service implementation,
 authentication binding and HTTP endpoints
 remain subsequent checkpoints.
+## Phase 4.4B - Research project application service
+
+ResearchProjectService implements
+IResearchProjectService using the existing
+QuantDeskDbContext.
+
+The implementation resides in StrategyRegistry
+Infrastructure/Persistence.
+
+No additional database context, repository layer
+or database migration is introduced.
+
+All project queries explicitly restrict access
+to the trusted internal owner identifier.
+
+Normal project operations exclude soft-deleted
+projects.
+
+Project listing uses bounded offset pagination
+ordered by UpdatedAtUtc descending and Id ascending.
+
+One additional record is retrieved to determine
+whether another page exists.
+
+Read operations use no-tracking queries.
+
+Project creation validates the requested name
+and template through existing domain rules.
+
+Project ownership is not supplied by request
+payloads.
+
+Rename and deletion require matching expected
+project versions.
+
+The existing EF Core concurrency token protects
+against competing database writes.
+
+Duplicate active project names are enforced by
+the PostgreSQL partial unique index.
+
+Only the exact active project name uniqueness
+violation is translated into NameConflict.
+
+EF Core concurrency failures are translated
+into VersionConflict.
+
+Failed project mutations are detached from
+the EF Core change tracker.
+
+Unexpected infrastructure failures are propagated.
+
+Cancellation tokens are forwarded to database
+operations.
+
+Project deletion uses the domain soft-delete
+operation and preserves historical records.
+
+Identical rename operations preserve the
+existing project version.
+
+Timestamps are obtained through TimeProvider.
+
+New timestamps are aligned to PostgreSQL
+microsecond precision.
+
+Backward clock adjustments do not regress the
+project lifecycle timestamp.
+
+The service is intended for scoped use with the
+existing scoped application DbContext.
+
+The DbContext must not contain unrelated pending
+writes when executing a standalone project command.
+
+M03ResearchProjectServiceTests cover thirteen
+database-backed application scenarios.
+
+Service integration tests use the dedicated M03
+database and rollback-based test isolation.
+
+HTTP serialization, authentication binding,
+CSRF enforcement and dependency injection
+remain Phase 4.4C responsibilities.
+
+Production project template materialization
+and initial workspace archive creation remain
+future workspace service responsibilities.
