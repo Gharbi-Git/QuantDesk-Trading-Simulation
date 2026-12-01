@@ -2092,3 +2092,93 @@ project storage quotas remain open decisions.
 
 No database migration or external dependency
 is introduced.
+## Phase 4.6F.2 - Workspace save REST endpoint
+
+The complete logical research workspace can be
+persisted through the authenticated endpoint:
+
+PUT /api/research/projects/{projectId}/workspace
+
+The request contains:
+
+- Explicit expectedRevisionId.
+- Complete logical workspace snapshot.
+- Stable workspace node identifiers.
+- Parent-folder relationships.
+- File and folder names.
+- Explicit node kinds.
+- Exact source file contents.
+
+A null expectedRevisionId is permitted for
+previously unsaved legacy projects.
+
+Omitting expectedRevisionId is invalid.
+
+The HTTP layer applies strict JSON validation.
+
+Unknown properties, duplicate properties,
+missing required fields and incorrect property
+casing are rejected.
+
+The existing workspace domain model validates
+node identities, names, hierarchy, paths,
+content and workspace quotas.
+
+The endpoint delegates persistence to
+IResearchWorkspaceService.
+
+The endpoint enforces PlayerOnly authorization,
+a valid internal player identity and CSRF protection.
+
+The request body is limited to 64 MiB.
+
+The HTTP payload limit is independent of the
+existing domain and source archive limits.
+
+Unsupported media types return HTTP 415.
+
+Invalid workspace requests return HTTP 400.
+
+Inaccessible projects return HTTP 404.
+
+Stale revision identifiers and concurrent
+project modifications return HTTP 409.
+
+Transport and compressed archive size failures
+return HTTP 413.
+
+Successful saves return HTTP 200 with:
+
+- Authoritative project metadata.
+- Saved revision metadata.
+- createdNewRevision indicator.
+
+Successful save responses do not echo the
+complete workspace contents.
+
+Identical workspace saves do not create
+redundant archives or revisions.
+
+Blueprint provenance remains unchanged
+during workspace modifications.
+
+Users may freely modify or remove generated
+blueprint files and folders.
+
+An empty workspace remains a valid
+manifest-only source archive.
+
+Persistence remains atomic across the project,
+source archive and immutable revision.
+
+Nineteen HTTP integration test cases validate
+workspace saving, validation, source fidelity,
+optimistic concurrency, authorization, CSRF,
+ownership, request limits and no-op behavior.
+
+No new database migration or external
+dependency is introduced.
+
+Deployment-specific request-size configuration
+and simultaneous transaction races remain
+subject to final integration validation.
