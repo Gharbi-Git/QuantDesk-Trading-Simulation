@@ -2295,3 +2295,102 @@ Four integration test cases are introduced.
 
 No production locking mechanism, database
 migration or external dependency is introduced.
+
+## Phase 4.6G.3 - No-op concurrency, cancellation and restoration
+
+Concurrent unchanged workspace saves are validated
+using independent PostgreSQL database contexts.
+
+Test-only command interceptors synchronize the
+final project-state revalidation queries.
+
+Two unchanged saves can complete successfully
+without creating redundant revisions.
+
+Changed and unchanged saves are tested in both
+deterministic completion orderings.
+
+An unchanged save may succeed while its expected
+workspace revision remains current.
+
+When a changed workspace commits before the
+unchanged operation's final state revalidation,
+the unchanged operation reports a conflict.
+
+Only the modified workspace produces a new
+source archive and workspace revision.
+
+Transaction cancellation is injected after
+a successful source archive persistence call
+inside an uncommitted transaction.
+
+Cancellation must roll back the candidate
+source archive and preserve the original
+project and workspace revision.
+
+A subsequent valid save must succeed normally.
+
+Historical restoration is validated using
+the production REST endpoints.
+
+Restoration retrieves historical workspace
+contents and submits them through the existing
+workspace PUT endpoint using the current
+expected revision identifier.
+
+Restoring different historical contents creates
+a new immutable revision.
+
+Historical revision identifiers and source
+contents remain unchanged.
+
+Repeating an identical restoration with the
+current expected revision is a no-op.
+
+Revision numbering remains contiguous.
+
+Blueprint provenance remains unchanged.
+
+Independent verification contexts inspect
+committed project, archive and revision state.
+
+Five integration test cases are introduced.
+
+No production synchronization mechanism,
+restore-specific endpoint, migration or
+external dependency is introduced.
+
+## Phase 4.6 - Core workspace persistence completion
+
+Following successful validation of Phase 4.6G.3,
+the core workspace persistence implementation
+is complete.
+
+Implemented capabilities:
+
+- Owner-scoped research project management.
+- Versioned research blueprint discovery.
+- Atomic blueprint project creation.
+- Deterministic virtual workspace generation.
+- Source-only archive compression and validation.
+- Immutable PostgreSQL workspace revisions.
+- Current workspace loading.
+- Revision-aware workspace saving.
+- Unchanged workspace detection.
+- Paginated revision history.
+- Historical workspace retrieval and restoration.
+- Optimistic concurrency protection.
+- Concurrent creation and workspace saving.
+- Concurrent metadata mutation protection.
+- Transaction rollback validation.
+
+Thirteen dedicated concurrency integration
+test cases cover the selected race scenarios,
+including historical restoration validation.
+
+Run configuration management follows in Phase 4.7.
+
+Dataset attachment management follows in Phase 4.8.
+
+Final security and integration audits remain
+Phase 4.9 and Phase 4.10.
