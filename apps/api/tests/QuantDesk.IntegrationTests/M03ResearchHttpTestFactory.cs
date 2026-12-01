@@ -408,11 +408,61 @@ internal sealed class M03ResearchHttpFixture
                 await database.Database
                     .BeginTransactionAsync();
 
-            // This checkpoint creates metadata-only
-            // projects without workspace revisions.
+            // Blueprint projects now contain immutable
+            // source archives and workspace revisions.
             //
             // Cleanup is restricted to this fixture's
             // two randomly generated owner IDs.
+            //
+            // Restrictive foreign keys require cleanup
+            // in the correct dependency order.
+
+            // Step 1:
+            // Clear current revision pointers.
+
+            await database.Database
+                .ExecuteSqlInterpolatedAsync(
+                    $"""
+                    UPDATE research_projects
+                    SET current_revision_id = NULL,
+                        current_revision_number = 0
+                    WHERE owner_user_id = {OwnerId}
+                       OR owner_user_id = {OtherOwnerId}
+                    """);
+
+            // Step 2:
+            // Delete workspace revisions.
+
+            await database.Database
+                .ExecuteSqlInterpolatedAsync(
+                    $"""
+                    DELETE FROM workspace_revisions
+                    WHERE project_id IN (
+                        SELECT id
+                        FROM research_projects
+                        WHERE owner_user_id = {OwnerId}
+                           OR owner_user_id = {OtherOwnerId}
+                    )
+                    """);
+
+            // Step 3:
+            // Delete immutable source archives.
+
+            await database.Database
+                .ExecuteSqlInterpolatedAsync(
+                    $"""
+                    DELETE FROM source_archives
+                    WHERE project_id IN (
+                        SELECT id
+                        FROM research_projects
+                        WHERE owner_user_id = {OwnerId}
+                           OR owner_user_id = {OtherOwnerId}
+                    )
+                    """);
+
+            // Step 4:
+            // Delete research projects, including
+            // projects that were soft-deleted.
 
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
@@ -422,6 +472,9 @@ internal sealed class M03ResearchHttpFixture
                        OR owner_user_id = {OtherOwnerId}
                     """);
 
+            // Step 5:
+            // Delete the fixture's test users.
+
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
                     $"""
@@ -429,6 +482,9 @@ internal sealed class M03ResearchHttpFixture
                     WHERE id = {OwnerId}
                        OR id = {OtherOwnerId}
                     """);
+
+            // Step 6:
+            // Commit the complete cleanup transaction.
 
             await transaction.CommitAsync();
 
@@ -445,6 +501,8 @@ internal sealed class M03ResearchHttpFixture
                         user =>
                             user.Id == OwnerId ||
                             user.Id == OtherOwnerId));
+
+            _seeded = false;
         }
         finally
         {

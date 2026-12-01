@@ -13,13 +13,15 @@ public sealed class M03ResearchProjectHttpTests
 
     private static string CreateBody(
         string name,
-        string template = "blank")
+        string template = "blank",
+        string blueprintVersion = "1.0")
     {
         return JsonSerializer.Serialize(
             new
             {
                 name,
-                template
+                template,
+                blueprintVersion
             });
     }
 
@@ -40,9 +42,7 @@ public sealed class M03ResearchProjectHttpTests
         HttpStatusCode status,
         string code)
     {
-        Assert.Equal(
-            status,
-            response.StatusCode);
+        Assert.Equal(status, response.StatusCode);
 
         using var document = JsonDocument.Parse(
             await response.Content.ReadAsStringAsync());
@@ -65,9 +65,7 @@ public sealed class M03ResearchProjectHttpTests
             HttpResponseMessage response,
             HttpStatusCode expectedStatus)
     {
-        Assert.Equal(
-            expectedStatus,
-            response.StatusCode);
+        Assert.Equal(expectedStatus, response.StatusCode);
 
         using var document = JsonDocument.Parse(
             await response.Content.ReadAsStringAsync());
@@ -78,24 +76,16 @@ public sealed class M03ResearchProjectHttpTests
         // private persistence metadata.
 
         Assert.False(
-            root.TryGetProperty(
-                "ownerUserId",
-                out _));
+            root.TryGetProperty("ownerUserId", out _));
 
         Assert.False(
-            root.TryGetProperty(
-                "normalizedName",
-                out _));
+            root.TryGetProperty("normalizedName", out _));
 
         Assert.False(
-            root.TryGetProperty(
-                "deletedAtUtc",
-                out _));
+            root.TryGetProperty("deletedAtUtc", out _));
 
         Assert.False(
-            root.TryGetProperty(
-                "content",
-                out _));
+            root.TryGetProperty("content", out _));
 
         var project =
             root.Deserialize<ResearchProjectResponse>(
@@ -112,14 +102,18 @@ public sealed class M03ResearchProjectHttpTests
             HttpClient client,
             string token,
             string name,
-            string template = "blank")
+            string template = "blank",
+            string blueprintVersion = "1.0")
     {
         using var response =
             await M03ResearchHttpFixture.SendAsync(
                 client,
                 HttpMethod.Post,
                 ProjectsPath,
-                CreateBody(name, template),
+                CreateBody(
+                    name,
+                    template,
+                    blueprintVersion),
                 token);
 
         var project = await ReadProjectAsync(
@@ -130,6 +124,29 @@ public sealed class M03ResearchProjectHttpTests
             M03ResearchHttpFixture.ProjectPath(
                 project.Id),
             response.Headers.Location?.OriginalString);
+
+        // Every newly created project must have
+        // an initial immutable workspace revision.
+
+        Assert.NotEqual(Guid.Empty, project.Id);
+
+        Assert.Equal(template, project.Template);
+
+        Assert.Equal(
+            blueprintVersion,
+            project.BlueprintVersion);
+
+        Assert.Equal(1L, project.Version);
+
+        Assert.Equal(
+            1L,
+            project.CurrentRevisionNumber);
+
+        Assert.NotNull(project.CurrentRevisionId);
+
+        Assert.NotEqual(
+            Guid.Empty,
+            project.CurrentRevisionId.Value);
 
         return project;
     }
@@ -218,11 +235,11 @@ public sealed class M03ResearchProjectHttpTests
                 (
                     HttpMethod.Patch,
                     path,
-                    RenameBody("Unauthorized", 0)
+                    RenameBody("Unauthorized", 1)
                 ),
                 (
                     HttpMethod.Delete,
-                    path + "?expectedVersion=0",
+                    path + "?expectedVersion=1",
                     null
                 )
             };
@@ -272,31 +289,39 @@ public sealed class M03ResearchProjectHttpTests
         var created = await CreateProjectAsync(
             client,
             token,
-            "Options Research",
-            "options");
+            "Volatility Research",
+            "modular");
 
         Assert.NotEqual(
             Guid.Empty,
             created.Id);
 
         Assert.Equal(
-            "Options Research",
+            "Volatility Research",
             created.Name);
 
         Assert.Equal(
-            "options",
+            "modular",
             created.Template);
 
         Assert.Equal(
-            0L,
+            "1.0",
+            created.BlueprintVersion);
+
+        Assert.Equal(
+            1L,
             created.Version);
 
         Assert.Equal(
-            0L,
+            1L,
             created.CurrentRevisionNumber);
 
-        Assert.Null(
+        Assert.NotNull(
             created.CurrentRevisionId);
+
+        Assert.NotEqual(
+            Guid.Empty,
+            created.CurrentRevisionId.Value);
 
         Assert.Equal(
             DateTimeKind.Utc,
@@ -336,6 +361,28 @@ public sealed class M03ResearchProjectHttpTests
                 created.Id,
                 item.GetProperty("id").GetGuid());
 
+            Assert.Equal(
+                "modular",
+                item.GetProperty("template").GetString());
+
+            Assert.Equal(
+                "1.0",
+                item.GetProperty("blueprintVersion").GetString());
+
+            Assert.Equal(
+                1L,
+                item.GetProperty("version").GetInt64());
+
+            Assert.Equal(
+                1L,
+                item.GetProperty("currentRevisionNumber")
+                    .GetInt64());
+
+            Assert.Equal(
+                created.CurrentRevisionId.Value,
+                item.GetProperty("currentRevisionId")
+                    .GetGuid());
+
             Assert.False(
                 item.TryGetProperty(
                     "ownerUserId",
@@ -361,7 +408,7 @@ public sealed class M03ResearchProjectHttpTests
                 HttpMethod.Patch,
                 path,
                 RenameBody(
-                    "Black-Scholes Research",
+                    "Advanced Volatility Research",
                     created.Version),
                 token))
         {
@@ -375,22 +422,41 @@ public sealed class M03ResearchProjectHttpTests
             renamed.Id);
 
         Assert.Equal(
-            "Black-Scholes Research",
+            "Advanced Volatility Research",
             renamed.Name);
 
         Assert.Equal(
-            1L,
+            2L,
             renamed.Version);
 
         Assert.Equal(
             created.CreatedAtUtc,
             renamed.CreatedAtUtc);
 
+        // Renaming changes project metadata but must
+        // not change the workspace revision or blueprint.
+
+        Assert.Equal(
+            created.Template,
+            renamed.Template);
+
+        Assert.Equal(
+            created.BlueprintVersion,
+            renamed.BlueprintVersion);
+
+        Assert.Equal(
+            created.CurrentRevisionId,
+            renamed.CurrentRevisionId);
+
+        Assert.Equal(
+            created.CurrentRevisionNumber,
+            renamed.CurrentRevisionNumber);
+
         using (var response =
             await M03ResearchHttpFixture.SendAsync(
                 client,
                 HttpMethod.Delete,
-                path + "?expectedVersion=1",
+                path + $"?expectedVersion={renamed.Version}",
                 csrfToken: token))
         {
             Assert.Equal(
@@ -424,7 +490,7 @@ public sealed class M03ResearchProjectHttpTests
             await M03ResearchHttpFixture.SendAsync(
                 client,
                 HttpMethod.Delete,
-                path + "?expectedVersion=2",
+                path + $"?expectedVersion={renamed.Version + 1}",
                 csrfToken: token))
         {
             await AssertErrorAsync(
@@ -439,11 +505,23 @@ public sealed class M03ResearchProjectHttpTests
             client,
             token,
             renamed.Name,
-            "options");
+            "modular");
 
         Assert.NotEqual(
             created.Id,
             replacement.Id);
+
+        Assert.NotEqual(
+            created.CurrentRevisionId,
+            replacement.CurrentRevisionId);
+
+        Assert.Equal(
+            1L,
+            replacement.Version);
+
+        Assert.Equal(
+            1L,
+            replacement.CurrentRevisionNumber);
     }
 
     [Fact]
@@ -522,7 +600,7 @@ public sealed class M03ResearchProjectHttpTests
             await M03ResearchHttpFixture.SendAsync(
                 other,
                 HttpMethod.Delete,
-                path + "?expectedVersion=0",
+                path + $"?expectedVersion={project.Version}",
                 csrfToken: otherToken))
         {
             await AssertErrorAsync(
@@ -593,11 +671,13 @@ public sealed class M03ResearchProjectHttpTests
                 (
                     HttpMethod.Patch,
                     path,
-                    RenameBody("Invalid CSRF Rename", 0)
+                    RenameBody(
+                        "Invalid CSRF Rename",
+                        project.Version)
                 ),
                 (
                     HttpMethod.Delete,
-                    path + "?expectedVersion=0",
+                    path + $"?expectedVersion={project.Version}",
                     null
                 )
             };
@@ -682,25 +762,107 @@ public sealed class M03ResearchProjectHttpTests
 
         var invalidCreates = new[]
         {
-            """{"name":"Invalid"}""",
+            // Missing template.
 
-            """{"name":"Invalid","template":"UNKNOWN"}""",
+            """
+            {"name":"Invalid","blueprintVersion":"1.0"}
+            """,
 
-            """{"name":"Invalid","template":"Options"}""",
+            // Unknown template.
 
-            """{"name":"Invalid","template":1}""",
+            """
+            {"name":"Invalid","template":"UNKNOWN","blueprintVersion":"1.0"}
+            """,
 
-            """{"name":" ","template":"blank"}""",
+            // Incorrect template casing.
 
-            """{"name":"Invalid/Name","template":"blank"}""",
+            """
+            {"name":"Invalid","template":"Options","blueprintVersion":"1.0"}
+            """,
+
+            """
+            {"name":"Invalid","template":"MODULAR","blueprintVersion":"1.0"}
+            """,
+
+            // Incorrect template JSON type.
+
+            """
+            {"name":"Invalid","template":1,"blueprintVersion":"1.0"}
+            """,
+
+            // Invalid project names with valid blueprints.
+
+            """
+            {"name":" ","template":"blank","blueprintVersion":"1.0"}
+            """,
+
+            """
+            {"name":"Invalid/Name","template":"blank","blueprintVersion":"1.0"}
+            """,
+
+            // Missing blueprint version.
+
+            """
+            {"name":"Research","template":"blank"}
+            """,
+
+            // Null blueprint version.
+
+            """
+            {"name":"Research","template":"blank","blueprintVersion":null}
+            """,
+
+            // Unsupported blueprint version.
+
+            """
+            {"name":"Research","template":"modular","blueprintVersion":"2.0"}
+            """,
+
+            // Empty blueprint version.
+
+            """
+            {"name":"Research","template":"modular","blueprintVersion":""}
+            """,
+
+            // Incorrect blueprint version JSON type.
+
+            """
+            {"name":"Research","template":"modular","blueprintVersion":1}
+            """,
+
+            // Retired blueprint identifiers.
+
+            """
+            {"name":"Research","template":"momentum","blueprintVersion":"1.0"}
+            """,
+
+            """
+            {"name":"Research","template":"options","blueprintVersion":"1.0"}
+            """,
+
+            // Attempt to inject an untrusted owner.
 
             JsonSerializer.Serialize(
                 new
                 {
                     name = "Injected Owner",
                     template = "blank",
+                    blueprintVersion = "1.0",
                     ownerUserId = fixture.OtherOwnerId
                 }),
+
+            // Attempt to inject persistence metadata.
+
+            JsonSerializer.Serialize(
+                new
+                {
+                    name = "Injected Revision",
+                    template = "blank",
+                    blueprintVersion = "1.0",
+                    currentRevisionId = Guid.NewGuid()
+                }),
+
+            // Malformed JSON.
 
             """{"name":"Malformed","template":"""
         };
@@ -737,16 +899,37 @@ public sealed class M03ResearchProjectHttpTests
 
             """{"name":"Negative","expectedVersion":-1}""",
 
-            """{"name":"Wrong Type","expectedVersion":"0"}""",
+            """{"name":"Wrong Type","expectedVersion":"1"}""",
 
-            """{"name":" ","expectedVersion":0}""",
+            RenameBody(
+                " ",
+                project.Version),
 
             JsonSerializer.Serialize(
                 new
                 {
                     name = "Injected Owner",
-                    expectedVersion = 0,
+                    expectedVersion = project.Version,
                     ownerUserId = fixture.OtherOwnerId
+                }),
+
+            // Blueprint provenance cannot be changed
+            // through a project rename request.
+
+            JsonSerializer.Serialize(
+                new
+                {
+                    name = "Injected Blueprint",
+                    expectedVersion = project.Version,
+                    template = "pipeline"
+                }),
+
+            JsonSerializer.Serialize(
+                new
+                {
+                    name = "Injected Blueprint Version",
+                    expectedVersion = project.Version,
+                    blueprintVersion = "2.0"
                 })
         };
 
@@ -843,19 +1026,25 @@ public sealed class M03ResearchProjectHttpTests
         var first = await CreateProjectAsync(
             client,
             token,
-            "Momentum Research",
-            "momentum");
+            "Factor Research",
+            "modular");
 
         Assert.Equal(
-            "momentum",
+            "modular",
             first.Template);
+
+        Assert.Equal(
+            "1.0",
+            first.BlueprintVersion);
 
         using (var duplicate =
             await M03ResearchHttpFixture.SendAsync(
                 client,
                 HttpMethod.Post,
                 ProjectsPath,
-                CreateBody("MOMENTUM RESEARCH"),
+                CreateBody(
+                    "FACTOR RESEARCH",
+                    "experiment"),
                 token))
         {
             await AssertErrorAsync(
@@ -869,9 +1058,15 @@ public sealed class M03ResearchProjectHttpTests
         var foreign = await CreateProjectAsync(
             other,
             otherToken,
-            "Momentum Research");
+            "Factor Research");
 
-        Assert.NotEqual(first.Id, foreign.Id);
+        Assert.NotEqual(
+            first.Id,
+            foreign.Id);
+
+        Assert.NotEqual(
+            first.CurrentRevisionId,
+            foreign.CurrentRevisionId);
 
         var second = await CreateProjectAsync(
             client,
@@ -888,7 +1083,7 @@ public sealed class M03ResearchProjectHttpTests
                 HttpMethod.Patch,
                 secondPath,
                 RenameBody(
-                    "Momentum Research",
+                    "Factor Research",
                     second.Version),
                 token))
         {
@@ -931,7 +1126,16 @@ public sealed class M03ResearchProjectHttpTests
         var original = await CreateProjectAsync(
             first,
             firstToken,
-            "Original Research");
+            "Original Research",
+            "experiment");
+
+        Assert.Equal(
+            1L,
+            original.Version);
+
+        Assert.Equal(
+            1L,
+            original.CurrentRevisionNumber);
 
         var path =
             M03ResearchHttpFixture.ProjectPath(
@@ -968,8 +1172,24 @@ public sealed class M03ResearchProjectHttpTests
         }
 
         Assert.Equal(
-            1L,
+            2L,
             winner.Version);
+
+        Assert.Equal(
+            original.CurrentRevisionId,
+            winner.CurrentRevisionId);
+
+        Assert.Equal(
+            original.CurrentRevisionNumber,
+            winner.CurrentRevisionNumber);
+
+        Assert.Equal(
+            original.Template,
+            winner.Template);
+
+        Assert.Equal(
+            original.BlueprintVersion,
+            winner.BlueprintVersion);
 
         using (var stale =
             await M03ResearchHttpFixture.SendAsync(
@@ -991,7 +1211,7 @@ public sealed class M03ResearchProjectHttpTests
             await M03ResearchHttpFixture.SendAsync(
                 second,
                 HttpMethod.Delete,
-                path + "?expectedVersion=0",
+                path + $"?expectedVersion={original.Version}",
                 csrfToken: secondToken))
         {
             await AssertErrorAsync(

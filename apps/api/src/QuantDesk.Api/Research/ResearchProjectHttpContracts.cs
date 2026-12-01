@@ -1,19 +1,22 @@
 using System.Text.Json.Serialization;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
 using QuantDesk.Modules.StrategyRegistry.Domain.ValueObjects;
+using QuantDesk.Modules.StrategyRegistry.Domain.Rules;
 
 namespace QuantDesk.Api.Research;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateResearchProjectBody(
     string? Name,
-    string? Template);
+    string? Template,
+    string? BlueprintVersion = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RenameResearchProjectBody(
     string? Name,
     [property: JsonNumberHandling(JsonNumberHandling.Strict)]
     long? ExpectedVersion);
+
 
 public sealed record ResearchProjectResponse(
     Guid Id,
@@ -23,13 +26,12 @@ public sealed record ResearchProjectResponse(
     long CurrentRevisionNumber,
     long Version,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc)
+    DateTime UpdatedAtUtc,
+    string? BlueprintVersion = null)
 {
     public static ResearchProjectResponse FromSnapshot(
         ResearchProjectSnapshot snapshot)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-
         return new ResearchProjectResponse(
             snapshot.Id,
             snapshot.Name,
@@ -39,9 +41,11 @@ public sealed record ResearchProjectResponse(
             snapshot.CurrentRevisionNumber,
             snapshot.Version,
             snapshot.CreatedAtUtc,
-            snapshot.UpdatedAtUtc);
+            snapshot.UpdatedAtUtc,
+            snapshot.BlueprintVersion);
     }
 }
+
 
 public sealed record ResearchProjectPageResponse(
     IReadOnlyList<ResearchProjectResponse> Items,
@@ -55,43 +59,20 @@ public sealed record ResearchProjectErrorResponse(
 
 public static class ResearchProjectTemplateWire
 {
+    public static string ToWire(
+        ResearchProjectTemplate template)
+    {
+        return ResearchBlueprintRules.GetIdentifier(
+            template);
+    }
+
     public static bool TryParse(
         string? value,
         out ResearchProjectTemplate template)
     {
-        switch (value)
-        {
-            case "blank":
-                template = ResearchProjectTemplate.Blank;
-                return true;
-
-            case "momentum":
-                template = ResearchProjectTemplate.Momentum;
-                return true;
-
-            case "options":
-                template = ResearchProjectTemplate.Options;
-                return true;
-
-            default:
-                template = default;
-                return false;
-        }
-    }
-
-    public static string ToWire(
-        ResearchProjectTemplate template)
-    {
-        return template switch
-        {
-            ResearchProjectTemplate.Blank => "blank",
-
-            ResearchProjectTemplate.Momentum => "momentum",
-
-            ResearchProjectTemplate.Options => "options",
-
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(template))
-        };
+        return ResearchBlueprintRules
+            .TryParseSelectableIdentifier(
+                value,
+                out template);
     }
 }

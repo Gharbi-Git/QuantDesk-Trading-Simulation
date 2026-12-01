@@ -10,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Routing;
 using QuantDesk.Api.Research;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
+using QuantDesk.Modules.StrategyRegistry.Application.Blueprints;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 using QuantDesk.Modules;
 using QuantDesk.Modules.Administration.Infrastructure.Services;
@@ -80,7 +82,29 @@ builder.Services.TryAddSingleton<TimeProvider>(
 builder.Services.AddScoped<
     IResearchProjectService,
     ResearchProjectService>();
-builder.Services.AddHttpClient<KeycloakAdminRoleService>();
+builder.Services.AddHttpClient<KeycloakAdminRoleService>();// M03 - Research blueprint catalog and workspace generation.
+
+builder.Services.AddSingleton<
+    IResearchBlueprintCatalog,
+    ResearchBlueprintCatalog>();
+
+builder.Services.AddSingleton<
+    IResearchWorkspaceScaffoldGenerator,
+    ResearchWorkspaceScaffoldGenerator>();
+
+builder.Services.AddSingleton<
+    ISourceArchiveWriter,
+    ZipSourceArchiveWriter>();
+
+builder.Services.AddSingleton<
+    ISourceArchiveReader,
+    ZipSourceArchiveReader>();
+
+// M03 - Atomic research project creation.
+
+builder.Services.AddScoped<
+    IResearchBlueprintProjectCreationService,
+    ResearchBlueprintProjectCreationService>();
 
 // -------------------------------------------------------
 // Keycloak configuration

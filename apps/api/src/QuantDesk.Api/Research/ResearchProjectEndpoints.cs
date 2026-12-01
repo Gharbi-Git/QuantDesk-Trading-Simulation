@@ -112,7 +112,7 @@ public static class ResearchProjectEndpoints
         CreateResearchProjectBody? body,
         HttpContext context,
         IAntiforgery antiforgery,
-        IResearchProjectService service,
+        IResearchBlueprintProjectCreationService service,
         CancellationToken ct)
     {
         if (!TryGetOwner(context, out var ownerUserId))
@@ -125,21 +125,25 @@ public static class ResearchProjectEndpoints
             return InvalidCsrf();
         }
 
-        if (body is null ||
-            string.IsNullOrWhiteSpace(body.Name) ||
-            !ResearchProjectTemplateWire.TryParse(
-                body.Template,
-                out var template))
+        if (body is null)
         {
             return Error(
                 StatusCodes.Status400BadRequest,
                 "INVALID_INPUT",
-                "A valid project name and template are required.");
+                "A research project creation body is required.");
         }
 
-        var request = new CreateResearchProjectRequest(
-            body.Name,
-            template);
+        // Blueprint selection and version validation
+        // are owned by the application creation service.
+        //
+        // The service atomically persists the project,
+        // initial source archive and workspace revision.
+
+        var request =
+            new CreateResearchBlueprintProjectRequest(
+                body.Name,
+                body.Template,
+                body.BlueprintVersion);
 
         var result = await service.CreateOwnedAsync(
             ownerUserId,
