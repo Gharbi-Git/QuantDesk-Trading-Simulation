@@ -868,3 +868,60 @@ for rigorous quantitative research.
 Researchers retain control over their financial
 questions, mathematical models, algorithms and
 validation methodology.
+## 27. Phase 4.6E.2A - Blueprint domain identities
+
+ResearchProjectTemplate retains its original
+persisted enum identities:
+
+- Blank = 1.
+- Momentum = 2.
+- Options = 3.
+
+Four methodology-oriented identities are added:
+
+- Exploratory = 4.
+- Modular = 5.
+- Experiment = 6.
+- Pipeline = 7.
+
+ResearchBlueprintRules centralizes blueprint
+identity and selection validation.
+
+Persisted template validity is distinct from
+new blueprint selectability.
+
+Momentum and Options remain valid persisted
+identities but are retired from the new
+blueprint selection model.
+
+Stable wire identifiers are lowercase and
+matched using exact ordinal semantics.
+
+ResearchBlueprintSelection is an immutable
+domain value object containing a validated
+blueprint identity and version.
+
+The value object implements value equality.
+
+The initial supported blueprint version is 1.0.
+
+Unsupported identifiers, retired selections
+and unsupported versions are rejected.
+
+Blueprint versions remain independent of
+workspace revision identities and numbers.
+
+Thirty-three unit test cases validate the
+new blueprint domain rules.
+
+The existing ResearchProject aggregate,
+database mappings and HTTP creation endpoints
+remain unchanged in this checkpoint.
+
+The new selectable blueprint identities are
+not yet exposed through production endpoints.
+
+Persistence of new blueprint values requires
+the Phase 4.6E.2B database migration.
+
+No external dependency is introduced.
