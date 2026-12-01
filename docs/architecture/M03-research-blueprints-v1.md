@@ -976,3 +976,66 @@ Actual source generation remains Phase 4.6E.4.
 
 Production dependency injection and catalog HTTP
 discovery remain subsequent implementation work.
+## 30. Phase 4.6E.4 - Deterministic workspace scaffolding
+
+IResearchWorkspaceScaffoldGenerator defines the
+workspace generation abstraction.
+
+ResearchWorkspaceScaffoldGenerator resolves exact
+blueprint selections through IResearchBlueprintCatalog.
+
+The catalog is the authoritative source of
+workspace paths, node kinds and responsibilities.
+
+Node identifiers are derived from SHA-256 over
+a versioned namespace, blueprint identifier,
+blueprint version and relative path.
+
+Generated node identifiers are deterministic
+and scoped to their project workspace.
+
+Generation preserves the catalog's directory
+structure and explicit parent relationships.
+
+All generated nodes pass the existing domain
+workspace validation.
+
+Generated workspace paths are checked against
+the catalog definitions.
+
+Blank Workspace contains zero nodes.
+
+Nonblank blueprints include methodology-specific
+README.md documentation and a requirements.txt
+containing comments only.
+
+Generated Python files contain module docstrings.
+
+No financial models, trading strategies, imports,
+network initialization or mandatory dependencies
+are generated.
+
+Generated source content uses LF line endings.
+
+Suggested entry points refer to existing Python
+files within the generated workspace.
+
+The generator does not access PostgreSQL, the
+filesystem, market data providers or workers.
+
+Twenty-three new unit tests validate generation,
+determinism, parent relationships, archive
+compatibility and documentation policy.
+
+An independent Python validation script checks
+the syntax and abstract syntax tree of all ten
+generated Python files.
+
+Python source validation does not execute code.
+
+The generator is not yet exposed through the
+production project creation service.
+
+Atomic project creation remains Phase 4.6E.5.
+
+No external dependency or migration is introduced.
