@@ -384,3 +384,151 @@ Update and deletion follow in Phase 4.7C.2.
 
 No REST endpoint, database migration or
 external dependency is introduced.
+## 12. Phase 4.7C.2 - Configuration update and deletion
+
+ResearchRunConfigurationWriter now implements
+configuration creation, update and deletion.
+
+All configuration mutations acquire the parent
+research project row lock before inspecting
+configuration state.
+
+Mutations require an active project belonging
+to the requesting owner.
+
+Configuration lookup is scoped to both the
+project identifier and configuration identifier.
+
+The writer retrieves fresh committed configuration
+state after acquiring the parent project lock.
+
+Previously tracked copies are not used as the
+authoritative concurrency state.
+
+### Configuration updates
+
+Updates require:
+
+- Expected workspace revision identifier.
+- Expected configuration concurrency version.
+- Valid configuration metadata.
+- Valid execution mode and parameters.
+
+The expected workspace revision protects
+entry-point validation.
+
+The expected configuration version protects
+against lost configuration updates.
+
+An existing broken entry-point reference may
+be retained during other configuration changes.
+
+Changing an entry-point identifier requires
+an existing Python file in the current workspace.
+
+Configuration metadata validation and name
+normalization remain domain responsibilities.
+
+Normalized names remain unique within a project.
+
+A configuration may retain its own normalized
+name during an update.
+
+Null ParametersJson preserves existing parameters.
+
+An empty JSON object clears existing parameters.
+
+Null environment and resource profile identifiers
+represent default profile selection.
+
+Identical updates preserve the existing
+configuration version and modification timestamp.
+
+Changed updates increment the configuration
+version through the existing domain entity.
+
+### Configuration deletion
+
+Configuration deletion physically removes the
+selected configuration record.
+
+Deletion requires the expected configuration version.
+
+Deletion does not require a workspace revision
+identifier or valid Python entry point.
+
+Deletion does not load source archives.
+
+Deleted configuration names become available
+for reuse by new configuration records.
+
+Repeated deletion of an absent configuration
+returns ConfigurationNotFound.
+
+### Persistence guarantees
+
+Configuration mutations do not modify:
+
+- Project concurrency version.
+- Current workspace revision.
+- Workspace revision history.
+- Source archive contents.
+- Blueprint provenance.
+- Dataset attachments.
+
+Rejected mutations do not commit changes.
+
+Unexpected persistence exceptions propagate.
+
+Database concurrency exceptions are translated
+into configuration version conflicts.
+
+Tracked mutation entities are detached after
+command completion or failure.
+
+### Application service composition
+
+ResearchRunConfigurationService implements
+IResearchRunConfigurationService.
+
+Read operations delegate to
+ResearchRunConfigurationReader.
+
+Mutation operations delegate to
+ResearchRunConfigurationWriter.
+
+The reader, writer and workspace service must
+share the same scoped database context.
+
+Read operations use RepeatableRead isolation.
+
+Mutation operations use ReadCommitted isolation
+and parent project row synchronization.
+
+Dependency injection and REST endpoint registration
+remain deferred until Phase 4.7E.
+
+### Validation
+
+Eight integration test cases validate:
+
+- Successful configuration updates.
+- Unchanged update detection.
+- Parameter preservation and clearing.
+- Stale configuration and workspace versions.
+- Duplicate name protection.
+- Broken entry-point retention and repair.
+- Physical configuration deletion.
+- Ownership and project isolation.
+- Transaction rollback after database mutation.
+- Invalid identifiers and cancellation.
+- Context and transaction guards.
+
+All five application service operations
+are implemented following this checkpoint.
+
+Concurrent mutation validation follows
+in Phase 4.7D.
+
+No database migration or external dependency
+is introduced.
