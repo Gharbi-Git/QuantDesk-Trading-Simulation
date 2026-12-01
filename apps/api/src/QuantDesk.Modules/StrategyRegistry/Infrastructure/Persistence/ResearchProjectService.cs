@@ -111,69 +111,88 @@ public sealed class ResearchProjectService
     }
 
     public async Task<ResearchProjectCommandResult>
-        CreateOwnedAsync(
-            Guid ownerUserId,
-            CreateResearchProjectRequest request,
-            CancellationToken cancellationToken = default)
+    CreateOwnedAsync(
+        Guid ownerUserId,
+        CreateResearchProjectRequest request,
+        CancellationToken cancellationToken = default)
+{
+    ValidateOwner(ownerUserId);
+
+    cancellationToken.ThrowIfCancellationRequested();
+
+    if (request is null ||
+        string.IsNullOrWhiteSpace(request.Name) ||
+        !Enum.IsDefined(request.Template))
     {
-        ValidateOwner(ownerUserId);
+        return ResearchProjectCommandResult.InvalidInput();
+    }
 
-        if (request is null ||
-            string.IsNullOrWhiteSpace(request.Name) ||
-            !Enum.IsDefined(request.Template))
-        {
-            return ResearchProjectCommandResult.InvalidInput();
-        }
+    EnsureIndependentMutation();
 
-        ResearchProject project;
+    ResearchProject project;
 
-        try
-        {
-            project = ResearchProject.Create(
-                ownerUserId,
-                request.Name,
-                request.Template,
-                GetUtcNow());
-        }
-        catch (ArgumentException)
-        {
-            return ResearchProjectCommandResult.InvalidInput();
-        }
+    try
+    {
+        project = ResearchProject.Create(
+            ownerUserId,
+            request.Name,
+            request.Template,
+            GetUtcNow());
+    }
+    catch (ArgumentException)
+    {
+        return ResearchProjectCommandResult.InvalidInput();
+    }
 
+    try
+    {
         _context.ResearchProjects.Add(project);
 
         return await PersistAsync(
             project,
             cancellationToken);
     }
-
-    public async Task<ResearchProjectCommandResult>
-        RenameOwnedAsync(
-            Guid ownerUserId,
-            Guid projectId,
-            RenameResearchProjectRequest request,
-            CancellationToken cancellationToken = default)
+    finally
     {
-        ValidateOwner(ownerUserId);
+        _context.Entry(project).State =
+            EntityState.Detached;
+    }
+}
 
-        if (request is null ||
-            projectId == Guid.Empty ||
-            request.ExpectedVersion < 0 ||
-            string.IsNullOrWhiteSpace(request.Name))
-        {
-            return ResearchProjectCommandResult.InvalidInput();
-        }
+    
+public async Task<ResearchProjectCommandResult>
+    RenameOwnedAsync(
+        Guid ownerUserId,
+        Guid projectId,
+        RenameResearchProjectRequest request,
+        CancellationToken cancellationToken = default)
+{
+    ValidateOwner(ownerUserId);
 
-        var project = await OwnedActiveProjects(ownerUserId)
-            .SingleOrDefaultAsync(
-                item => item.Id == projectId,
-                cancellationToken);
+    cancellationToken.ThrowIfCancellationRequested();
 
-        if (project is null)
-        {
-            return ResearchProjectCommandResult.NotFound();
-        }
+    if (request is null ||
+        projectId == Guid.Empty ||
+        request.ExpectedVersion < 0 ||
+        string.IsNullOrWhiteSpace(request.Name))
+    {
+        return ResearchProjectCommandResult.InvalidInput();
+    }
 
+    EnsureIndependentMutation();
+
+    var project = await FindFreshOwnedProjectAsync(
+        ownerUserId,
+        projectId,
+        cancellationToken);
+
+    if (project is null)
+    {
+        return ResearchProjectCommandResult.NotFound();
+    }
+
+    try
+    {
         if (project.Version != request.ExpectedVersion)
         {
             return ResearchProjectCommandResult.VersionConflict();
@@ -194,40 +213,50 @@ public sealed class ResearchProjectService
             project,
             cancellationToken);
     }
+    finally
+    {
+        _context.Entry(project).State =
+            EntityState.Detached;
+    }
+}
+
 
     public async Task<ResearchProjectCommandResult>
-        DeleteOwnedAsync(
-            Guid ownerUserId,
-            Guid projectId,
-            DeleteResearchProjectRequest request,
-            CancellationToken cancellationToken = default)
+    DeleteOwnedAsync(
+        Guid ownerUserId,
+        Guid projectId,
+        DeleteResearchProjectRequest request,
+        CancellationToken cancellationToken = default)
+{
+    ValidateOwner(ownerUserId);
+
+    cancellationToken.ThrowIfCancellationRequested();
+
+    if (request is null ||
+        projectId == Guid.Empty ||
+        request.ExpectedVersion < 0)
     {
-        ValidateOwner(ownerUserId);
+        return ResearchProjectCommandResult.InvalidInput();
+    }
 
-        if (request is null ||
-            projectId == Guid.Empty ||
-            request.ExpectedVersion < 0)
-        {
-            return ResearchProjectCommandResult.InvalidInput();
-        }
+    EnsureIndependentMutation();
 
-        var project = await OwnedActiveProjects(ownerUserId)
-            .SingleOrDefaultAsync(
-                item => item.Id == projectId,
-                cancellationToken);
+    var project = await FindFreshOwnedProjectAsync(
+        ownerUserId,
+        projectId,
+        cancellationToken);
 
-        if (project is null)
-        {
-            return ResearchProjectCommandResult.NotFound();
-        }
+    if (project is null)
+    {
+        return ResearchProjectCommandResult.NotFound();
+    }
 
+    try
+    {
         if (project.Version != request.ExpectedVersion)
         {
             return ResearchProjectCommandResult.VersionConflict();
         }
-
-        // Soft deletion preserves historical source
-        // archives and workspace revisions.
 
         project.MarkDeleted(
             GetMutationTimestamp(project));
@@ -236,6 +265,12 @@ public sealed class ResearchProjectService
             project,
             cancellationToken);
     }
+    finally
+    {
+        _context.Entry(project).State =
+            EntityState.Detached;
+    }
+}
 
     private IQueryable<ResearchProject> OwnedActiveProjects(
         Guid ownerUserId)
@@ -246,38 +281,63 @@ public sealed class ResearchProjectService
                 project.DeletedAtUtc == null);
     }
 
-    private async Task<ResearchProjectCommandResult>
-        PersistAsync(
-            ResearchProject project,
-            CancellationToken cancellationToken)
+private void EnsureIndependentMutation()
+{
+    if (_context.Database.CurrentTransaction is not null ||
+        System.Transactions.Transaction.Current is not null ||
+        _context.ChangeTracker.HasChanges())
     {
-        try
-        {
-            await _context.SaveChangesAsync(
-                cancellationToken);
-
-            return ResearchProjectCommandResult.Success(
-                ResearchProjectSnapshot.FromProject(project));
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            // Avoid retaining a failed mutation
-            // in the scoped EF Core change tracker.
-
-            _context.Entry(project).State =
-                EntityState.Detached;
-
-            return ResearchProjectCommandResult.VersionConflict();
-        }
-        catch (DbUpdateException exception)
-            when (IsActiveNameConflict(exception))
-        {
-            _context.Entry(project).State =
-                EntityState.Detached;
-
-            return ResearchProjectCommandResult.NameConflict();
-        }
+        throw new InvalidOperationException(
+            "Research project mutations require " +
+            "an independent unit of work.");
     }
+}
+
+private async Task<ResearchProject?>
+    FindFreshOwnedProjectAsync(
+        Guid ownerUserId,
+        Guid projectId,
+        CancellationToken cancellationToken)
+{
+    var trackedEntries = _context.ChangeTracker
+        .Entries<ResearchProject>()
+        .Where(entry =>
+            entry.Entity.Id == projectId)
+        .ToArray();
+
+    foreach (var entry in trackedEntries)
+    {
+        entry.State = EntityState.Detached;
+    }
+
+    return await OwnedActiveProjects(ownerUserId)
+        .SingleOrDefaultAsync(
+            project => project.Id == projectId,
+            cancellationToken);
+}
+    private async Task<ResearchProjectCommandResult>
+    PersistAsync(
+        ResearchProject project,
+        CancellationToken cancellationToken)
+{
+    try
+    {
+        await _context.SaveChangesAsync(
+            cancellationToken);
+
+        return ResearchProjectCommandResult.Success(
+            ResearchProjectSnapshot.FromProject(project));
+    }
+    catch (DbUpdateConcurrencyException)
+    {
+        return ResearchProjectCommandResult.VersionConflict();
+    }
+    catch (DbUpdateException exception)
+        when (IsActiveNameConflict(exception))
+    {
+        return ResearchProjectCommandResult.NameConflict();
+    }
+}
 
     private static bool IsActiveNameConflict(
         DbUpdateException exception)

@@ -88,7 +88,8 @@ public sealed class ResearchWorkspaceService
         // pending changes.
 
         if (_context.Database.CurrentTransaction is not null ||
-            _context.ChangeTracker.HasChanges())
+    System.Transactions.Transaction.Current is not null ||
+    _context.ChangeTracker.HasChanges())
         {
             throw new InvalidOperationException(
                 "Workspace saving requires an independent unit of work.");
@@ -206,8 +207,9 @@ public sealed class ResearchWorkspaceService
                     CreatedNewRevision: true));
 
         await using var transaction =
-            await _context.Database.BeginTransactionAsync(
-                cancellationToken);
+    await _context.Database.BeginTransactionAsync(
+        System.Data.IsolationLevel.ReadCommitted,
+        cancellationToken);
 
         try
         {

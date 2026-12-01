@@ -1,6 +1,5 @@
 
 using Microsoft.EntityFrameworkCore;
-using QuantDesk.Modules.Administration.Domain.Entities;
 using QuantDesk.Modules.Infrastructure.Persistence;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
 using QuantDesk.Modules.StrategyRegistry.Domain.ValueObjects;
@@ -36,63 +35,37 @@ public sealed class M03ResearchProjectServiceTests
         Guid FirstOwner,
         Guid SecondOwner);
 
-    private static Utilisateur CreateUser()
-    {
-        var tag = Guid.NewGuid().ToString("N");
+    
 
-        var user = new Utilisateur
-        {
-            Id = Guid.NewGuid(),
-            KeycloakSubject = $"m03-test-{tag}",
-            Username = $"m03_test_{tag}",
-            Email = $"m03_{tag}@example.invalid",
-            CreatedAtUtc = InitialTime.UtcDateTime
-        };
+   
+private static async Task WithDatabaseAsync(
+    Func<TestEnvironment, Task> test)
+{
+    await using var fixture =
+        await M03ResearchHttpFixture.CreateAsync();
 
-        user.UpdateDisplayName("M03 Service Test");
+    await using var context =
+        M03PostgreSqlTestDatabase.CreateContext();
 
-        return user;
-    }
+    await M03PostgreSqlTestDatabase
+        .VerifyDatabaseAsync(context);
 
-    private static async Task WithDatabaseAsync(
-        Func<TestEnvironment, Task> test)
-    {
-        await using var context =
-            M03PostgreSqlTestDatabase.CreateContext();
+    var clock = new TestClock();
 
-        await M03PostgreSqlTestDatabase
-            .VerifyDatabaseAsync(context);
+    var service = new ResearchProjectService(
+        context,
+        clock);
 
-        await using var transaction =
-            await context.Database.BeginTransactionAsync();
+    var environment = new TestEnvironment(
+        context,
+        service,
+        clock,
+        fixture.OwnerId,
+        fixture.OtherOwnerId);
 
-        var firstUser = CreateUser();
+    await test(environment);
+}
 
-        var secondUser = CreateUser();
-
-        context.Utilisateurs.AddRange(
-            firstUser,
-            secondUser);
-
-        await context.SaveChangesAsync();
-
-        var clock = new TestClock();
-
-        var service = new ResearchProjectService(
-            context,
-            clock);
-
-        var environment = new TestEnvironment(
-            context,
-            service,
-            clock,
-            firstUser.Id,
-            secondUser.Id);
-
-        await test(environment);
-
-        await transaction.RollbackAsync();
-    }
 
     private static async Task<ResearchProjectSnapshot>
         CreateProjectAsync(
