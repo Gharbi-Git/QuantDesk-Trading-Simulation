@@ -14,6 +14,7 @@ using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Blueprints;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure;
 using QuantDesk.Modules;
 using QuantDesk.Modules.Administration.Infrastructure.Services;
 using QuantDesk.Modules.Infrastructure.Persistence;
@@ -148,6 +149,21 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<
     IResearchRunConfigurationService,
     ResearchRunConfigurationService>();
+// M03 - Persistent research dataset attachments.
+
+builder.Services.TryAddScoped<
+    IResearchDatasetAccessResolver,
+    UnavailableResearchDatasetAccessResolver>();
+
+builder.Services.AddScoped<
+    ResearchDatasetAttachmentReader>();
+
+builder.Services.AddScoped<
+    ResearchDatasetAttachmentWriter>();
+
+builder.Services.AddScoped<
+    IResearchDatasetAttachmentService,
+    ResearchDatasetAttachmentService>();    
 
 // -------------------------------------------------------
 // Keycloak configuration
@@ -1188,6 +1204,8 @@ app.MapResearchWorkspaceEndpoints();
 app.MapResearchWorkspaceHistoryEndpoints();
 
 app.MapResearchRunConfigurationEndpoints();
+
+app.MapResearchDatasetAttachmentEndpoints();
 
 // -------------------------------------------------------
 // Start application

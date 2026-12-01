@@ -890,3 +890,170 @@ is introduced.
 
 Authenticated Dataset Attachment REST
 contracts and endpoints follow in Phase 4.8E.
+
+## 19. Phase 4.8E.2 - Authenticated REST endpoints
+
+ResearchDatasetAttachmentEndpoints exposes
+the complete dataset attachment application service.
+
+Base resource:
+
+/api/research/projects/{projectId}/dataset-attachments
+
+Supported operations:
+
+- GET collection.
+- GET attachment detail.
+- POST attachment.
+- DELETE attachment.
+
+All endpoints require the existing PlayerOnly
+authorization policy.
+
+The authenticated internal quantdesk_user_id
+claim supplies the owner identifier.
+
+Client-supplied ownership metadata is not accepted.
+
+### HTTP security
+
+POST and DELETE require valid CSRF tokens.
+
+POST requires a JSON content type.
+
+Strict endpoint-specific JSON deserialization
+is used for attachment creation.
+
+The request transport limit is 4 KiB.
+
+The endpoint preserves stricter existing
+server request body limits.
+
+The actual received body size is checked
+independently of Content-Length.
+
+Endpoint handler responses use
+Cache-Control: no-store.
+
+Authorization middleware may reject requests
+before the endpoint filter executes.
+
+### HTTP responses
+
+Successful collection and detail reads
+return HTTP 200.
+
+Successful creation returns HTTP 201
+and the attachment resource Location header.
+
+Successful deletion returns HTTP 204.
+
+Attachment responses expose persisted
+reference metadata only.
+
+Dataset contents and storage credentials
+are not exposed.
+
+### Error translation
+
+Standardized research API errors include:
+
+- INVALID_DATASET_ATTACHMENT.
+- INVALID_CSRF_TOKEN.
+- PROJECT_NOT_FOUND.
+- DATASET_ATTACHMENT_NOT_FOUND.
+- DATASET_UNAVAILABLE.
+- DATASET_ATTACHMENT_ALIAS_CONFLICT.
+- DATASET_ATTACHMENT_LIMIT_EXCEEDED.
+- DATASET_ATTACHMENT_REQUEST_TOO_LARGE.
+- UNSUPPORTED_CONTENT_TYPE.
+
+Missing, unauthorized or unavailable
+dataset versions and representations
+share the DATASET_UNAVAILABLE error.
+
+The corresponding HTTP status is 404.
+
+Alias and collection capacity conflicts
+return HTTP 409.
+
+Oversized request bodies return HTTP 413.
+
+Unsupported content types return HTTP 415.
+
+Unexpected infrastructure failures propagate.
+
+### Dependency injection
+
+The following services are registered as scoped:
+
+- ResearchDatasetAttachmentReader.
+- ResearchDatasetAttachmentWriter.
+- IResearchDatasetAttachmentService.
+- IResearchDatasetAccessResolver.
+
+All persistence components share the existing
+scoped QuantDeskDbContext.
+
+UnavailableResearchDatasetAccessResolver
+is registered using TryAddScoped as the
+default fail-closed authorization provider.
+
+Production attachment creation remains
+unavailable until a trusted M01 dataset
+authorization implementation is registered.
+
+Existing attachment reads and removal
+remain operational.
+
+### Test authorization infrastructure
+
+The shared M03 HTTP fixture accepts an
+optional test-only dataset resolver.
+
+Existing fixture creation calls remain compatible.
+
+The test resolver replacement is implemented
+exclusively within the integration test project.
+
+M03ResearchDatasetTestAccessResolver authorizes
+only explicitly permitted combinations of:
+
+- Owner identifier.
+- Project identifier.
+- Dataset identifier.
+- Exact dataset version.
+- Dataset representation format.
+
+All other dataset references are denied.
+
+Test authorization can be revoked to validate
+independence between persisted references
+and current dataset access.
+
+### Validation
+
+Three authenticated HTTP smoke test cases
+validate:
+
+- Authorized CSV attachment lifecycle.
+- Authorized Parquet attachment lifecycle.
+- Default production fail-closed behavior.
+
+All four production REST routes are exercised.
+
+The tests verify exact dataset authorization,
+Location headers, metadata retrieval, access
+revocation and attachment removal.
+
+Reads and removal remain possible after
+dataset authorization is revoked.
+
+The original project and workspace revision
+remain unchanged.
+
+Comprehensive negative HTTP validation
+and final acceptance follow in Phase 4.8F.
+
+No database migration or external
+dependency is introduced.

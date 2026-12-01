@@ -17,12 +17,18 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantDesk.Modules.Administration.Domain.Entities;
 using QuantDesk.Modules.Infrastructure.Persistence;
+using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using Xunit;
 
 namespace QuantDesk.IntegrationTests;
 
+// -------------------------------------------------------
+// M03 HTTP integration test application factory
+// -------------------------------------------------------
+
 internal sealed class M03ResearchHttpTestFactory(
-    string connectionString)
+    string connectionString,
+    IResearchDatasetAccessResolver? datasetAccessResolver = null)
     : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(
@@ -68,6 +74,22 @@ internal sealed class M03ResearchHttpTestFactory(
                 options =>
                     options.UseNpgsql(connectionString));
 
+            // Optional test-only dataset authorization.
+            //
+            // The production fail-closed resolver remains
+            // active unless this fixture explicitly
+            // supplies a replacement.
+
+            if (datasetAccessResolver is not null)
+            {
+                services.RemoveAll<
+                    IResearchDatasetAccessResolver>();
+
+                services.AddSingleton<
+                    IResearchDatasetAccessResolver>(
+                        datasetAccessResolver);
+            }
+
             // Replace authentication only.
             //
             // Authorization policies and antiforgery
@@ -99,6 +121,10 @@ internal sealed class M03ResearchHttpTestFactory(
     }
 }
 
+// -------------------------------------------------------
+// Test-only authentication handler
+// -------------------------------------------------------
+
 internal sealed class M03TestAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
@@ -129,16 +155,20 @@ internal sealed class M03TestAuthenticationHandler(
         foreach (var role in roles)
         {
             claims.Add(
-                new Claim(ClaimTypes.Role, role));
+                new Claim(
+                    ClaimTypes.Role,
+                    role));
         }
 
-        var identityValue = "m03-test-missing-user";
+        var identityValue =
+            "m03-test-missing-user";
 
         if (Request.Headers.TryGetValue(
                 "X-M03-Test-User",
                 out var userHeader))
         {
-            identityValue = userHeader.ToString();
+            identityValue =
+                userHeader.ToString();
 
             claims.Add(
                 new Claim(
@@ -159,19 +189,25 @@ internal sealed class M03TestAuthenticationHandler(
                 ClaimTypes.Name,
                 $"M03 HTTP Test {identityValue}"));
 
-        var principal = new ClaimsPrincipal(
-            new ClaimsIdentity(
-                claims,
-                Scheme.Name));
+        var principal =
+            new ClaimsPrincipal(
+                new ClaimsIdentity(
+                    claims,
+                    Scheme.Name));
 
-        var ticket = new AuthenticationTicket(
-            principal,
-            Scheme.Name);
+        var ticket =
+            new AuthenticationTicket(
+                principal,
+                Scheme.Name);
 
         return Task.FromResult(
             AuthenticateResult.Success(ticket));
     }
 }
+
+// -------------------------------------------------------
+// Shared M03 HTTP integration fixture
+// -------------------------------------------------------
 
 internal sealed class M03ResearchHttpFixture
     : IAsyncDisposable
@@ -190,15 +226,22 @@ internal sealed class M03ResearchHttpFixture
         Guid.NewGuid();
 
     private M03ResearchHttpFixture(
-        string connectionString)
+        string connectionString,
+        IResearchDatasetAccessResolver? datasetAccessResolver = null)
     {
         _factory =
             new M03ResearchHttpTestFactory(
-                connectionString);
+                connectionString,
+                datasetAccessResolver);
     }
 
+    // ---------------------------------------------------
+    // Fixture creation
+    // ---------------------------------------------------
+
     public static async Task<M03ResearchHttpFixture>
-        CreateAsync()
+        CreateAsync(
+            IResearchDatasetAccessResolver? datasetAccessResolver = null)
     {
         // Reuse the database guard established
         // during Phase 4.3.
@@ -216,7 +259,8 @@ internal sealed class M03ResearchHttpFixture
 
         var fixture =
             new M03ResearchHttpFixture(
-                connectionString);
+                connectionString,
+                datasetAccessResolver);
 
         try
         {
@@ -232,27 +276,33 @@ internal sealed class M03ResearchHttpFixture
         }
     }
 
+    // ---------------------------------------------------
+    // Test user creation
+    // ---------------------------------------------------
+
     private static Utilisateur CreateUser(
         Guid id)
     {
-        var tag = id.ToString("N");
+        var tag =
+            id.ToString("N");
 
-        var user = new Utilisateur
-        {
-            Id = id,
+        var user =
+            new Utilisateur
+            {
+                Id = id,
 
-            KeycloakSubject =
-                $"m03-http-{tag}",
+                KeycloakSubject =
+                    $"m03-http-{tag}",
 
-            Username =
-                $"m03_http_{tag}",
+                Username =
+                    $"m03_http_{tag}",
 
-            Email =
-                $"m03_http_{tag}@example.invalid",
+                Email =
+                    $"m03_http_{tag}@example.invalid",
 
-            CreatedAtUtc =
-                DateTime.UtcNow
-        };
+                CreatedAtUtc =
+                    DateTime.UtcNow
+            };
 
         user.UpdateDisplayName(
             "M03 HTTP Test User");
@@ -285,20 +335,25 @@ internal sealed class M03ResearchHttpFixture
         _seeded = true;
     }
 
+    // ---------------------------------------------------
+    // Authenticated HTTP clients
+    // ---------------------------------------------------
+
     public HttpClient CreateClient(
         string? role,
         string? userClaim)
     {
-        var client = _factory.CreateClient(
-            new WebApplicationFactoryClientOptions
-            {
-                BaseAddress =
-                    new Uri("https://localhost"),
+        var client =
+            _factory.CreateClient(
+                new WebApplicationFactoryClientOptions
+                {
+                    BaseAddress =
+                        new Uri("https://localhost"),
 
-                AllowAutoRedirect = false,
+                    AllowAutoRedirect = false,
 
-                HandleCookies = true
-            });
+                    HandleCookies = true
+                });
 
         if (role is not null)
         {
@@ -331,34 +386,50 @@ internal sealed class M03ResearchHttpFixture
             OtherOwnerId.ToString("D"));
     }
 
+    // ---------------------------------------------------
+    // Research project resource paths
+    // ---------------------------------------------------
+
     public static string ProjectPath(
         Guid id)
     {
         return $"{ProjectsPath}/{id:D}";
     }
 
+    // ---------------------------------------------------
+    // Genuine antiforgery token retrieval
+    // ---------------------------------------------------
+
     public static async Task<string> GetCsrfTokenAsync(
         HttpClient client)
     {
-        using var response = await client.GetAsync(
-            "/api/auth/csrf");
+        using var response =
+            await client.GetAsync(
+                "/api/auth/csrf");
 
         Assert.Equal(
             System.Net.HttpStatusCode.OK,
             response.StatusCode);
 
-        using var document = JsonDocument.Parse(
-            await response.Content.ReadAsStringAsync());
+        using var document =
+            JsonDocument.Parse(
+                await response.Content
+                    .ReadAsStringAsync());
 
-        var token = document.RootElement
-            .GetProperty("csrfToken")
-            .GetString();
+        var token =
+            document.RootElement
+                .GetProperty("csrfToken")
+                .GetString();
 
         Assert.False(
             string.IsNullOrWhiteSpace(token));
 
         return token!;
     }
+
+    // ---------------------------------------------------
+    // HTTP request helper
+    // ---------------------------------------------------
 
     public static async Task<HttpResponseMessage>
         SendAsync(
@@ -369,14 +440,17 @@ internal sealed class M03ResearchHttpFixture
             string? csrfToken = null)
     {
         using var request =
-            new HttpRequestMessage(method, path);
+            new HttpRequestMessage(
+                method,
+                path);
 
         if (json is not null)
         {
-            request.Content = new StringContent(
-                json,
-                Encoding.UTF8,
-                "application/json");
+            request.Content =
+                new StringContent(
+                    json,
+                    Encoding.UTF8,
+                    "application/json");
         }
 
         if (csrfToken is not null)
@@ -388,6 +462,10 @@ internal sealed class M03ResearchHttpFixture
 
         return await client.SendAsync(request);
     }
+
+    // ---------------------------------------------------
+    // Transactional fixture cleanup
+    // ---------------------------------------------------
 
     public async ValueTask DisposeAsync()
     {
@@ -407,43 +485,52 @@ internal sealed class M03ResearchHttpFixture
             await using var transaction =
                 await database.Database
                     .BeginTransactionAsync();
-            // Remove project-owned configuration and dataset
-// references before deleting their parent projects.
-//
-// Cleanup remains restricted to this fixture's
-// two randomly generated owner identifiers.
 
-        await database.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            DELETE FROM run_configurations
-            WHERE project_id IN (
-                SELECT id
-                FROM research_projects
-                WHERE owner_user_id IN ({OwnerId}, {OtherOwnerId})
-            )
-            """);
-
-        await database.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-            DELETE FROM dataset_attachments
-            WHERE project_id IN (
-                SELECT id
-                FROM research_projects
-                WHERE owner_user_id IN ({OwnerId}, {OtherOwnerId})
-            )
-            """);
-
-            // Blueprint projects now contain immutable
-            // source archives and workspace revisions.
-            //
-            // Cleanup is restricted to this fixture's
-            // two randomly generated owner IDs.
+            // Cleanup remains restricted to this
+            // fixture's two randomly generated owner IDs.
             //
             // Restrictive foreign keys require cleanup
             // in the correct dependency order.
 
-            // Step 1:
-            // Clear current revision pointers.
+            // -------------------------------------------
+            // Step 1: Remove run configurations.
+            // -------------------------------------------
+
+            await database.Database
+                .ExecuteSqlInterpolatedAsync(
+                    $"""
+                    DELETE FROM run_configurations
+                    WHERE project_id IN (
+                        SELECT id
+                        FROM research_projects
+                        WHERE owner_user_id IN (
+                            {OwnerId},
+                            {OtherOwnerId}
+                        )
+                    )
+                    """);
+
+            // -------------------------------------------
+            // Step 2: Remove dataset attachments.
+            // -------------------------------------------
+
+            await database.Database
+                .ExecuteSqlInterpolatedAsync(
+                    $"""
+                    DELETE FROM dataset_attachments
+                    WHERE project_id IN (
+                        SELECT id
+                        FROM research_projects
+                        WHERE owner_user_id IN (
+                            {OwnerId},
+                            {OtherOwnerId}
+                        )
+                    )
+                    """);
+
+            // -------------------------------------------
+            // Step 3: Clear current revision pointers.
+            // -------------------------------------------
 
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
@@ -455,8 +542,9 @@ internal sealed class M03ResearchHttpFixture
                        OR owner_user_id = {OtherOwnerId}
                     """);
 
-            // Step 2:
-            // Delete workspace revisions.
+            // -------------------------------------------
+            // Step 4: Delete workspace revisions.
+            // -------------------------------------------
 
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
@@ -470,8 +558,9 @@ internal sealed class M03ResearchHttpFixture
                     )
                     """);
 
-            // Step 3:
-            // Delete immutable source archives.
+            // -------------------------------------------
+            // Step 5: Delete immutable source archives.
+            // -------------------------------------------
 
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
@@ -485,9 +574,11 @@ internal sealed class M03ResearchHttpFixture
                     )
                     """);
 
-            // Step 4:
-            // Delete research projects, including
-            // projects that were soft-deleted.
+            // -------------------------------------------
+            // Step 6: Delete research projects.
+            //
+            // Includes soft-deleted projects.
+            // -------------------------------------------
 
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
@@ -497,8 +588,9 @@ internal sealed class M03ResearchHttpFixture
                        OR owner_user_id = {OtherOwnerId}
                     """);
 
-            // Step 5:
-            // Delete the fixture's test users.
+            // -------------------------------------------
+            // Step 7: Delete fixture-owned test users.
+            // -------------------------------------------
 
             await database.Database
                 .ExecuteSqlInterpolatedAsync(
@@ -508,10 +600,14 @@ internal sealed class M03ResearchHttpFixture
                        OR id = {OtherOwnerId}
                     """);
 
-            // Step 6:
-            // Commit the complete cleanup transaction.
+            // -------------------------------------------
+            // Step 8: Commit the cleanup transaction.
+            // -------------------------------------------
 
             await transaction.CommitAsync();
+
+            // Independently verify that the fixture's
+            // projects and users have been removed.
 
             Assert.False(
                 await database.ResearchProjects
