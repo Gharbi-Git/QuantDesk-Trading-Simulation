@@ -1758,3 +1758,90 @@ sandbox staging require separate validation.
 The archive reader and writer are ready for
 transactional workspace service integration
 after successful acceptance testing.
+## Phase 4.6A - Workspace application contracts
+
+IResearchWorkspaceService defines owner-scoped
+workspace loading and saving operations.
+
+Workspace application contracts remain separate
+from public HTTP serialization contracts.
+
+SaveResearchWorkspaceRequest contains:
+
+- ExpectedRevisionId.
+- A validated WorkspaceSnapshot.
+
+A null expected revision represents an initial
+save against a project without a current revision.
+
+An empty GUID is invalid.
+
+ResearchWorkspaceRevisionSnapshot exposes
+immutable revision and source archive metadata.
+
+ResearchWorkspaceSnapshot combines project
+metadata, logical workspace contents and
+the current revision when one exists.
+
+A project without a saved revision exposes
+an empty workspace and null revision metadata.
+
+A saved empty workspace retains its revision
+and manifest-only source archive.
+
+Workspace contracts reject inconsistent
+project and revision associations.
+
+Deleted projects cannot expose active
+workspace snapshots.
+
+ResearchWorkspaceSaveReceipt returns project
+and revision metadata without repeating
+the entire source workspace.
+
+The receipt distinguishes newly created
+revisions from unchanged workspace saves.
+
+The proposed save policy preserves the current
+revision when the logical workspace is unchanged.
+
+Expected revision validation must occur
+before unchanged-workspace detection.
+
+Logical workspace equality must consider
+stable node identifiers, parent relationships,
+names, kinds and exact source content.
+
+Compressed archive equality alone is
+insufficient for cross-runtime logical equality.
+
+Workspace save outcomes include:
+
+- Success.
+- InvalidInput.
+- NotFound.
+- RevisionConflict.
+- VersionConflict.
+- ArchiveLimitExceeded.
+
+Failure results expose no save receipt.
+
+Unexpected infrastructure failures,
+stored archive corruption and cancellation
+remain exceptional outcomes.
+
+Ownership is provided through the trusted
+internal authenticated user identifier.
+
+Project aggregate version and workspace
+revision identity remain distinct concepts.
+
+Nineteen unit test cases validate the
+workspace application contracts.
+
+No database migration or HTTP endpoint
+is introduced in this checkpoint.
+
+Owner-scoped loading, transactional saving,
+revision history and template materialization
+remain subsequent implementation requirements.
