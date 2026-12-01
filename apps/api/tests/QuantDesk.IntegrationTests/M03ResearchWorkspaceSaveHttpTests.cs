@@ -730,8 +730,6 @@ public sealed class M03ResearchWorkspaceSaveHttpTests
             await CreateProjectAsync(
                 owner,
                 "Protected Save");
-
-        
         var claim = identityKind switch
         {
             "valid" =>
