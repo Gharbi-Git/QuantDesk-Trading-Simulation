@@ -283,3 +283,104 @@ IResearchRunConfigurationService in Phase 4.7C.
 
 No REST endpoints, database migrations or
 external dependencies are introduced.
+## 11. Phase 4.7C.1 - Transactional configuration creation
+
+ResearchRunConfigurationWriter implements persistent
+run configuration creation.
+
+Creation requires:
+
+- An active research project owned by the requester.
+- A valid expected workspace revision identifier.
+- An existing Python entry-point node.
+- A valid configuration name.
+- A supported execution mode.
+- Valid optional profile identifiers.
+- Valid structured execution parameters.
+
+The writer owns a PostgreSQL ReadCommitted transaction.
+
+The parent research project is locked using
+SELECT FOR NO KEY UPDATE.
+
+The locking query is parameterized and scoped
+to the project identifier, owner identifier
+and active project state.
+
+The project lock is acquired before workspace
+revision validation and configuration collection
+inspection.
+
+Configuration mutations must follow the same
+project-first locking policy.
+
+The injected workspace service shares the
+writer's scoped database context.
+
+The current workspace is resolved within
+the mutation transaction.
+
+Configuration creation requires the expected
+revision to match the current saved revision.
+
+The existing domain entity owns configuration
+name normalization and detailed validation.
+
+Configuration names must be unique within
+their research project.
+
+The existing database unique index remains
+the final name uniqueness safeguard.
+
+A project may contain at most 50 configurations.
+
+The collection count is validated while
+holding the parent project lock.
+
+Multiple configurations may reference
+the same Python entry-point identifier.
+
+All five execution modes may be persisted.
+
+Optional profile identifiers remain descriptive
+until the runtime profile registries exist.
+
+Omitted execution parameters default to
+the existing domain representation.
+
+Configuration creation does not modify:
+
+- Project concurrency version.
+- Current workspace revision.
+- Source archives.
+- Workspace revision history.
+- Dataset attachments.
+- Blueprint provenance.
+
+Configuration timestamps are aligned with
+PostgreSQL microsecond precision.
+
+Uncommitted operations are rolled back
+through transaction disposal.
+
+Unexpected persistence exceptions propagate.
+
+Candidate configuration entities are detached
+after successful and unsuccessful commands.
+
+Mutation operations reject nested transactions,
+ambient transactions and unrelated pending changes.
+
+Thirteen integration test cases validate creation,
+execution modes, ownership, stale revisions,
+domain validation, entry-point availability,
+name uniqueness, capacity and transaction rollback.
+
+Concurrent enforcement of collection limits and
+cross-operation lock ordering will be validated
+in Phase 4.7D.
+
+Update and deletion follow in Phase 4.7C.2.
+
+No REST endpoint, database migration or
+external dependency is introduced.
