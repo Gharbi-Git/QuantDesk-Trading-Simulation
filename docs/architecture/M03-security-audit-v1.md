@@ -203,3 +203,44 @@ transport validation remains pending.
 
 No database migration or external dependency
 is introduced.
+
+## 6. Phase 4.9B.1 - Workspace input security
+
+Ten authenticated HTTP regression cases
+validate rejection of invalid workspace
+structures before persistent source changes.
+
+Covered scenarios include:
+
+- Parent-directory traversal.
+- Embedded path separators.
+- Windows path separators.
+- Absolute paths.
+- Duplicate node identifiers.
+- Duplicate sibling names.
+- Missing parent nodes.
+- Files used as parent nodes.
+- Self-referential hierarchy cycles.
+- Multi-node hierarchy cycles.
+
+Rejected requests preserve:
+
+- Project metadata and version.
+- Current workspace revision pointer.
+- Original workspace source.
+- Existing source archive integrity.
+- Workspace revision and archive counts.
+
+Independent PostgreSQL verification checks
+that rejected saves do not leave orphan
+source archives or workspace revisions.
+
+Archive decoding and decompression security
+remain subject to subsequent source review.
+
+Workspace validation does not establish
+that user-provided Python code is safe
+to execute.
+
+Execution isolation remains a separate
+security boundary.
