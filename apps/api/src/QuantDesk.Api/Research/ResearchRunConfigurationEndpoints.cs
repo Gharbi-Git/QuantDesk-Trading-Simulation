@@ -335,8 +335,9 @@ public static class ResearchRunConfigurationEndpoints
             return Results.Unauthorized();
         }
 
-        if (!await antiforgery.IsRequestValidAsync(
-                context))
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+    context,
+    antiforgery))
         {
             return InvalidCsrf();
         }
@@ -417,8 +418,9 @@ public static class ResearchRunConfigurationEndpoints
                 "The request must use a JSON content type.");
         }
 
-        if (!await antiforgery.IsRequestValidAsync(
-                context))
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+    context,
+    antiforgery))
         {
             return InvalidCsrf();
         }

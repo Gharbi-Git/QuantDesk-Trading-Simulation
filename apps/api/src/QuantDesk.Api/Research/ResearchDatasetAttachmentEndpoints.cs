@@ -164,11 +164,12 @@ public static class ResearchDatasetAttachmentEndpoints
                 "The request must use a JSON content type.");
         }
 
-        if (!await antiforgery.IsRequestValidAsync(
-                context))
-        {
-            return InvalidCsrf();
-        }
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+        context,
+        antiforgery))
+{
+    return InvalidCsrf();
+}
 
         if (projectId == Guid.Empty)
         {
@@ -242,11 +243,12 @@ public static class ResearchDatasetAttachmentEndpoints
             return Results.Unauthorized();
         }
 
-        if (!await antiforgery.IsRequestValidAsync(
-                context))
-        {
-            return InvalidCsrf();
-        }
+       if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+        context,
+        antiforgery))
+{
+    return InvalidCsrf();
+}
 
         if (projectId == Guid.Empty)
         {

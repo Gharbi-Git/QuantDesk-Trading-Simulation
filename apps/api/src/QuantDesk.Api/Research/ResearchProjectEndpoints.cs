@@ -120,7 +120,9 @@ public static class ResearchProjectEndpoints
             return Results.Unauthorized();
         }
 
-        if (!await antiforgery.IsRequestValidAsync(context))
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+    context,
+    antiforgery))
         {
             return InvalidCsrf();
         }
@@ -177,7 +179,9 @@ public static class ResearchProjectEndpoints
             return Results.Unauthorized();
         }
 
-        if (!await antiforgery.IsRequestValidAsync(context))
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+    context,
+    antiforgery))
         {
             return InvalidCsrf();
         }
@@ -231,7 +235,9 @@ public static class ResearchProjectEndpoints
             return Results.Unauthorized();
         }
 
-        if (!await antiforgery.IsRequestValidAsync(context))
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+    context,
+    antiforgery))
         {
             return InvalidCsrf();
         }

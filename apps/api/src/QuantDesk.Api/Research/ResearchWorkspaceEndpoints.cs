@@ -91,7 +91,9 @@ public static class ResearchWorkspaceEndpoints
                 "A JSON workspace request is required.");
         }
 
-        if (!await antiforgery.IsRequestValidAsync(context))
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(
+    context,
+    antiforgery))
         {
             return Error(
                 StatusCodes.Status400BadRequest,
