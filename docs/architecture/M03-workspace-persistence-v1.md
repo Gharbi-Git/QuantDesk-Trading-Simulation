@@ -2237,3 +2237,61 @@ transaction scheduling outcomes.
 
 No production synchronization mechanism,
 database migration or dependency is introduced.
+## Phase 4.6G.2 - Concurrent workspace and metadata mutations
+
+Concurrent workspace saves and project metadata
+mutations are validated against PostgreSQL.
+
+Four deterministic concurrency scenarios are tested:
+
+- Rename commits before workspace save.
+- Workspace save commits before rename.
+- Soft deletion commits before workspace save.
+- Workspace save commits before soft deletion.
+
+A test-only SaveChangesInterceptor pauses the first
+operation before its initial persistence call.
+
+The competing operation commits before the
+paused operation is released.
+
+Independent database contexts prevent shared
+EF Core tracking state between operations.
+
+The existing project concurrency version
+protects both metadata and workspace mutations.
+
+A stale operation cannot silently overwrite
+a newer project version.
+
+When a metadata mutation wins, the workspace
+save returns a version conflict and rolls back
+its candidate source archive and revision.
+
+When a workspace save wins, the stale metadata
+mutation returns a version conflict.
+
+Exactly one competing operation advances
+the project concurrency version.
+
+Independent verification confirms:
+
+- Correct project name.
+- Correct deletion status.
+- Correct current revision pointer.
+- Exact committed source contents.
+- Immutable original workspace revision.
+- Valid source archive integrity.
+- Absence of unreferenced archives.
+- Unchanged blueprint provenance.
+
+Soft deletion preserves persisted research
+history while removing owner access to it.
+
+Synchronization uses bounded asynchronous
+waiting and guaranteed gate release.
+
+Four integration test cases are introduced.
+
+No production locking mechanism, database
+migration or external dependency is introduced.
