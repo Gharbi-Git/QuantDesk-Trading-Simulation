@@ -1377,3 +1377,18 @@ Project creation currently persists metadata only.
 HTTP authorization, CSRF enforcement, JSON binding
 and dependency injection are subject to
 Phase 4.4D integration testing.
+### Request binding error handling
+
+RouteHandlerOptions.ThrowOnBadRequest is explicitly
+disabled to ensure consistent client error responses
+for invalid minimal API request binding.
+
+Malformed JSON and invalid parameter types return
+HTTP 400 instead of entering the global exception
+handler as unexpected server failures.
+
+Production authentication, authorization,
+antiforgery and exception handling remain active.
+
+Framework-generated binding errors are not required
+to use the research-specific error envelope.

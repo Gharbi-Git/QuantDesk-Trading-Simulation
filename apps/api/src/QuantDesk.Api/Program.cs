@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.AspNetCore.Routing;
 using QuantDesk.Api.Research;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
@@ -28,6 +29,15 @@ using QuantDesk.Modules.Administration.Domain.Entities;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
+// Return HTTP client errors for invalid endpoint
+// parameters and malformed JSON consistently
+// across development and production environments.
+
+builder.Services.Configure<RouteHandlerOptions>(
+    options =>
+    {
+        options.ThrowOnBadRequest = false;
+    });
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<
     IUserIdProvider,
