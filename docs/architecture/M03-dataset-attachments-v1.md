@@ -1057,3 +1057,212 @@ and final acceptance follow in Phase 4.8F.
 
 No database migration or external
 dependency is introduced.
+
+## 20. Phase 4.8F - HTTP validation and final acceptance
+
+The complete Dataset Attachment REST API is
+validated through authenticated HTTP integration
+tests using the production application services
+and PostgreSQL persistence.
+
+### Authentication and authorization
+
+All four routes require an authenticated,
+eligible PLAYER identity.
+
+Anonymous requests and invalid internal
+owner identifiers are rejected.
+
+Administrative roles remain subject to
+the existing effective-role policy.
+
+### Ownership and isolation
+
+Attachment operations require an active
+research project owned by the requester.
+
+Attachment identifiers cannot bypass
+project ownership or project scope.
+
+Empty resource identifiers are rejected.
+
+Soft-deleted projects reject subsequent
+attachment reads and mutations.
+
+Previously committed attachment references
+remain persisted following project soft deletion.
+
+### CSRF protection
+
+Creation and removal reject missing,
+invalid and foreign antiforgery tokens.
+
+Rejected requests preserve committed state.
+
+### Request validation
+
+Malformed JSON, duplicate properties,
+unexpected properties, invalid format values
+and invalid domain references are rejected.
+
+Invalid requests do not reach the dataset
+authorization resolver.
+
+Client-supplied authorization flags,
+storage paths and download URLs are rejected.
+
+### Transport security
+
+Creation requires a JSON content type.
+
+The 4 KiB request body limit is validated
+using known-length and unknown-length content.
+
+Valid requests exactly at the configured
+limit are accepted.
+
+Requests exceeding the limit are rejected.
+
+### Dataset authorization
+
+Authorization is scoped to the requesting
+owner, project, dataset identity, exact
+dataset version and representation format.
+
+Unauthorized dataset scopes return the
+same DATASET_UNAVAILABLE error representation.
+
+A client cannot silently substitute
+another version or format.
+
+Only explicitly authorized references
+can be persisted.
+
+### Collection invariants
+
+The 32-attachment project capacity is
+validated through the production REST API.
+
+Aliases remain unique across dataset formats.
+
+Removal releases collection capacity.
+
+New attachments receive new identifiers,
+including when reusing a removed alias.
+
+Delayed deletion requests cannot remove
+replacement attachments.
+
+### Final Research Studio acceptance
+
+The acceptance workflow combines:
+
+- Versioned research blueprint creation.
+- Persistent run configuration creation.
+- Authorized CSV and Parquet attachments.
+- Workspace source modification.
+- Entry-point availability resolution.
+- Dataset authorization revocation.
+- Dataset attachment removal.
+- Historical workspace restoration.
+
+Removing a Python entry point makes
+the corresponding run configuration
+unavailable without deleting it.
+
+Dataset attachments remain unchanged
+when a workspace revision is created.
+
+Removing a dataset attachment does not
+modify workspace source or configurations.
+
+Restoring historical source recovers
+the original Python entry point.
+
+Historical restoration does not resurrect
+previously removed dataset attachments.
+
+Run configuration identities, parameters,
+versions and timestamps remain unchanged.
+
+Retained dataset references preserve
+their exact identities and versions.
+
+Independent PostgreSQL verification confirms
+the expected project version, revision pointer,
+source archive integrity, configuration
+identity and attachment persistence.
+
+### Validation
+
+Fifteen additional HTTP integration test
+cases validate the selected security,
+transport, authorization and acceptance
+scenarios.
+
+The shared HTTP fixture removes remaining
+fixture-owned configurations and attachments
+during transactional cleanup.
+
+## 21. Phase 4.8 completion
+
+Dataset Attachment Management is complete
+at the application and REST persistence layers.
+
+Implemented capabilities:
+
+- Dataset attachment application contracts.
+- Trusted dataset authorization abstraction.
+- Exact authorization scope verification.
+- Fail-closed default resolver.
+- Consistent owner-scoped reads.
+- Transactional authorized creation.
+- Transactional attachment removal.
+- Immutable attachment identities.
+- Project-scoped alias uniqueness.
+- Maximum 32 attachments per project.
+- Shared PostgreSQL project synchronization.
+- Strict HTTP request contracts.
+- Metadata-only response contracts.
+- Authenticated REST endpoints.
+- CSRF protection.
+- Bounded request body reading.
+- Standardized HTTP errors.
+- Concurrent mutation validation.
+- Complete Research Studio acceptance.
+
+Phase 4.8 introduces:
+
+- 32 application contract unit test cases.
+- 78 integration-project test cases.
+
+The integration-project cases include
+16 HTTP contract tests that do not
+require a running PostgreSQL database.
+
+Dataset Attachment Management remains
+independent of workspace source persistence
+and run configuration persistence.
+
+Production attachment creation remains
+fail-closed until a trusted M01 Market Data
+authorization adapter is registered.
+
+The following capabilities remain pending:
+
+- Centralized market data ingestion.
+- Dataset catalog and discovery.
+- Immutable dataset generation and storage.
+- Real dataset access authorization.
+- Dataset download endpoints.
+- Execution-time dataset reauthorization.
+- Dataset integrity verification.
+- Read-only sandbox dataset materialization.
+- Research Studio frontend integration.
+
+Deployment-level HTTP transport testing
+and final security review remain pending.
+
+Phase 4.9 performs the complete M03
+persistence security and architecture audit
+before final integration and pull request.
