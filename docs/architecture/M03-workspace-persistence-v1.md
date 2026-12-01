@@ -1472,3 +1472,83 @@ reconstruction remain subsequent checkpoints.
 
 The writer is not yet connected to production
 project creation or workspace save endpoints.
+## Phase 4.5B - Source archive reader
+
+ISourceArchiveReader defines the application
+abstraction for workspace reconstruction.
+
+ZipSourceArchiveReader implements logical
+workspace archive decoding.
+
+The reader consumes a SourceArchive entity
+rather than an external ZIP upload or path.
+
+Archive metadata and SHA-256 integrity
+are verified before ZIP reconstruction.
+
+The ZIP entry count and declared expanded
+size must match the stored archive metadata.
+
+Duplicate entry names are rejected.
+
+Nonzero ZIP external attributes are rejected
+under the current internal archive profile.
+
+Exactly one manifest.json entry is required.
+
+Manifest parsing rejects unknown, duplicate
+and missing JSON properties.
+
+Only format version 1.0 is supported.
+
+The manifest must contain valid file
+and folder node declarations.
+
+A workspace skeleton is reconstructed
+before source file contents are decoded.
+
+The skeleton reuses existing workspace
+domain rules for node identifiers,
+relationships, names and path validation.
+
+Expected ZIP paths are derived exclusively
+from the validated workspace tree.
+
+Missing and undeclared ZIP entries are rejected.
+
+Directory entries must contain no source bytes.
+
+ZIP entry reads are bounded by the applicable
+manifest and source file limits.
+
+Declared entry lengths are checked against
+the observed decompressed content.
+
+Source files are decoded using strict UTF-8.
+
+Stable node identifiers, Unicode content,
+line endings, empty folders and empty files
+are preserved.
+
+The reconstructed workspace is validated
+again through WorkspaceSnapshot.Create.
+
+Archive validation failures use
+InvalidDataException.
+
+The reader performs no filesystem extraction,
+database writes or execution.
+
+Seventeen new unit test cases cover workspace
+reconstruction and malformed logical archives.
+
+Same-runtime read/write archive reproducibility
+is covered by a round-trip test.
+
+Lower-level ZIP structural validation,
+independent CRC verification, adversarial
+resource boundaries and cross-platform
+compatibility remain subsequent requirements.
+
+The archive reader and writer are not yet
+connected to workspace HTTP endpoints.
