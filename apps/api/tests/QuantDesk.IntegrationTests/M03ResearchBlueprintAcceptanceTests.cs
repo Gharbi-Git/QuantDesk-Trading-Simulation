@@ -852,9 +852,9 @@ public sealed class M03ResearchBlueprintAcceptanceTests
             13,
             original!.Workspace.Nodes.Count);
 
-        Assert.False(
-            original.Workspace.Nodes.Any(node =>
-                node.Id == newFile.Id));
+        Assert.DoesNotContain(
+            original.Workspace.Nodes,
+            node => node.Id == newFile.Id);
 
         AssertSameWorkspace(
             initial.Workspace,

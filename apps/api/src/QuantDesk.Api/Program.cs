@@ -105,6 +105,9 @@ builder.Services.AddSingleton<
 builder.Services.AddScoped<
     IResearchBlueprintProjectCreationService,
     ResearchBlueprintProjectCreationService>();
+builder.Services.AddScoped<
+    IResearchWorkspaceService,
+    ResearchWorkspaceService>();
 
 // -------------------------------------------------------
 // Keycloak configuration
@@ -842,6 +845,7 @@ app.MapIdentityAdministration();
 // M03 - Research Studio.
 app.MapResearchProjectEndpoints();
 app.MapResearchBlueprintEndpoints();
+app.MapResearchWorkspaceEndpoints();
 
 app.Run();
 
