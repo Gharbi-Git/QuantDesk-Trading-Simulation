@@ -532,3 +532,121 @@ in Phase 4.7D.
 
 No database migration or external dependency
 is introduced.
+## 14. Phase 4.7D.2 - Cross-operation concurrency
+
+Run configuration mutations are validated against
+concurrent workspace saves and project deletions.
+
+Eight integration test cases cover:
+
+- Configuration creation versus workspace save.
+- Configuration update versus workspace save.
+- Configuration creation versus project deletion.
+- Configuration update versus project deletion.
+
+Each operation pair is tested in both
+controlled commit orderings.
+
+### Configuration-first ordering
+
+The configuration mutation acquires the parent
+project lock before its initial persistence call.
+
+A test-only interceptor pauses the configuration
+transaction while the project lock is held.
+
+The competing workspace save or project deletion
+is started using an independent database context.
+
+A third PostgreSQL connection observes the actual
+blocking relationship using pg_blocking_pids.
+
+The configuration transaction is released only
+after PostgreSQL reports the expected lock wait.
+
+The configuration mutation commits first.
+
+The competing project operation subsequently
+continues and commits.
+
+A workspace save may remove a previously valid
+Python entry point.
+
+The persisted configuration remains intact.
+
+Its entry-point availability is recalculated
+against the newly committed workspace revision.
+
+Project deletion preserves configuration records
+while removing owner access to the deleted project.
+
+### Project-first ordering
+
+The configuration mutation pauses immediately
+before acquiring its parent project lock.
+
+The competing workspace save or project deletion
+commits before the configuration mutation resumes.
+
+If a workspace save wins, configuration creation
+or update returns WorkspaceRevisionConflict.
+
+If project deletion wins, configuration creation
+or update returns ProjectNotFound.
+
+Rejected configuration creations leave no records.
+
+Rejected configuration updates preserve the
+previous committed configuration metadata.
+
+### Persistence invariants
+
+Independent verification contexts confirm:
+
+- Correct project concurrency version.
+- Correct project deletion status.
+- Correct current workspace revision.
+- Contiguous historical revision numbering.
+- Valid source archive integrity.
+- Absence of unreferenced source archives.
+- Preservation of original Python source.
+- Correct configuration metadata and version.
+- Correct resolved entry-point availability.
+- Unchanged blueprint provenance.
+- Unchanged dataset attachment state.
+
+All synchronization waits are bounded.
+
+Paused operations are released through finally
+blocks before database context disposal.
+
+Thirteen dedicated configuration concurrency
+integration tests now cover the selected
+configuration and cross-operation races.
+
+No new production synchronization mechanism,
+database migration or external dependency
+is introduced.
+
+## 15. Phase 4.7D - Concurrency validation completion
+
+The Run Configuration application service
+has completed the selected concurrency
+validation scenarios.
+
+Validated invariants include:
+
+- Project-scoped normalized name uniqueness.
+- Maximum 50 configurations per project.
+- Configuration optimistic concurrency.
+- Independent progress across different projects.
+- Workspace revision consistency.
+- Project soft deletion protection.
+- Transactional lock coordination.
+- Preservation of immutable workspace history.
+
+The next checkpoint introduces authenticated
+Run Configuration REST endpoints.
+
+Runtime execution and profile authorization
+remain subsequent implementation phases.
