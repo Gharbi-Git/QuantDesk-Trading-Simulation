@@ -395,3 +395,45 @@ Existing capacity, concurrency and archive
 regression tests validate the refactoring.
 
 No external dependency or migration is introduced.
+
+## 11. Phase 4.9E - Architecture enforcement
+
+Five M03-specific architecture tests were added.
+
+The architecture suite inspects compiled
+StrategyRegistry types and IL metadata references.
+
+The enforced dependency policies are:
+
+- Domain cannot depend on Application,
+  Infrastructure or API implementations.
+- Application cannot depend on Infrastructure
+  or API implementations.
+- Domain and Application cannot directly
+  depend on persistence or ASP.NET frameworks.
+- Infrastructure cannot depend on the API.
+- Cross-module dependencies require an
+  explicitly approved integration boundary.
+
+The shared QuantDeskDbContext and Utilisateur
+identity mapping are permitted only inside
+the M03 persistence infrastructure.
+
+Dependency inspection covers type signatures,
+generic arguments, fields, properties, methods,
+constructors, local variables, exception handlers
+and supported IL metadata references.
+
+Compiler-generated nested types are included.
+
+A dedicated scanner regression test verifies
+signature and method-body dependency detection.
+
+Architecture checks are scoped to M03.
+
+No production dependency or architecture-testing
+NuGet package is introduced.
+
+The checks are not a complete security proof.
+Dynamic reflection, inlined constants and other
+runtime-only dependencies require separate review.

@@ -11,8 +11,6 @@ namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 public sealed partial class ResearchRunConfigurationWriter
 {
-  
-
     private readonly QuantDeskDbContext _context;
 
     private readonly IResearchWorkspaceService _workspaceService;
