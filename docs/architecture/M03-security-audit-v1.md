@@ -244,3 +244,109 @@ to execute.
 
 Execution isolation remains a separate
 security boundary.
+
+## 7. Phase 4.9B.2 - ZIP structure and manifest audit
+
+The existing source archive implementation
+was reviewed without introducing additional
+production modifications.
+
+Reviewed components:
+
+- SourceArchive.
+- ZipSourceArchiveWriter.
+- ZipSourceArchiveReader.
+- ZipSourceArchiveStructure.
+- WorkspaceLimits.
+
+The source archive entity provides immutable
+content ownership, defensive copying,
+SHA-256 integrity verification and
+aggregate metadata constraints.
+
+The structural validator enforces the
+restricted QuantDesk ZIP format.
+
+Unsupported ZIP features, inconsistent
+headers, overlapping records, hidden prefixes,
+duplicate entry names and filesystem-specific
+external attributes are rejected.
+
+The manifest parser requires exact,
+case-sensitive JSON properties.
+
+Duplicate, unknown and missing properties
+are rejected.
+
+Unsupported format versions and node kinds
+are rejected.
+
+The logical workspace hierarchy is validated
+before source reconstruction.
+
+The ZIP entry set must correspond exactly
+to the validated workspace manifest.
+
+Existing structural mutation tests provide
+regression coverage for malformed archives
+whose SHA-256 digests remain valid.
+
+No additional ZIP format or persistence
+changes are required.
+
+## 8. Phase 4.9B.3 - Bounded decompression audit
+
+The existing archive reader independently
+validates declared per-entry expanded sizes
+and aggregate expanded archive size.
+
+Actual decompression uses bounded buffers
+allocated from validated entry lengths.
+
+ReadExactly rejects insufficient expanded
+content.
+
+An additional byte read rejects expanded
+content exceeding the declared length.
+
+CRC32 is verified against the actual
+reconstructed entry content.
+
+Strict UTF-8 decoding prevents silent
+replacement of invalid source bytes.
+
+All workspace domain invariants are
+reapplied following reconstruction.
+
+Confirmed resource limits:
+
+- Maximum archive entries: 512.
+- Maximum workspace nodes: 511.
+- Maximum source file size: 2 MiB.
+- Maximum source content: 32 MiB.
+- Maximum compressed archive: 8 MiB.
+- Maximum expanded archive: 32 MiB.
+- Maximum aggregate compression ratio: 100:1.
+
+The expanded archive limit includes
+manifest bytes.
+
+The reader reconstructs logical workspace
+nodes without directly extracting archive
+entries onto the operating system filesystem.
+
+The existing archive architecture is retained.
+
+Remaining production-readiness considerations:
+
+- Concurrent archive processing memory usage.
+- Cross-platform archive compatibility.
+- Physical sandbox source materialization.
+- Execution isolation for untrusted Python code.
+
+Archive integrity and structural validation
+do not establish executable code safety
+or user authorization.
+
+No database migration, external dependency
+or production code modification is introduced.
