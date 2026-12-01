@@ -407,6 +407,31 @@ internal sealed class M03ResearchHttpFixture
             await using var transaction =
                 await database.Database
                     .BeginTransactionAsync();
+            // Remove project-owned configuration and dataset
+// references before deleting their parent projects.
+//
+// Cleanup remains restricted to this fixture's
+// two randomly generated owner identifiers.
+
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            DELETE FROM run_configurations
+            WHERE project_id IN (
+                SELECT id
+                FROM research_projects
+                WHERE owner_user_id IN ({OwnerId}, {OtherOwnerId})
+            )
+            """);
+
+        await database.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            DELETE FROM dataset_attachments
+            WHERE project_id IN (
+                SELECT id
+                FROM research_projects
+                WHERE owner_user_id IN ({OwnerId}, {OtherOwnerId})
+            )
+            """);
 
             // Blueprint projects now contain immutable
             // source archives and workspace revisions.

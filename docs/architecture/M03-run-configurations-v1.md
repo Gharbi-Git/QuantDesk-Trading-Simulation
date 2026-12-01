@@ -1013,3 +1013,131 @@ is introduced by this checkpoint.
 
 Final Run Configuration acceptance and
 architecture consolidation follow in Phase 4.7F.
+
+## 19. Phase 4.7F - Final acceptance
+
+Run configuration management is validated
+through complete research workspace lifecycles.
+
+Two end-to-end acceptance cases use:
+
+- Modular research blueprint.
+- Pipeline research blueprint.
+
+Each workflow creates a versioned research
+project through the production REST API.
+
+An initial configuration references the
+authoritative blueprint Python node identifier.
+
+The workspace is extended by moving and
+renaming the original Python entry point
+while preserving its identifier.
+
+A second Python file and configuration
+are introduced.
+
+Both configurations resolve against the
+current saved workspace revision.
+
+Restoring the original blueprint creates
+a new immutable workspace revision.
+
+The original configuration remains available.
+
+The second configuration becomes unavailable
+because its referenced node is absent.
+
+Restoring the extended workspace creates
+another immutable revision.
+
+Restoration of the second Python node
+automatically recovers its configuration
+entry-point availability.
+
+No configuration mutation is required.
+
+Configuration identities, execution modes,
+profile identifiers, structured parameters,
+versions and timestamps remain unchanged
+throughout the workspace lifecycle.
+
+Repeated identical restoration is a no-op.
+
+Historical source contents remain immutable,
+including Unicode and CRLF line endings.
+
+Independent PostgreSQL verification confirms:
+
+- Correct project version.
+- Correct current revision pointer.
+- Contiguous revision numbering.
+- Valid source archive integrity.
+- Absence of unreferenced archives.
+- Independent configuration lifecycles.
+- Preserved blueprint provenance.
+
+### Shared test fixture cleanup
+
+The shared M03 HTTP fixture now removes
+fixture-owned run configurations and dataset
+attachments before removing parent projects.
+
+Cleanup remains transactional and restricted
+to the fixture's randomly generated owner IDs.
+
+This prepares the integration infrastructure
+for dataset attachment management.
+
+## 20. Phase 4.7 completion
+
+The Run Configuration application and
+REST persistence layers are complete.
+
+Implemented capabilities:
+
+- Persistent configuration application contracts.
+- Owner-scoped configuration reads.
+- Consistent workspace revision resolution.
+- Transactional configuration creation.
+- Configuration updates and deletion.
+- Configuration optimistic concurrency.
+- Project-scoped normalized name uniqueness.
+- Maximum 50 configurations per project.
+- Stable Python entry-point references.
+- Derived entry-point availability.
+- Broken reference retention and repair.
+- Structured execution parameter persistence.
+- Strict HTTP request and response contracts.
+- Authenticated configuration REST endpoints.
+- CSRF protection.
+- Bounded request body reading.
+- Standardized HTTP failure responses.
+- PostgreSQL concurrency validation.
+- Historical restoration acceptance.
+
+Validation introduced during Phase 4.7:
+
+- 37 application contract unit test cases.
+- 92 integration-project test cases.
+
+The integration-project cases include
+HTTP contract tests that do not require
+a running database.
+
+Run configurations remain independent
+of workspace source archives.
+
+Configuration persistence does not imply
+execution eligibility or runtime availability.
+
+Execution profile authorization, immutable
+execution specifications, execution job
+persistence and Python sandbox integration
+remain subsequent implementation phases.
+
+Deployment-level HTTP transport validation
+and final security review remain pending.
+
+Dataset attachment management follows
+in Phase 4.8.
