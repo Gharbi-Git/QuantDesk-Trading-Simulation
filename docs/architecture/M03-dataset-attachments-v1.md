@@ -739,3 +739,154 @@ follows in Phase 4.8D.
 
 No REST endpoint, database migration or
 external dependency is introduced.
+
+## 17. Phase 4.8D - Concurrent attachment mutations
+
+Dataset attachment concurrency is validated
+against PostgreSQL using independent database
+contexts and controlled transaction orderings.
+
+### Synchronization infrastructure
+
+Test-only interceptors pause attachment
+mutations at two synchronization points:
+
+- Immediately before the project locking query.
+- Immediately before attachment persistence,
+  after acquiring the project lock.
+
+Independent PostgreSQL connections identify
+the participating database backend processes.
+
+An observer connection uses pg_blocking_pids
+to confirm actual database lock waits.
+
+All synchronization waits are bounded.
+
+Paused operations are released before their
+database contexts are disposed.
+
+### Concurrent attachment creation
+
+Two creation requests compete for the final
+available attachment collection slot.
+
+Exactly one creation succeeds.
+
+The losing request returns LimitExceeded.
+
+The committed collection never exceeds
+32 attachment records.
+
+Concurrent requests using the same alias
+cannot both succeed, including when their
+dataset formats differ.
+
+The losing request returns AliasConflict.
+
+### Concurrent attachment removal
+
+Two removal operations target the same
+immutable attachment identifier.
+
+The first removal succeeds.
+
+The second returns AttachmentNotFound.
+
+Unrelated attachment records remain unchanged.
+
+### Creation versus removal
+
+Creation and removal are tested against
+a full attachment collection.
+
+When removal commits first, the competing
+creation can consume the released capacity.
+
+When creation evaluates capacity first,
+it returns LimitExceeded.
+
+A subsequent successful removal allows
+a later creation retry to succeed.
+
+Both orderings preserve collection invariants.
+
+### Independent project synchronization
+
+An attachment mutation is paused while holding
+its parent research project lock.
+
+A competing attachment mutation belonging
+to another project completes independently.
+
+Synchronization remains project-scoped
+rather than application-global.
+
+### Concurrent project deletion
+
+Attachment creation and removal are tested
+against parent project soft deletion.
+
+Both controlled commit orderings are validated.
+
+When the attachment mutation commits first,
+project deletion subsequently succeeds.
+
+When project deletion commits first,
+the attachment mutation returns ProjectNotFound.
+
+Soft deletion preserves previously committed
+attachment records unless they were explicitly
+removed before project deletion.
+
+New owner-scoped reads reject deleted projects.
+
+### Shared Run Configuration synchronization
+
+Dataset attachment creation and run configuration
+creation use the same parent project row lock.
+
+A configuration creation request waits while
+an attachment creation owns the project lock.
+
+After the attachment commits, configuration
+creation continues and succeeds.
+
+Both records are independently persisted.
+
+Their collection limits and identities
+remain independent.
+
+### Persistence invariants
+
+Independent verification contexts confirm:
+
+- Correct committed attachment counts.
+- Unique project-scoped aliases.
+- Unique attachment identifiers.
+- Exact dataset identifiers and versions.
+- Correct project concurrency versions.
+- Correct project deletion state.
+- Preserved workspace revision pointers.
+- Preserved source archive integrity.
+- Preserved original Python source.
+- Independent configuration persistence.
+
+Completed operations release their transactions
+and detach attachment mutation entities.
+
+### Validation
+
+Eleven integration test cases cover the
+selected concurrent mutation scenarios.
+
+These tests validate the specified transaction
+orderings rather than proving the absence of
+every possible database concurrency failure.
+
+No production synchronization mechanism,
+database migration or external dependency
+is introduced.
+
+Authenticated Dataset Attachment REST
+contracts and endpoints follow in Phase 4.8E.
