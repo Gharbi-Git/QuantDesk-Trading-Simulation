@@ -878,3 +878,138 @@ validation follows in Phase 4.7E.3.
 
 No database migration or external dependency
 is introduced.
+
+## 18. Phase 4.7E.3 - Comprehensive HTTP validation
+
+The complete Run Configuration REST API is
+validated through the existing authenticated
+HTTP integration test infrastructure.
+
+Nineteen integration test cases exercise the
+selected successful and rejected HTTP scenarios.
+
+### Authentication and authorization
+
+All five configuration routes require an
+eligible authenticated PLAYER identity.
+
+Anonymous requests are rejected.
+
+ADMIN and SUPERUSER identities cannot access
+the player-only configuration resource.
+
+Combined administrative and player roles
+follow the existing effective-role policy.
+
+Missing, malformed and empty internal owner
+identifiers are rejected.
+
+### Ownership and project isolation
+
+Configuration access requires ownership of
+the parent active research project.
+
+Configuration identifiers cannot be reused
+to retrieve or mutate another project's records.
+
+Soft-deleted projects reject configuration
+reads, creations, updates and deletions.
+
+Persisted configuration records survive
+parent project soft deletion.
+
+### CSRF protection
+
+POST, PUT and DELETE reject missing and
+invalid CSRF tokens.
+
+Rejected CSRF requests preserve committed
+configuration and workspace state.
+
+### Strict JSON validation
+
+Invalid request bodies are rejected,
+including malformed JSON, incorrect property
+types, unknown properties, duplicate properties
+and unsupported execution-mode representations.
+
+Invalid nested execution parameters are
+rejected by the existing validation pipeline.
+
+### Transport limits
+
+POST and PUT require a JSON content type.
+
+The 256 KiB request transport limit is validated
+using known-length and unknown-length HTTP content.
+
+A valid request exactly at the configured limit
+is accepted.
+
+Requests exceeding the limit by one byte
+are rejected.
+
+The separate domain execution parameter
+constraints remain unchanged.
+
+### Concurrency and collection rules
+
+Stable HTTP error codes are verified for:
+
+- Duplicate normalized configuration names.
+- Stale configuration versions.
+- Stale workspace revisions.
+- Configuration collection capacity.
+
+Identical updates preserve configuration
+versions and modification timestamps.
+
+Deletion requires one valid non-negative
+expectedVersion query parameter.
+
+Missing and malformed deletion versions
+are rejected.
+
+The 50-configuration collection limit is
+validated through the production HTTP endpoints.
+
+Deleting a configuration releases capacity
+and allows its name to be reused.
+
+### Entry-point lifecycle
+
+Missing and non-Python entry points
+return HTTP 422.
+
+Workspace revisions may invalidate an
+existing configuration without deleting it.
+
+Configuration detail responses expose
+the resulting entry-point availability.
+
+An existing broken reference may be retained
+while editing other configuration metadata.
+
+Changing to a valid Python node repairs
+the broken entry-point reference.
+
+Stale workspace revision identifiers
+cannot authorize configuration mutations.
+
+### Persistence guarantees
+
+Rejected HTTP mutations preserve committed
+configuration state.
+
+Configuration mutations do not create
+workspace revisions or source archives.
+
+The test database is cleaned using
+fixture-owned project and configuration records.
+
+No production code modification,
+database migration or external dependency
+is introduced by this checkpoint.
+
+Final Run Configuration acceptance and
+architecture consolidation follow in Phase 4.7F.
