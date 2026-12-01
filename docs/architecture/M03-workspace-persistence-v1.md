@@ -1552,3 +1552,79 @@ compatibility remain subsequent requirements.
 
 The archive reader and writer are not yet
 connected to workspace HTTP endpoints.
+## Phase 4.5C.1 - ZIP binary structure and CRC integrity
+
+ZipSourceArchiveStructure implements independent
+binary validation of the internal QuantDesk ZIP
+archive profile.
+
+Binary validation occurs before constructing the
+System.IO.Compression.ZipArchive reader.
+
+QuantDesk supports stored and Deflate entries.
+
+UTF-8 filenames are supported.
+
+Unflagged filenames must contain only ASCII.
+
+The internal archive profile rejects:
+
+- ZIP64 structures.
+- Multi-volume archives.
+- Encryption.
+- Data descriptors.
+- Unsupported compression methods.
+- Extra header fields.
+- Entry and archive comments.
+- Nonzero external attributes.
+- Invalid UTF-8 filenames.
+- Duplicate entry names.
+- Overlapping local records.
+- Unexpected prefixes, gaps and trailing bytes.
+- Inconsistent local and central header fields.
+
+The end-of-central-directory record must occupy
+the final 22 bytes of the archive.
+
+Central directory records must be bounded and
+consistent with the stored entry count.
+
+Local records must be contiguous and follow
+central directory ordering.
+
+Local and central filenames, extraction versions,
+flags, methods, timestamps, sizes and CRC fields
+must agree.
+
+Every decompressed entry is independently
+verified against its CRC32 checksum.
+
+CRC32 is calculated using the standard reflected
+CRC32 polynomial 0xEDB88320.
+
+CRC verification applies to manifest entries,
+source files and empty directories.
+
+SHA-256 verification remains mandatory and
+serves a separate archive integrity purpose.
+
+Twenty-two new unit test cases cover structural
+validation and binary corruption rejection.
+
+Malformed archive tests recompute SHA-256 to
+ensure rejection does not depend solely on
+the archive digest.
+
+The archive codec remains an internal storage
+format rather than a general-purpose ZIP importer.
+
+Adversarial workspace paths, resource boundaries,
+cross-platform compatibility and complete
+worker-side staging validation remain subsequent
+acceptance requirements.
+
+The validator does not extract files, access
+PostgreSQL or execute user source code.
+
+No database migration or external dependency
+is introduced.

@@ -48,6 +48,9 @@ public sealed class ZipSourceArchiveReader
             throw new InvalidDataException(
                 "The archive binary length does not match its metadata.");
         }
+        var checksums = ZipSourceArchiveStructure.Validate(
+            bytes,
+            archive.EntryCount);
 
         using var buffer = new MemoryStream(
             bytes,
@@ -71,7 +74,8 @@ public sealed class ZipSourceArchiveReader
 
         var manifestBytes = ReadEntry(
             manifestEntry,
-            SourceArchiveFormat.MaxManifestBytes);
+            SourceArchiveFormat.MaxManifestBytes,
+            checksums[manifestEntry.FullName]);
 
         var manifest = ParseManifest(manifestBytes);
 
@@ -79,10 +83,10 @@ public sealed class ZipSourceArchiveReader
         // reading any source file contents.
 
         var skeleton = CreateSkeleton(manifest);
-
         ValidateEntrySet(
             skeleton,
-            entries);
+            entries,
+            checksums);
 
         var reconstructedNodes =
             new List<WorkspaceNode>(
@@ -107,7 +111,8 @@ public sealed class ZipSourceArchiveReader
 
             var contentBytes = ReadEntry(
                 entries[entryPath],
-                WorkspaceLimits.MaxFileBytes);
+                WorkspaceLimits.MaxFileBytes,
+                checksums[entryPath]);
 
             // Do not normalize line endings or
             // silently replace invalid UTF-8.
@@ -287,40 +292,41 @@ public sealed class ZipSourceArchiveReader
     }
 
     private static byte[] ReadEntry(
-        ZipArchiveEntry entry,
-        long maximumBytes)
+    ZipArchiveEntry entry,
+    long maximumBytes,
+    uint expectedCrc32)
+{
+    if (entry.Length < 0 ||
+        entry.Length > maximumBytes ||
+        entry.Length > int.MaxValue)
     {
-        if (entry.Length < 0 ||
-            entry.Length > maximumBytes ||
-            entry.Length > int.MaxValue)
-        {
-            throw new InvalidDataException(
-                "The ZIP entry exceeds its read limit.");
-        }
-
-        // Allocate only the previously validated
-        // number of expanded bytes.
-
-        var bytes = new byte[(int)entry.Length];
-
-        using var stream = entry.Open();
-
-        // Throws if decompression ends prematurely.
-
-        stream.ReadExactly(bytes);
-
-        // Reject additional decompressed content
-        // beyond the declared entry size.
-
-        if (stream.ReadByte() != -1)
-        {
-            throw new InvalidDataException(
-                "The ZIP entry contains unexpected additional bytes.");
-        }
-
-        return bytes;
+        throw new InvalidDataException(
+            "The ZIP entry exceeds its read limit.");
     }
 
+    var bytes = new byte[(int)entry.Length];
+
+    using var stream = entry.Open();
+
+    stream.ReadExactly(bytes);
+
+    if (stream.ReadByte() != -1)
+    {
+        throw new InvalidDataException(
+            "The ZIP entry contains unexpected additional bytes.");
+    }
+
+    var actualCrc32 =
+        ZipSourceArchiveStructure.ComputeCrc32(bytes);
+
+    if (actualCrc32 != expectedCrc32)
+    {
+        throw new InvalidDataException(
+            "ZIP entry CRC32 verification failed.");
+    }
+
+    return bytes;
+}
     private static SourceArchiveManifest ParseManifest(
         byte[] manifestBytes)
     {
@@ -500,9 +506,10 @@ public sealed class ZipSourceArchiveReader
     }
 
     private static void ValidateEntrySet(
-        WorkspaceSnapshot workspace,
-        IReadOnlyDictionary<string, ZipArchiveEntry>
-            entries)
+    WorkspaceSnapshot workspace,
+    IReadOnlyDictionary<string, ZipArchiveEntry>
+        entries,
+    IReadOnlyDictionary<string, uint> checksums)
     {
         var expectedPaths = new HashSet<string>(
             StringComparer.Ordinal)
@@ -551,7 +558,10 @@ public sealed class ZipSourceArchiveReader
 
             // Verify even empty directory streams.
 
-            ReadEntry(entries[path], 0);
+            ReadEntry(
+    entries[path],
+    0,
+    checksums[path]);
         }
     }
 }
