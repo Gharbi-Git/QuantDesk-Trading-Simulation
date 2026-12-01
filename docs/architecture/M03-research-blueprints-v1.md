@@ -1039,3 +1039,61 @@ production project creation service.
 Atomic project creation remains Phase 4.6E.5.
 
 No external dependency or migration is introduced.
+## 31. Phase 4.6E.5A - Atomic blueprint project creation
+
+IResearchBlueprintProjectCreationService defines
+the version-aware project creation operation.
+
+ResearchBlueprintProjectCreationService validates
+the trusted owner, project name, blueprint
+identifier and blueprint version.
+
+Retired and unsupported blueprint selections
+are rejected.
+
+Workspace scaffolding and archive generation
+occur before the database transaction begins.
+
+Project creation owns an independent PostgreSQL
+transaction and rejects unrelated pending changes.
+
+The transaction persists:
+
+1. Research project metadata.
+2. Initial immutable source archive.
+3. Workspace revision 1.
+4. Current revision pointer and project version.
+
+All new blueprint projects begin at revision 1
+with project concurrency version 1.
+
+Blank projects receive a manifest-only archive.
+
+The owner-scoped active project name unique index
+remains the authoritative duplicate-name guard.
+
+Database name conflicts are converted into the
+existing ResearchProjectCommandResult.
+
+Failed creation rolls back the entire transaction.
+
+Created candidate entities are detached after
+the operation.
+
+Unexpected persistence failures propagate.
+
+Seventeen PostgreSQL integration test cases
+validate atomic creation, all five blueprints,
+ownership, invalid selections, transaction rollback,
+cancellation and persistence context isolation.
+
+The existing current-workspace and revision
+history services can read newly created projects.
+
+The existing HTTP creation endpoint remains
+unchanged during this transitional checkpoint.
+
+Production API integration is Phase 4.6E.5B.
+
+No database migration or external dependency
+is introduced.
