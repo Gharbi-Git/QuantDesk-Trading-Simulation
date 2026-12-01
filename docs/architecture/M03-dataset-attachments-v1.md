@@ -290,3 +290,120 @@ Phase 4.10: Final integration and pull request.
 Market Data Explorer, dataset generation
 and Python runtime integration follow
 in later implementation phases.
+
+## 14. Phase 4.8B - Owner-scoped attachment reads
+
+ResearchDatasetAttachmentReader implements
+the read side of dataset attachment management.
+
+Supported operations:
+
+- List attachments belonging to an active
+  research project owned by the requesting player.
+
+- Retrieve a specific attachment scoped
+  to its project and owner.
+
+Project ownership is established before
+attachment metadata is queried.
+
+Foreign, nonexistent and soft-deleted projects
+return no attachment metadata.
+
+Attachment identifiers cannot bypass
+parent project ownership or project scope.
+
+The reader owns a PostgreSQL RepeatableRead
+transaction.
+
+Project ownership and attachment records
+are evaluated against one consistent
+database snapshot.
+
+All entity queries use AsNoTracking.
+
+Attachment collections are ordered by
+alias and attachment identifier.
+
+Detail requests retrieve only the
+selected attachment.
+
+Collection results are exposed through
+read-only collections.
+
+### Persistence independence
+
+Attachment reads do not require:
+
+- A saved workspace revision.
+- Source archive loading.
+- Python entry-point resolution.
+- Run configuration retrieval.
+- Market data provider connectivity.
+- Dataset authorization resolution.
+
+Legacy projects without saved workspace
+revisions support normal attachment reads.
+
+Reading attachments returns persisted
+reference metadata only.
+
+An attachment is not proof of current
+authorization to download or execute
+against the referenced dataset.
+
+Exact dataset identities, versions,
+formats and logical filenames are preserved.
+
+The same dataset version may be represented
+by multiple attachments with distinct aliases.
+
+Attachment reads do not modify project
+metadata, workspace revisions, archives
+or run configurations.
+
+### Soft deletion behavior
+
+Soft deletion preserves persisted
+attachment metadata.
+
+New owner-scoped reads reject attachments
+belonging to deleted projects.
+
+An in-flight read may complete against
+its earlier authorized database snapshot.
+
+Subsequent reads observe committed deletion.
+
+### Validation
+
+Seven integration test cases validate:
+
+- Empty attachment collections.
+- Saved and legacy project compatibility.
+- Exact dataset metadata preservation.
+- CSV and Parquet logical filenames.
+- Deterministic collection ordering.
+- Ownership and project isolation.
+- Soft deletion protection.
+- Invalid identifiers and cancellation.
+- Transaction ownership guards.
+- Read behavior during concurrent project deletion.
+
+A test-only command interceptor verifies
+that attachment reads do not query source
+archives, workspace revisions or run
+configuration tables.
+
+Test attachment records are seeded using
+the existing domain entity.
+
+The shared M03 HTTP fixture removes
+fixture-owned attachments during cleanup.
+
+Transactional authorized attachment creation
+and removal follow in Phase 4.8C.
+
+No REST endpoint, database migration,
+production dataset resolver or external
+dependency is introduced.
