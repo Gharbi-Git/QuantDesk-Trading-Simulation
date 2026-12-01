@@ -650,3 +650,109 @@ Run Configuration REST endpoints.
 
 Runtime execution and profile authorization
 remain subsequent implementation phases.
+## 16. Phase 4.7E.1 - HTTP contracts and wire representations
+
+Explicit HTTP request and response contracts
+are introduced for run configuration management.
+
+HTTP contracts remain separate from application
+contracts and persisted domain entities.
+
+The planned project-scoped REST resource is:
+
+/api/research/projects/{projectId}/run-configurations
+
+Supported execution-mode wire values:
+
+- script
+- research
+- model
+- backtest
+- simulation
+
+Execution modes are represented by exact,
+case-sensitive lowercase strings.
+
+Numeric execution-mode representations
+are not accepted.
+
+Entry-point availability wire values:
+
+- available
+- missing
+- not-python-file
+- no-saved-workspace
+
+Configuration parameters are represented
+as structured JSON objects on the HTTP boundary.
+
+The request mapper converts these objects
+into the existing ParametersJson representation.
+
+Detailed parameter constraints remain the
+responsibility of the existing domain rules.
+
+On creation, omitted or null parameters
+use the existing domain default.
+
+On update, omitted or null parameters
+preserve the existing parameter object.
+
+An empty JSON object clears existing parameters.
+
+A supplied valid JSON object replaces
+existing parameters.
+
+Omitted or null profile identifiers represent
+default environment or resource selection.
+
+Create and update requests require an expected
+workspace revision identifier.
+
+Update requests additionally require an
+expected configuration concurrency version.
+
+The strict JSON deserializer rejects:
+
+- Unknown root-level properties.
+- Duplicate root-level properties.
+- Incorrect property-name casing.
+- Missing required constructor properties.
+- Invalid JSON property types.
+- String representations of numeric versions.
+
+Malformed payloads are translated into HTTP
+client errors by the upcoming endpoint layer.
+
+Response contracts expose configuration metadata
+and structured execution parameters.
+
+List and detail responses additionally expose
+derived entry-point availability and the
+workspace revision used for its resolution.
+
+Mutation responses return committed configuration
+metadata without performing another workspace read.
+
+Response parameters are cloned from JsonDocument
+to preserve their independent lifetime.
+
+Internal normalized names, owner identifiers and
+serialized ParametersJson strings are not exposed.
+
+Twenty-four HTTP contract test cases validate
+wire representations, strict deserialization,
+request mapping and response serialization.
+
+The tests are hosted in the existing integration
+test project because it references QuantDesk.Api.
+
+These contract tests require no running database
+or authentication provider.
+
+Authenticated endpoint registration, request
+size limits, CSRF enforcement and HTTP error
+translation follow in Phase 4.7E.2.
+
+No database migration or external dependency
+is introduced.
