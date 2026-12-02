@@ -75,6 +75,20 @@ import { useEditorGroups } from '../hooks/useEditorGroups'
 import { useWorkbenchSession } from '../hooks/useWorkbenchSession'
 import { useResearchWorkspace } from '../hooks/useResearchWorkspace'
 
+import type {
+  ResearchWorkspace,
+} from '../hooks/useResearchWorkspace'
+
+import {
+  useServerResearchWorkspace,
+} from '../hooks/useServerResearchWorkspace'
+
+import {
+  createServerWorkbenchWorkspace,
+  hasServerWorkspacePendingChanges,
+  serverWorkbenchLayoutOwnerId,
+} from '../hooks/serverWorkbenchWorkspace'
+
 import {
   getAdjacentTab,
   resolveWorkbenchShortcut,
@@ -136,9 +150,39 @@ import { ResearchThemeContext } from '../components/settings/ResearchThemeContex
 import { ResearchSettingsDialog } from '../components/settings/ResearchSettingsDialog'
 import '../components/settings/research-themes.css'
 
+// ============================================================
+// Research Workbench entry points
+// ============================================================
+
 type Props = {
   ownerId: string
   project: ResearchProject
+  onExit: () => void
+}
+
+type ServerWorkbenchProps = {
+  ownerId: string
+  projectId: string
+  onExit: () => void
+}
+
+type SharedWorkbenchProps = {
+  ownerId: string
+
+  project: Pick<
+    ResearchProject,
+    'id' | 'name' | 'executionSettings'
+  >
+
+  storage: 'local' | 'server'
+
+  workspace: ResearchWorkspace
+
+  preferencesState:
+    ReturnType<typeof useResearchPreferences>
+
+  setLeavePromptOpen: (open: boolean) => void
+
   onExit: () => void
 }
 
@@ -146,25 +190,20 @@ type GroupNavigation = EditorNavigation & {
   groupId: GroupId
 }
 
+// ============================================================
+// Existing local workbench entry point
+// ============================================================
+
 export default function ResearchWorkbenchPage({
   ownerId,
   project,
   onExit,
 }: Props) {
-  const {
-    preferences,
-    setTheme,
-    setEditorPreferences,
-    resetEditorPreferences,
-    setShortcut,
-    resetShortcuts,
-    setFilesPreferences,
-    resetAllPreferences,
-    replacePreferences,
-    preferencesSaveFailed,
-  } = useResearchPreferences(ownerId)
+  const preferencesState =
+    useResearchPreferences(ownerId)
 
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const { preferences } =
+    preferencesState
 
   const [leavePromptOpen, setLeavePromptOpen] =
     useState(false)
@@ -181,6 +220,179 @@ export default function ResearchWorkbenchPage({
     },
   )
 
+  return (
+    <SharedResearchWorkbench
+      ownerId={ownerId}
+      project={project}
+      storage="local"
+      workspace={workspace}
+      preferencesState={preferencesState}
+      setLeavePromptOpen={setLeavePromptOpen}
+      onExit={onExit}
+    />
+  )
+}
+
+// ============================================================
+// New server-backed workbench entry point
+// ============================================================
+
+export function ServerResearchWorkbenchPage({
+  ownerId,
+  projectId,
+  onExit,
+}: ServerWorkbenchProps) {
+  const preferencesState =
+    useResearchPreferences(ownerId)
+
+  const { preferences } =
+    preferencesState
+
+  const [, setLeavePromptOpen] =
+    useState(false)
+
+  const server =
+    useServerResearchWorkspace(projectId)
+
+  const getSnapshot = server.getSnapshot
+
+  // Protect unsaved edits and active mutations during
+  // browser refresh, tab close or browser navigation.
+  useEffect(() => {
+    function beforeUnload(
+      event: BeforeUnloadEvent,
+    ) {
+      if (
+        !hasServerWorkspacePendingChanges(
+          getSnapshot(),
+        )
+      ) {
+        return
+      }
+
+      event.preventDefault()
+      event.returnValue = ''
+    }
+
+    window.addEventListener(
+      'beforeunload',
+      beforeUnload,
+    )
+
+    return () => {
+      window.removeEventListener(
+        'beforeunload',
+        beforeUnload,
+      )
+    }
+  }, [getSnapshot])
+
+  // Do not mount the editor until the authoritative
+  // server workspace has been loaded successfully.
+  if (server.baseline === null) {
+    return (
+      <ResearchThemeContext.Provider
+        value={preferences}
+      >
+        <div
+          className="research-studio"
+          data-research-theme={preferences.theme}
+        >
+          <header className="rs-titlebar">
+            <button
+              type="button"
+              className="rs-back-button"
+              onClick={onExit}
+            >
+              <ArrowLeft size={16} />
+              Projects
+            </button>
+
+            <span className="rs-title-divider" />
+
+            <span className="rs-title">
+              Server Research Workspace
+            </span>
+          </header>
+
+          <div className="rs-empty-editor">
+            {server.error ? (
+              <>
+                <p role="alert">
+                  {server.error.message}
+                </p>
+
+                <button
+                  type="button"
+                  className="rp-secondary"
+                  disabled={server.busy}
+                  onClick={() => {
+                    void server.load()
+                  }}
+                >
+                  Retry loading workspace
+                </button>
+              </>
+            ) : (
+              <p role="status">
+                Loading server workspace...
+              </p>
+            )}
+          </div>
+        </div>
+      </ResearchThemeContext.Provider>
+    )
+  }
+
+  const workspace =
+    createServerWorkbenchWorkspace(server)
+
+  return (
+    <SharedResearchWorkbench
+      ownerId={ownerId}
+      project={server.baseline.project}
+      storage="server"
+      workspace={workspace}
+      preferencesState={preferencesState}
+      setLeavePromptOpen={setLeavePromptOpen}
+      onExit={onExit}
+    />
+  )
+}
+
+// ============================================================
+// Shared Research Workbench
+// ============================================================
+
+function SharedResearchWorkbench({
+  ownerId,
+  project,
+  storage,
+  workspace,
+  preferencesState,
+  setLeavePromptOpen,
+  onExit,
+}: SharedWorkbenchProps) {
+  const {
+    preferences,
+    setTheme,
+    setEditorPreferences,
+    resetEditorPreferences,
+    setShortcut,
+    resetShortcuts,
+    setFilesPreferences,
+    resetAllPreferences,
+    replacePreferences,
+    preferencesSaveFailed,
+  } = preferencesState
+
+  const [settingsOpen, setSettingsOpen] =
+    useState(false)
+
+  const layoutOwnerId =
+    storage === 'server'
+      ? serverWorkbenchLayoutOwnerId(ownerId)
+      : ownerId
   const files = workspace.nodes.filter(isFile)
 
   const fileIds = files.map(
@@ -211,11 +423,11 @@ export default function ResearchWorkbenchPage({
     outputHeight,
     setOutputHeight,
     sessionSaveFailed,
-  } = useWorkbenchSession(
-    ownerId,
-    project.id,
-    workspace.nodes,
-  )
+} = useWorkbenchSession(
+  layoutOwnerId,
+  project.id,
+  workspace.nodes,
+)
 
   // ----------------------------------------
   // Independent editor groups
@@ -225,13 +437,13 @@ export default function ResearchWorkbenchPage({
     state: editorGroups,
     setState: setEditorGroups,
     saveFailed: groupSaveFailed,
-  } = useEditorGroups(
-    ownerId,
-    project.id,
-    fileIds,
-    legacyTabs,
-    legacyActiveFileId,
-  )
+ } = useEditorGroups(
+  layoutOwnerId,
+  project.id,
+  fileIds,
+  legacyTabs,
+  legacyActiveFileId,
+)
 
   const groups = editorGroups.groups
 
@@ -982,92 +1194,116 @@ export default function ResearchWorkbenchPage({
   // Exit workbench
   // ----------------------------------------
 
-  async function confirmExit(): Promise<boolean> {
-    if (hasResearchDialog() || settingsOpen || runConfigDialog) {
+async function confirmExit(): Promise<boolean> {
+  if (
+    hasResearchDialog()
+    || settingsOpen
+    || runConfigDialog
+  ) {
+    return false
+  }
+
+  // Never leave through application navigation
+  // while a server mutation is still pending.
+  if (workspace.isSaving?.()) {
+    return false
+  }
+
+  const pendingChanges =
+    workspace.hasPendingChanges?.()
+    ?? workspace.dirty
+
+  if (!pendingChanges) {
+    return true
+  }
+
+  setLeavePromptOpen(true)
+
+  let leaving = false
+
+  try {
+    const decision =
+      await requestResearchDecision({
+        title: 'Unsaved changes',
+
+        message:
+          `Do you want to save your changes to "${project.name}" before leaving?`,
+
+        detail:
+          'Changes made since the last confirmed save may be lost if you leave without saving. An unresolved server save may also require reconciliation.',
+
+        tone: 'warning',
+
+        buttons: [
+          {
+            value: 'discard',
+            label: "Don't save",
+            kind: 'secondary',
+          },
+          {
+            value: 'save',
+            label: 'Save & leave',
+            kind: 'primary',
+          },
+        ],
+      })
+
+    if (
+      decision === 'cancel'
+      || workspace.isSaving?.()
+    ) {
       return false
     }
 
-    // No unsaved changes: leave normally.
-    if (!workspace.dirty) {
-      return true
-    }
-
-    setLeavePromptOpen(true)
-
-    let leaving = false
-
-    try {
-      const decision =
-        await requestResearchDecision({
-          title: 'Unsaved changes',
-
-          message:
-            `Do you want to save your changes to "${project.name}" before leaving?`,
-
-          detail:
-            'Changes made since the last successful save may be lost if you leave without saving.',
-
-          tone: 'warning',
-
-          buttons: [
-            {
-              value: 'discard',
-              label: "Don't save",
-              kind: 'secondary',
-            },
-
-            {
-              value: 'save',
-              label: 'Save & leave',
-              kind: 'primary',
-            },
-          ],
-        })
-
-      if (decision === 'cancel') {
-        return false
-      }
-
-      if (decision === 'discard') {
-        leaving = true
-        return true
-      }
-
-      // Do not leave when saving fails.
-      if (!workspace.save()) {
-        await requestResearchDecision({
-          title: 'Unable to save workspace',
-
-          message:
-            'Your changes could not be saved. Research Studio will remain open.',
-
-          detail:
-            'Check the workspace status. Your local edits remain open. Copy any unsaved code before reloading or discarding changes.',
-
-          tone: 'danger',
-
-          buttons: [
-            {
-              value: 'stay',
-              label: 'Continue editing',
-              kind: 'primary',
-            },
-          ],
-        })
-
-        return false
-      }
-
+    if (decision === 'discard') {
       leaving = true
       return true
-    } finally {
-      // Resume autosave when navigation is cancelled.
-      // Otherwise, keep it paused until unmount.
-      if (!leaving) {
-        setLeavePromptOpen(false)
-      }
+    }
+
+    // Local saves return a boolean.
+    // Server saves return Promise<boolean>.
+    // Await supports both persistence systems.
+    const saved = await  workspace.save()
+
+    // A successful HTTP response is not sufficient
+    // if the user made additional edits while saving.
+    const stillPending =
+      workspace.hasPendingChanges?.()
+      ?? false
+
+    if (!saved || stillPending) {
+      await requestResearchDecision({
+        title: 'Workspace not fully saved',
+
+        message:
+          'The workspace could not be fully saved. Research Studio will remain open.',
+
+        detail:
+          'Check the save status. Your working copy remains available. Further changes or an unresolved server conflict may still require attention.',
+
+        tone: 'danger',
+
+        buttons: [
+          {
+            value: 'stay',
+            label: 'Continue editing',
+            kind: 'primary',
+          },
+        ],
+      })
+
+      return false
+    }
+
+    leaving = true
+
+    return true
+  } finally {
+    if (!leaving) {
+      setLeavePromptOpen(false)
     }
   }
+}
 
   useEffect(() => {
     return registerResearchLeaveGuard(
@@ -1088,14 +1324,15 @@ export default function ResearchWorkbenchPage({
   // Workbench command execution
   // ----------------------------------------
 
-  useEffect(() => {
-    if (
-      project.executionSettings !== undefined ||
-      initialRunSettingsSaved.current ||
-      workspace.saveError
-    ) {
-      return
-    }
+ useEffect(() => {
+  if (
+    storage === 'server' ||
+    project.executionSettings !== undefined ||
+    initialRunSettingsSaved.current ||
+    workspace.saveError
+  ) {
+    return
+  }
 
     initialRunSettingsSaved.current = true
 
@@ -1119,6 +1356,7 @@ export default function ResearchWorkbenchPage({
       setOutputVisible(true)
     }
   }, [
+    storage,
     ownerId,
     project.id,
     project.executionSettings,
@@ -1128,10 +1366,26 @@ export default function ResearchWorkbenchPage({
     setOutputVisible,
   ])
 
-  function saveRunSettings(
-    next: ProjectExecutionSettings,
-  ): string | null {
-    try {
+ function saveRunSettings(
+  next: ProjectExecutionSettings,
+): string | null {
+  // Server run configuration persistence is not
+  // integrated until Phase 5.9.
+  //
+  // Until then, these settings are session-only.
+  // Never write them into the legacy local catalog.
+  if (storage === 'server') {
+    setRunSettings(
+      normalizeRunSettings(
+        next,
+        workspace.nodes,
+      ),
+    )
+
+    return null
+  }
+
+  try {
       const saved = saveProjectRunSettings(
         localStorage,
         ownerId,
@@ -1196,7 +1450,7 @@ export default function ResearchWorkbenchPage({
         break
 
       case 'save':
-        workspace.save()
+        void workspace.save()
         break
 
       case 'search':
@@ -1497,7 +1751,7 @@ export default function ResearchWorkbenchPage({
           consumeEvent()
 
           if (!event.repeat) {
-            workspace.save()
+            void workspace.save()
           }
 
           return
@@ -1657,17 +1911,20 @@ export default function ResearchWorkbenchPage({
           {/* Save workspace */}
 
           <button
-            type="button"
-            className="rs-tool-button"
-            onClick={() =>
-              executeAction('save')
-            }
-            title={`Save workspace (${getShortcutLabel('save', preferences.shortcuts)})`}
-          >
-            <Save size={15} />
+  type="button"
+  className="rs-tool-button"
+  onClick={() =>
+    executeAction('save')
+  }
+  disabled={workspace.isSaving?.() ?? false}
+  title={`Save workspace (${getShortcutLabel('save', preferences.shortcuts)})`}
+>
+  <Save size={15} />
 
-            Save
-          </button>
+  {workspace.isSaving?.()
+    ? 'Saving...'
+    : 'Save'}
+</button>
 
           <ExecutionControls
             activePythonFileId={
@@ -2149,7 +2406,7 @@ export default function ResearchWorkbenchPage({
                         : 100 - editorGroups.ratio
                   }
 
-                  ownerId={ownerId}
+                  ownerId={layoutOwnerId}
 
                   projectId={project.id}
 
@@ -2380,14 +2637,32 @@ export default function ResearchWorkbenchPage({
 
           {/* Editor metadata */}
 
-          {!preferences.files.enabled && (
-            <span
-              className="rs-focus-status"
-              title="Automatic workspace saving is disabled"
-            >
-              Autosave off
-            </span>
-          )}
+          {(
+  storage === 'server'
+  || !preferences.files.enabled
+) && (
+  <span
+    className="rs-focus-status"
+    title={
+      storage === 'server'
+        ? 'Server autosave is not yet integrated'
+        : 'Automatic workspace saving is disabled'
+    }
+  >
+    {storage === 'server'
+      ? 'Manual server saves'
+      : 'Autosave off'}
+  </span>
+)}
+
+{storage === 'server' && (
+  <span
+    className="rs-focus-status"
+    title="Server run configurations are temporarily session-only"
+  >
+    Run configs: session only
+  </span>
+)}
 
           <span>
             {preferences.editor.insertSpaces
@@ -2570,7 +2845,7 @@ export default function ResearchWorkbenchPage({
             }
 
             onSave={() => {
-              workspace.save()
+              void workspace.save()
             }}
 
             onDismiss={() =>

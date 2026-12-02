@@ -660,11 +660,13 @@ export function useServerResearchWorkspace(
     || state.status === 'saving'
 
   return {
-    ...state,
+  ...state,
 
-    project,
-    revision,
-    savedNodes,
+  getSnapshot: controller.getSnapshot,
+
+  project,
+  revision,
+  savedNodes,
 
     canEdit,
     canSave,
