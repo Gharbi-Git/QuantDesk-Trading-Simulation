@@ -664,6 +664,8 @@ export function useServerResearchWorkspace(
 
   getSnapshot: controller.getSnapshot,
 
+  subscribe: controller.subscribe,
+
   project,
   revision,
   savedNodes,
