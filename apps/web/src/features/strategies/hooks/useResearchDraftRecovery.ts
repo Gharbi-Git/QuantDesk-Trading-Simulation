@@ -27,7 +27,17 @@ import type {
   ResearchDraft,
   ResearchDraftRepository,
 } from '../types/researchDrafts'
+import {
+  workspaceReconciliation,
+} from '../types/workspaceReconciliation'
 
+import type {
+  ReconciliationPlan,
+} from '../types/workspaceReconciliation'
+
+import type {
+  WorkspaceMergeChoice,
+} from '../types/workspaceMerge'
 // ============================================================
 // 1. Recovery contracts
 // ============================================================
@@ -41,6 +51,16 @@ export interface DraftRecoveryCandidate {
   draft: ResearchDraft
   compatibility: DraftCompatibility
 }
+export interface PreparedDraftReconciliation {
+  plan: ReconciliationPlan
+
+  apply: (
+    choices: ReadonlyMap<
+      string,
+      WorkspaceMergeChoice
+    >,
+  ) => boolean
+}
 
 type RecoveryWorkspace = Pick<
   ServerResearchWorkspace,
@@ -48,6 +68,7 @@ type RecoveryWorkspace = Pick<
   | 'getSnapshot'
   | 'subscribe'
   | 'replaceNodes'
+  | 'applyDraftReconciliation'
 >
 
 // ============================================================
@@ -94,11 +115,12 @@ export function useResearchDraftRecovery(
   const [attempt, setAttempt] =
     useState(0)
 
-  const {
-    getSnapshot,
-    subscribe,
-    replaceNodes,
-  } = workspace
+const {
+  getSnapshot,
+  subscribe,
+  replaceNodes,
+  applyDraftReconciliation,
+} = workspace
 
   const hasBaseline =
     workspace.baseline !== null
@@ -310,7 +332,122 @@ export function useResearchDraftRecovery(
   // ==========================================================
   // 6. Continue using the server version
   // ==========================================================
+async function prepareReconciliation(
+  draftId: string,
+  signal?: AbortSignal,
+): Promise<PreparedDraftReconciliation> {
+  if (
+    phase !== 'choice'
+    || busy
+  ) {
+    throw new Error(
+      'Recovery is not available.',
+    )
+  }
 
+  const candidate = candidates.find(
+    (item) => item.draft.draftId === draftId,
+  )
+
+  if (
+    !candidate
+    || candidate.compatibility !== 'stale'
+  ) {
+    throw new Error(
+      'A stale recovery draft is required.',
+    )
+  }
+
+  const expected = getSnapshot()
+
+  if (
+    expected.status !== 'ready'
+    || expected.baseline === null
+    || expected.dirty
+    || expected.requiresReload
+  ) {
+    throw new Error(
+      'The workspace changed. Reopen recovery before continuing.',
+    )
+  }
+
+  signal?.throwIfAborted()
+
+  // Re-read the draft before preparing a merge.
+  // Do not silently substitute a newer generation.
+  const stored = await repository.get({
+    ownerId,
+    projectId,
+    draftId,
+  })
+
+  signal?.throwIfAborted()
+
+  if (
+    !stored
+    || stored.generation !== candidate.draft.generation
+  ) {
+    throw new Error(
+      'This recovery draft has changed. Refresh the recovery list.',
+    )
+  }
+
+  const plan =
+    await workspaceReconciliation.prepareDraft(
+      ownerId,
+      stored,
+      signal,
+    )
+
+  signal?.throwIfAborted()
+
+  if (getSnapshot() !== expected) {
+    throw new Error(
+      'The workspace changed during reconciliation preparation.',
+    )
+  }
+
+  return {
+    plan,
+
+    apply(choices) {
+      if (signal?.aborted) {
+        return false
+      }
+
+      const snapshots = plan.getSnapshots()
+
+      if (
+        snapshots.ownerId !== ownerId
+        || snapshots.projectId.toLowerCase()
+          !== projectId.toLowerCase()
+      ) {
+        return false
+      }
+
+      const applied = applyDraftReconciliation(
+        expected,
+        plan,
+        choices,
+      )
+
+      if (!applied) {
+        return false
+      }
+
+      // Begin backing up the reconciled working copy
+      // under this editing session's own identity.
+      capture.observe(
+        getSnapshot(),
+      )
+
+      setError(null)
+      setPhase('ready')
+
+      return true
+    },
+  }
+}
   function continueWithSavedVersion(): void {
     if (
       phase !== 'choice'
@@ -402,22 +539,23 @@ export function useResearchDraftRecovery(
     setAttempt((previous) => previous + 1)
   }
 
-  return {
-    phase,
-    candidates,
-    error,
-    busy,
+return {
+  phase,
+  candidates,
+  error,
+  busy,
 
-    captureState,
+  captureState,
 
-    recover,
-    discard,
-    continueWithSavedVersion,
-    retryDiscovery,
+  recover,
+  discard,
+  continueWithSavedVersion,
+  retryDiscovery,
+  prepareReconciliation,
 
-    retryCapture: capture.retry,
-    flushCapture: capture.flush,
-  }
+  retryCapture: capture.retry,
+  flushCapture: capture.flush,
+}
 }
 
 export type ResearchDraftRecovery =

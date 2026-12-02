@@ -25,6 +25,13 @@ import {
 import type {
   WorkspaceNode,
 } from '../types/workspace'
+import type {
+  ReconciliationPlan,
+} from '../types/workspaceReconciliation'
+
+import type {
+  WorkspaceMergeChoice,
+} from '../types/workspaceMerge'
 
 // ============================================================
 // 1. Public workspace state
@@ -564,7 +571,128 @@ export function createServerResearchWorkspace(
       return false
     }
   }
+/**
+ * Apply a prepared draft reconciliation without
+ * performing a server mutation.
+ *
+ * The expected state must still be the exact
+ * state captured before preparing the merge.
+ */
+function applyDraftReconciliation(
+  expected: ServerWorkspaceState,
+  plan: ReconciliationPlan,
+  choices: ReadonlyMap<string, WorkspaceMergeChoice>,
+): boolean {
+  if (
+    state !== expected
+    || state.status !== 'ready'
+    || state.baseline === null
+    || state.dirty
+    || state.requiresReload
+  ) {
+    return false
+  }
 
+  const snapshots = plan.getSnapshots()
+
+  if (
+    snapshots.source.kind !== 'draft'
+    || snapshots.projectId.toLowerCase()
+      !== projectId.toLowerCase()
+  ) {
+    return false
+  }
+
+  const result = plan.resolve(choices)
+
+  if (result.status !== 'ready') {
+    return false
+  }
+
+  const current = state.baseline
+
+  const next = result.baseline
+
+  if (
+    next.project.id.toLowerCase()
+      !== projectId.toLowerCase()
+  ) {
+    return false
+  }
+
+  const currentNumber =
+    current.revision?.revisionNumber ?? 0
+
+  const nextNumber =
+    next.revision?.revisionNumber ?? 0
+
+  const currentId =
+    current.revision?.id.toLowerCase() ?? null
+
+  const nextId =
+    next.revision?.id.toLowerCase() ?? null
+
+  // Never replace a newer observed revision with
+  // an older reconciliation baseline.
+  if (
+    nextNumber < currentNumber
+    || next.project.version < current.project.version
+  ) {
+    return false
+  }
+
+  if (
+    (nextNumber === currentNumber)
+    !== (nextId === currentId)
+  ) {
+    return false
+  }
+
+  // Immutable revisions must have identical source.
+  if (
+    nextId === currentId
+    && !areWorkspaceNodesEqual(
+      current.nodes,
+      next.nodes,
+    )
+  ) {
+    return false
+  }
+
+  if (
+    !isValidWorkspace(next.nodes)
+    || !isValidWorkspace(result.nodes)
+  ) {
+    return false
+  }
+
+  const baseline = cloneSnapshot(next)
+
+  const workingCopy = cloneNodes(result.nodes)
+
+  // Publish the baseline and working copy together.
+  // There must never be an intermediate clean state.
+  publish({
+    ...state,
+
+    status: 'ready',
+
+    baseline,
+
+    nodes: workingCopy,
+
+    dirty: calculateDirty(
+      baseline,
+      workingCopy,
+    ),
+
+    error: null,
+
+    requiresReload: false,
+  })
+
+  return true
+}
   // ==========================================================
   // 9. Dismiss correctable errors
   // ==========================================================
@@ -586,16 +714,17 @@ export function createServerResearchWorkspace(
     return true
   }
 
-  return {
-    getSnapshot,
-    subscribe,
-    load,
-    cancelLoad,
-    replaceNodes,
-    updateNodes,
-    save,
-    clearError,
-  }
+return {
+  getSnapshot,
+  subscribe,
+  load,
+  cancelLoad,
+  replaceNodes,
+  updateNodes,
+  save,
+  clearError,
+  applyDraftReconciliation,
+}
 }
 
 // ============================================================
@@ -679,6 +808,8 @@ export function useServerResearchWorkspace(
     updateNodes: controller.updateNodes,
     save: controller.save,
     clearError: controller.clearError,
+    applyDraftReconciliation:
+  controller.applyDraftReconciliation,
   }
 }
 

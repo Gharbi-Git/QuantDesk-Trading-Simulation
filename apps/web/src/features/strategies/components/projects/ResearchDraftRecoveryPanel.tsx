@@ -1,24 +1,33 @@
 import {
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+
+import {
   ArrowLeft,
   Database,
+  GitMerge,
   History,
   RefreshCw,
   Trash2,
 } from 'lucide-react'
 
 import type {
+  PreparedDraftReconciliation,
   ResearchDraftRecovery,
 } from '../../hooks/useResearchDraftRecovery'
+
+import {
+  ResearchReconciliationPanel,
+} from './ResearchReconciliationPanel'
 
 import './project-manager.css'
 
 type Props = {
   projectName: string
-
   revisionNumber: number
-
   recovery: ResearchDraftRecovery
-
   onExit: () => void
 }
 
@@ -43,13 +52,129 @@ export function ResearchDraftRecoveryPanel({
   const checking =
     recovery.phase === 'checking'
 
+  const [session, setSession] =
+    useState<PreparedDraftReconciliation | null>(
+      null,
+    )
+
+  const [preparing, setPreparing] =
+    useState(false)
+
+  const [preparationError, setPreparationError] =
+    useState<string | null>(null)
+
+  const activeRequest =
+    useRef<AbortController | null>(null)
+
+  const busy =
+    recovery.busy || preparing
+
+  // ==========================================================
+  // 1. Cancel outstanding reconciliation reads
+  // ==========================================================
+
+  useEffect(() => {
+    return () => {
+      activeRequest.current?.abort()
+      activeRequest.current = null
+    }
+  }, [])
+
+  function cancelReconciliation(): void {
+    activeRequest.current?.abort()
+    activeRequest.current = null
+
+    setPreparing(false)
+    setSession(null)
+    setPreparationError(null)
+  }
+
+  // ==========================================================
+  // 2. Prepare a stale draft reconciliation
+  // ==========================================================
+
+  async function reconcile(
+    draftId: string,
+  ): Promise<void> {
+    if (
+      busy
+      || checking
+      || activeRequest.current !== null
+    ) {
+      return
+    }
+
+    const controller =
+      new AbortController()
+
+    activeRequest.current = controller
+
+    setPreparing(true)
+    setPreparationError(null)
+
+    try {
+      const prepared =
+        await recovery.prepareReconciliation(
+          draftId,
+          controller.signal,
+        )
+
+      if (
+        controller.signal.aborted
+        || activeRequest.current !== controller
+      ) {
+        return
+      }
+
+      setSession(prepared)
+      setPreparing(false)
+
+      // Keep the cancellation signal alive until
+      // reconciliation is applied or cancelled.
+    } catch (exception) {
+      if (
+        controller.signal.aborted
+        || activeRequest.current !== controller
+      ) {
+        return
+      }
+
+      activeRequest.current = null
+
+      setPreparationError(
+        exception instanceof Error
+          ? exception.message
+          : 'The recovery draft could not be reconciled.',
+      )
+
+      setPreparing(false)
+    }
+  }
+
+  // ==========================================================
+  // 3. Render the prepared conflict resolution session
+  // ==========================================================
+
+  if (session) {
+    return (
+      <ResearchReconciliationPanel
+        session={session}
+        onCancel={cancelReconciliation}
+      />
+    )
+  }
+
+  // ==========================================================
+  // 4. Recovery candidate discovery interface
+  // ==========================================================
+
   return (
     <div className="research-studio">
       <header className="rs-titlebar">
         <button
           type="button"
           className="rs-back-button"
-          disabled={recovery.busy}
+          disabled={busy}
           onClick={onExit}
         >
           <ArrowLeft size={16} />
@@ -108,18 +233,58 @@ export function ResearchDraftRecoveryPanel({
                 </div>
               )}
 
+              {preparationError && (
+                <div
+                  className="rp-error"
+                  role="alert"
+                >
+                  {preparationError}
+
+                  <p>
+                    Your existing recovery drafts
+                    have not been modified.
+                  </p>
+                </div>
+              )}
+
+              {preparing && (
+                <div
+                  role="status"
+                  style={{
+                    margin: '16px 0',
+                  }}
+                >
+                  <p>
+                    Retrieving historical revision
+                    and preparing reconciliation...
+                  </p>
+
+                  <button
+                    type="button"
+                    className="rp-secondary"
+                    onClick={
+                      cancelReconciliation
+                    }
+                  >
+                    Cancel preparation
+                  </button>
+                </div>
+              )}
+
               {recovery.candidates.length > 0 && (
                 <>
                   <p>
-                    Unsaved recovery drafts were found.
-                    Choose a compatible draft to restore,
-                    or continue with the saved workspace.
+                    Unsaved recovery drafts were
+                    found. Recover compatible
+                    source directly or reconcile
+                    drafts based on older revisions.
                   </p>
 
                   <p>
                     A draft may belong to another
-                    browser tab. Recovering it creates
-                    an independent working copy.
+                    browser tab. Recovering it
+                    creates an independent
+                    working copy.
                   </p>
 
                   <div className="rp-table-container">
@@ -174,34 +339,47 @@ export function ResearchDraftRecoveryPanel({
                               <td>
                                 {compatibility === 'compatible'
                                   ? 'Compatible'
-                                  : 'Newer server revision — preserved'}
+                                  : 'Reconciliation required'}
                               </td>
 
                               <td>
                                 <div className="rp-row-actions">
-                                  <button
-                                    type="button"
-                                    className="rp-open"
-                                    disabled={
-                                      recovery.busy
-                                      || compatibility
-                                        !== 'compatible'
-                                    }
-                                    onClick={() => {
-                                      recovery.recover(
-                                        draft.draftId,
-                                      )
-                                    }}
-                                  >
-                                    Recover
-                                  </button>
+                                  {compatibility === 'compatible' ? (
+                                    <button
+                                      type="button"
+                                      className="rp-open"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        recovery.recover(
+                                          draft.draftId,
+                                        )
+                                      }}
+                                    >
+                                      Recover
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="rp-open"
+                                      disabled={
+                                        busy
+                                        || compatibility !== 'stale'
+                                      }
+                                      onClick={() => {
+                                        void reconcile(
+                                          draft.draftId,
+                                        )
+                                      }}
+                                    >
+                                      <GitMerge size={15} />
+                                      Reconcile
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"
                                     className="rp-delete"
-                                    disabled={
-                                      recovery.busy
-                                    }
+                                    disabled={busy}
                                     aria-label="Delete recovery draft"
                                     title="Delete recovery draft"
                                     onClick={() => {
@@ -231,10 +409,11 @@ export function ResearchDraftRecoveryPanel({
                   </div>
 
                   <small>
-                    Drafts based on older revisions
-                    cannot be applied automatically.
-                    They remain available for
-                    future conflict reconciliation.
+                    Reconciliation combines
+                    independent source changes.
+                    Conflicting file and folder
+                    changes require explicit
+                    decisions before application.
                   </small>
                 </>
               )}
@@ -248,10 +427,12 @@ export function ResearchDraftRecoveryPanel({
                 <button
                   type="button"
                   className="rp-secondary"
-                  disabled={recovery.busy}
-                  onClick={
-                    recovery.retryDiscovery
-                  }
+                  disabled={busy}
+                  onClick={() => {
+                    setPreparationError(null)
+
+                    recovery.retryDiscovery()
+                  }}
                 >
                   <RefreshCw size={15} />
                   Refresh drafts
@@ -260,7 +441,7 @@ export function ResearchDraftRecoveryPanel({
                 <button
                   type="button"
                   className="rp-primary"
-                  disabled={recovery.busy}
+                  disabled={busy}
                   onClick={
                     recovery.continueWithSavedVersion
                   }
