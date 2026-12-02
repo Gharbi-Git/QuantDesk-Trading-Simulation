@@ -402,6 +402,394 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.DatasetAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("alias")
+                        .UseCollation("C");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DatasetId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("dataset_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("DatasetVersion")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("dataset_version")
+                        .UseCollation("C");
+
+                    b.Property<string>("Format")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("format");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "Alias")
+                        .IsUnique()
+                        .HasDatabaseName("ux_dataset_attachments_project_alias");
+
+                    b.HasIndex("ProjectId", "DatasetId", "DatasetVersion")
+                        .HasDatabaseName("ix_dataset_attachments_project_dataset_version");
+
+                    b.ToTable("dataset_attachments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_dataset_attachments_alias", "alias ~ '^[a-z][a-z0-9_]{0,63}$'");
+
+                            t.HasCheckConstraint("ck_dataset_attachments_dataset_id", "char_length(dataset_id) BETWEEN 1 AND 128\r\nAND dataset_id ~ '^[A-Za-z0-9_.:-]+$'");
+
+                            t.HasCheckConstraint("ck_dataset_attachments_format", "format IN ('Csv', 'Parquet')");
+
+                            t.HasCheckConstraint("ck_dataset_attachments_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_dataset_attachments_project", "project_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_dataset_attachments_version", "char_length(dataset_version) BETWEEN 1 AND 128\r\nAND dataset_version ~ '^[A-Za-z0-9_.:-]+$'\r\nAND dataset_version <> 'latest'");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BlueprintVersion")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("blueprint_version");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("CurrentRevisionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("current_revision_id");
+
+                    b.Property<long>("CurrentRevisionNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("current_revision_number");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at_utc");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("normalized_name")
+                        .UseCollation("C");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("Template")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("template");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerUserId", "NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_projects_owner_active_name")
+                        .HasFilter("deleted_at_utc IS NULL");
+
+                    b.HasIndex("Id", "CurrentRevisionId", "CurrentRevisionNumber");
+
+                    b.HasIndex("OwnerUserId", "UpdatedAtUtc", "Id")
+                        .HasDatabaseName("ix_research_projects_owner_updated")
+                        .HasFilter("deleted_at_utc IS NULL");
+
+                    b.ToTable("research_projects", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_projects_blueprint_version", "(\r\n    blueprint_version IS NULL\r\n    AND template NOT IN (\r\n        'Exploratory',\r\n        'Modular',\r\n        'Experiment',\r\n        'Pipeline'\r\n    )\r\n)\r\nOR\r\n(\r\n    blueprint_version IS NOT NULL\r\n    AND blueprint_version = '1.0'\r\n    AND template IN (\r\n        'Blank',\r\n        'Exploratory',\r\n        'Modular',\r\n        'Experiment',\r\n        'Pipeline'\r\n    )\r\n)");
+
+                            t.HasCheckConstraint("ck_research_projects_deleted_at", "deleted_at_utc IS NULL\r\nOR\r\n(\r\n    deleted_at_utc >= created_at_utc\r\n    AND deleted_at_utc <= updated_at_utc\r\n)");
+
+                            t.HasCheckConstraint("ck_research_projects_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_research_projects_name", "char_length(name) BETWEEN 1 AND 80");
+
+                            t.HasCheckConstraint("ck_research_projects_normalized_name", "char_length(normalized_name) > 0");
+
+                            t.HasCheckConstraint("ck_research_projects_owner", "owner_user_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_research_projects_revision_number", "current_revision_number >= 0");
+
+                            t.HasCheckConstraint("ck_research_projects_revision_state", "(\r\n    current_revision_number = 0\r\n    AND current_revision_id IS NULL\r\n)\r\nOR\r\n(\r\n    current_revision_number > 0\r\n    AND current_revision_id IS NOT NULL\r\n    AND current_revision_id <>\r\n        '00000000-0000-0000-0000-000000000000'::uuid\r\n)");
+
+                            t.HasCheckConstraint("ck_research_projects_template", "template IN ('Blank', 'Momentum', 'Options', 'Exploratory', 'Modular', 'Experiment', 'Pipeline')");
+
+                            t.HasCheckConstraint("ck_research_projects_timestamps", "updated_at_utc >= created_at_utc");
+
+                            t.HasCheckConstraint("ck_research_projects_version", "version >= 0");
+
+                            t.HasCheckConstraint("ck_research_projects_version_revision", "version >= current_revision_number");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.RunConfiguration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("EntryPointFileId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("entry_point_file_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("EnvironmentProfileId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("environment_profile_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("mode");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("normalized_name")
+                        .UseCollation("C");
+
+                    b.Property<string>("ParametersJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("parameters_json");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("ResourceProfileId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("resource_profile_id")
+                        .UseCollation("C");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "EntryPointFileId")
+                        .HasDatabaseName("ix_run_configurations_project_entry_point");
+
+                    b.HasIndex("ProjectId", "NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("ux_run_configurations_project_name");
+
+                    b.ToTable("run_configurations", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_run_configurations_entry_point", "char_length(entry_point_file_id) BETWEEN 1 AND 128\r\nAND entry_point_file_id ~ '^[A-Za-z0-9_.:-]+$'");
+
+                            t.HasCheckConstraint("ck_run_configurations_environment_profile", "environment_profile_id IS NULL\r\nOR (\r\n    char_length(environment_profile_id)\r\n        BETWEEN 1 AND 128\r\n    AND environment_profile_id\r\n        ~ '^[A-Za-z0-9_.:-]+$'\r\n)");
+
+                            t.HasCheckConstraint("ck_run_configurations_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_run_configurations_mode", "mode IN (\r\n    'Script',\r\n    'Research',\r\n    'Model',\r\n    'Backtest',\r\n    'Simulation'\r\n)");
+
+                            t.HasCheckConstraint("ck_run_configurations_name", "char_length(name) BETWEEN 1 AND 80");
+
+                            t.HasCheckConstraint("ck_run_configurations_normalized_name", "char_length(normalized_name) > 0");
+
+                            t.HasCheckConstraint("ck_run_configurations_parameters_size", "octet_length(parameters_json) BETWEEN 2 AND 65536");
+
+                            t.HasCheckConstraint("ck_run_configurations_project", "project_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_run_configurations_resource_profile", "resource_profile_id IS NULL\r\nOR (\r\n    char_length(resource_profile_id)\r\n        BETWEEN 1 AND 128\r\n    AND resource_profile_id\r\n        ~ '^[A-Za-z0-9_.:-]+$'\r\n)");
+
+                            t.HasCheckConstraint("ck_run_configurations_timestamps", "updated_at_utc >= created_at_utc");
+
+                            t.HasCheckConstraint("ck_run_configurations_version", "version >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.SourceArchive", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<long>("CompressedSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("compressed_size_bytes");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("character varying(71)")
+                        .HasColumnName("digest")
+                        .UseCollation("C");
+
+                    b.Property<int>("EntryCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("entry_count");
+
+                    b.Property<string>("FormatVersion")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("format_version");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<long>("UncompressedSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("uncompressed_size_bytes");
+
+                    b.Property<byte[]>("_content")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("content");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("ProjectId", "Id")
+                        .HasName("ak_source_archives_project_id");
+
+                    b.HasIndex("ProjectId", "CreatedAtUtc")
+                        .HasDatabaseName("ix_source_archives_project_created");
+
+                    b.HasIndex("ProjectId", "Digest")
+                        .HasDatabaseName("ix_source_archives_project_digest");
+
+                    b.ToTable("source_archives", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_source_archives_compressed_size", "compressed_size_bytes BETWEEN 1 AND 8388608");
+
+                            t.HasCheckConstraint("ck_source_archives_compression_ratio", "uncompressed_size_bytes::numeric\r\n<= compressed_size_bytes::numeric\r\n   * 100");
+
+                            t.HasCheckConstraint("ck_source_archives_content_length", "octet_length(content) = compressed_size_bytes");
+
+                            t.HasCheckConstraint("ck_source_archives_digest", "char_length(digest) = 71\r\nAND digest ~ '^sha256:[0-9a-f]{64}$'");
+
+                            t.HasCheckConstraint("ck_source_archives_entry_count", "entry_count BETWEEN 1 AND 512");
+
+                            t.HasCheckConstraint("ck_source_archives_expanded_size", "uncompressed_size_bytes BETWEEN 1 AND 33554432");
+
+                            t.HasCheckConstraint("ck_source_archives_format_version", "format_version = '1.0'");
+
+                            t.HasCheckConstraint("ck_source_archives_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_source_archives_project", "project_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.WorkspaceRevision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<long>("RevisionNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision_number");
+
+                    b.Property<Guid>("SourceArchiveId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_archive_id");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("ProjectId", "Id", "RevisionNumber")
+                        .HasName("ak_workspace_revisions_project_id_number");
+
+                    b.HasIndex("ProjectId", "RevisionNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ux_workspace_revisions_project_number");
+
+                    b.HasIndex("ProjectId", "SourceArchiveId")
+                        .HasDatabaseName("ix_workspace_revisions_project_archive");
+
+                    b.ToTable("workspace_revisions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_workspace_revisions_archive", "source_archive_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_workspace_revisions_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_workspace_revisions_number", "revision_number >= 1");
+
+                            t.HasCheckConstraint("ck_workspace_revisions_project", "project_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("QuantDesk.Modules.Administration.Domain.Entities.ProfilJoueur", b =>
                 {
                     b.HasOne("QuantDesk.Modules.Administration.Domain.Entities.Utilisateur", null)
@@ -485,6 +873,64 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Portefeuille");
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.DatasetAttachment", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.Administration.Domain.Entities.Utilisateur", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.WorkspaceRevision", null)
+                        .WithMany()
+                        .HasForeignKey("Id", "CurrentRevisionId", "CurrentRevisionNumber")
+                        .HasPrincipalKey("ProjectId", "Id", "RevisionNumber")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.RunConfiguration", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.SourceArchive", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Entities.WorkspaceRevision", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.SourceArchive", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "SourceArchiveId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("QuantDesk.Modules.Portfolio.Domain.Entities.CompteTrading", b =>
