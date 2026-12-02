@@ -131,10 +131,10 @@ public sealed class ResearchDbContextRegistrationTests
             typeof(ResearchProject));
 
         var ownerForeignKey = Assert.Single(
-            entity.GetForeignKeys().Where(
-                foreignKey =>
-                    foreignKey.PrincipalEntityType.ClrType ==
-                    typeof(Utilisateur)));
+            entity.GetForeignKeys(),
+            foreignKey =>
+                foreignKey.PrincipalEntityType.ClrType ==
+                typeof(Utilisateur));
 
         Assert.Equal(
             "OwnerUserId",
@@ -161,10 +161,10 @@ public sealed class ResearchDbContextRegistrationTests
             typeof(ResearchProject));
 
         var foreignKey = Assert.Single(
-            entity.GetForeignKeys().Where(
-                foreignKey =>
-                    foreignKey.PrincipalEntityType.ClrType ==
-                    typeof(WorkspaceRevision)));
+            entity.GetForeignKeys(),
+            foreignKey =>
+                foreignKey.PrincipalEntityType.ClrType ==
+                typeof(WorkspaceRevision));
 
         Assert.Equal(
             new[]
@@ -201,10 +201,10 @@ public sealed class ResearchDbContextRegistrationTests
             typeof(WorkspaceRevision));
 
         var foreignKey = Assert.Single(
-            entity.GetForeignKeys().Where(
-                foreignKey =>
-                    foreignKey.PrincipalEntityType.ClrType ==
-                    typeof(SourceArchive)));
+            entity.GetForeignKeys(),
+            foreignKey =>
+                foreignKey.PrincipalEntityType.ClrType ==
+                typeof(SourceArchive));
 
         Assert.Equal(
             new[]
@@ -397,10 +397,10 @@ public sealed class ResearchDbContextRegistrationTests
             entityType);
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(
-                index =>
-                    index.GetDatabaseName() ==
-                    indexName));
+            entity.GetIndexes(),
+            index =>
+                index.GetDatabaseName() ==
+                indexName);
 
         Assert.True(index.IsUnique);
     }

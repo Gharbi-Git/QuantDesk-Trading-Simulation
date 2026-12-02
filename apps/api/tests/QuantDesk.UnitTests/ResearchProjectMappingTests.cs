@@ -204,10 +204,10 @@ public sealed class ResearchProjectMappingTests
         var entity = GetEntity(context);
 
         var foreignKey = Assert.Single(
-            entity.GetForeignKeys()
-                .Where(key =>
-                    key.PrincipalEntityType.ClrType ==
-                    typeof(Utilisateur)));
+            entity.GetForeignKeys(),
+            key =>
+                key.PrincipalEntityType.ClrType ==
+                typeof(Utilisateur));
 
         var property = Assert.Single(
             foreignKey.Properties);
@@ -231,10 +231,10 @@ public sealed class ResearchProjectMappingTests
         var entity = GetEntity(context);
 
         var index = Assert.Single(
-            entity.GetIndexes()
-                .Where(index =>
-                    index.GetDatabaseName() ==
-                    "ux_research_projects_owner_active_name"));
+            entity.GetIndexes(),
+            index =>
+                index.GetDatabaseName() ==
+                "ux_research_projects_owner_active_name");
 
         Assert.True(index.IsUnique);
 
@@ -261,10 +261,10 @@ public sealed class ResearchProjectMappingTests
         var entity = GetEntity(context);
 
         var index = Assert.Single(
-            entity.GetIndexes()
-                .Where(index =>
-                    index.GetDatabaseName() ==
-                    "ix_research_projects_owner_updated"));
+            entity.GetIndexes(),
+            index =>
+                index.GetDatabaseName() ==
+                "ix_research_projects_owner_updated");
 
         Assert.False(index.IsUnique);
 

@@ -312,9 +312,10 @@ public sealed class WorkspacePersistenceMappingTests
         var entity = GetEntity<SourceArchive>(context);
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(index =>
+            entity.GetIndexes(),
+            index =>
                 index.GetDatabaseName() ==
-                "ix_source_archives_project_digest"));
+                "ix_source_archives_project_digest");
 
         Assert.Equal(
             new[] { "ProjectId", "Digest" },
@@ -331,9 +332,10 @@ public sealed class WorkspacePersistenceMappingTests
         var entity = GetEntity<WorkspaceRevision>(context);
 
         var foreignKey = Assert.Single(
-            entity.GetForeignKeys().Where(key =>
+            entity.GetForeignKeys(),
+            key =>
                 key.PrincipalEntityType.ClrType ==
-                typeof(ResearchProject)));
+                typeof(ResearchProject));
 
         Assert.Equal(
             new[] { "ProjectId" },
@@ -354,9 +356,10 @@ public sealed class WorkspacePersistenceMappingTests
         var entity = GetEntity<WorkspaceRevision>(context);
 
         var foreignKey = Assert.Single(
-            entity.GetForeignKeys().Where(key =>
+            entity.GetForeignKeys(),
+            key =>
                 key.PrincipalEntityType.ClrType ==
-                typeof(SourceArchive)));
+                typeof(SourceArchive));
 
         Assert.Equal(
             new[]
@@ -390,9 +393,10 @@ public sealed class WorkspacePersistenceMappingTests
         var entity = GetEntity<WorkspaceRevision>(context);
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(index =>
+            entity.GetIndexes(),
+            index =>
                 index.GetDatabaseName() ==
-                "ux_workspace_revisions_project_number"));
+                "ux_workspace_revisions_project_number");
 
         Assert.True(index.IsUnique);
 
@@ -413,9 +417,10 @@ public sealed class WorkspacePersistenceMappingTests
         var entity = GetEntity<ResearchProject>(context);
 
         var foreignKey = Assert.Single(
-            entity.GetForeignKeys().Where(key =>
+            entity.GetForeignKeys(),
+            key =>
                 key.PrincipalEntityType.ClrType ==
-                typeof(WorkspaceRevision)));
+                typeof(WorkspaceRevision));
 
         Assert.Equal(
             new[]

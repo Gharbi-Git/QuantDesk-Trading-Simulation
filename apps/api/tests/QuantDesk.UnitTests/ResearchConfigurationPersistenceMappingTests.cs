@@ -507,9 +507,10 @@ public sealed class ResearchConfigurationPersistenceMappingTests
             typeof(RunConfiguration));
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(index =>
+            entity.GetIndexes(),
+            index =>
                 index.GetDatabaseName() ==
-                "ux_run_configurations_project_name"));
+                "ux_run_configurations_project_name");
 
         Assert.True(index.IsUnique);
 
@@ -534,9 +535,10 @@ public sealed class ResearchConfigurationPersistenceMappingTests
             typeof(RunConfiguration));
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(index =>
+            entity.GetIndexes(),
+            index =>
                 index.GetDatabaseName() ==
-                "ix_run_configurations_project_entry_point"));
+                "ix_run_configurations_project_entry_point");
 
         Assert.False(index.IsUnique);
 
@@ -559,9 +561,10 @@ public sealed class ResearchConfigurationPersistenceMappingTests
             typeof(DatasetAttachment));
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(index =>
+            entity.GetIndexes(),
+            index =>
                 index.GetDatabaseName() ==
-                "ux_dataset_attachments_project_alias"));
+                "ux_dataset_attachments_project_alias");
 
         Assert.True(index.IsUnique);
 
@@ -586,9 +589,10 @@ public sealed class ResearchConfigurationPersistenceMappingTests
             typeof(DatasetAttachment));
 
         var index = Assert.Single(
-            entity.GetIndexes().Where(index =>
+            entity.GetIndexes(),
+            index =>
                 index.GetDatabaseName() ==
-                "ix_dataset_attachments_project_dataset_version"));
+                "ix_dataset_attachments_project_dataset_version");
 
         Assert.False(index.IsUnique);
 
@@ -661,10 +665,10 @@ public sealed class ResearchConfigurationPersistenceMappingTests
             typeof(RunConfiguration));
 
         var constraint = Assert.Single(
-            entity.GetCheckConstraints()
-                .Where(constraint =>
-                    constraint.Name ==
-                    "ck_run_configurations_parameters_size"));
+            entity.GetCheckConstraints(),
+            constraint =>
+                constraint.Name ==
+                "ck_run_configurations_parameters_size");
 
         Assert.Equal(
             $"octet_length(parameters_json) BETWEEN 2 AND {ExecutionParameterRules.MaxDocumentBytes}",
