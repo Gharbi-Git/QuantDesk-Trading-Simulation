@@ -17,6 +17,7 @@ import {
 
 import {
   createLocalResearchTarget,
+  createServerResearchTarget,
   rememberResearchTarget,
   researchTargetKey,
   resolveResearchTarget,
@@ -31,18 +32,36 @@ import type {
   ResearchProject,
 } from '../types/projects'
 
+import type {
+  ResearchProjectResponse,
+} from '../api/researchContracts'
+
 import './research-studio.css'
 
 // ============================================================
-// 1. Lazy-loaded research workbench
+// 1. Lazy-loaded workbench entry points
 // ============================================================
 
 const ResearchWorkbenchPage = lazy(
   () => import('./ResearchWorkbenchPage'),
 )
 
+const ServerResearchWorkbenchPage = lazy(
+  () =>
+    import('./ResearchWorkbenchPage').then(
+      (module) => ({
+        default: module.ServerResearchWorkbenchPage,
+      }),
+    ),
+)
+
 type ResearchStudioProps = {
   ownerId: string | null
+  onExit: () => void
+}
+
+type AuthenticatedResearchStudioProps = {
+  ownerId: string
   onExit: () => void
 }
 
@@ -65,12 +84,8 @@ function clearActiveProject(
 }
 
 function initializeTarget(
-  ownerId: string | null,
+  ownerId: string,
 ): ResearchProjectTarget | null {
-  if (!ownerId) {
-    return null
-  }
-
   try {
     return restoreLocalResearchTarget(
       localStorage,
@@ -83,46 +98,28 @@ function initializeTarget(
 }
 
 // ============================================================
-// 3. Research Studio navigation
+// 3. Authenticated Research Studio
 // ============================================================
 
-export default function ResearchStudioPage({
+function AuthenticatedResearchStudio({
   ownerId,
   onExit,
-}: ResearchStudioProps) {
+}: AuthenticatedResearchStudioProps) {
   const [selectedTarget, setSelectedTarget] =
     useState<ResearchProjectTarget | null>(
       () => initializeTarget(ownerId),
     )
 
-  /**
-   * Never mount a target belonging to a different
-   * authenticated account.
-   */
   const activeTarget = resolveResearchTarget(
     ownerId,
     selectedTarget,
   )
 
   // ==========================================================
-  // 4. Remember active project and local activity
+  // 4. Local session compatibility
   // ==========================================================
 
   useEffect(() => {
-    if (!ownerId) {
-      return
-    }
-
-    // A stale target must not change another account's
-    // active-project session.
-    if (
-      selectedTarget
-      && selectedTarget.ownerId !== ownerId
-    ) {
-      setSelectedTarget(null)
-      return
-    }
-
     try {
       rememberResearchTarget(
         sessionStorage,
@@ -149,26 +146,15 @@ export default function ResearchStudioPage({
     } catch {
       // Continue without recent-project metadata.
     }
-  }, [
-    ownerId,
-    selectedTarget,
-    activeTarget,
-  ])
+  }, [ownerId, activeTarget])
 
   // ==========================================================
   // 5. Clear active session when leaving Research Studio
   // ==========================================================
 
   useEffect(() => {
-    if (!ownerId) {
-      return
-    }
-
-    function clearIfOutsideResearch() {
-      if (
-        ownerId
-        && window.location.hash !== '#research'
-      ) {
+    function clearIfOutsideResearch(): void {
+      if (window.location.hash !== '#research') {
         clearActiveProject(ownerId)
       }
     }
@@ -189,82 +175,80 @@ export default function ResearchStudioPage({
   }, [ownerId])
 
   // ==========================================================
-  // 6. Local project navigation
+  // 6. Select a storage-aware project
   // ==========================================================
 
-  function openProject(
-    project: ResearchProject,
+  function selectTarget(
+    target: ResearchProjectTarget,
   ): void {
-    if (!ownerId) {
+    const resolved = resolveResearchTarget(
+      ownerId,
+      target,
+    )
+
+    if (!resolved) {
       return
     }
-
-    const target = createLocalResearchTarget(
-      ownerId,
-      project,
-    )
 
     try {
       rememberResearchTarget(
         sessionStorage,
         ownerId,
-        target,
+        resolved,
       )
     } catch {
       // The project can still be opened.
     }
 
-    setSelectedTarget(target)
+    setSelectedTarget(resolved)
   }
 
   // ==========================================================
-  // 7. Return to project management
+  // 7. Local project navigation
   // ==========================================================
 
-  function returnToProjects(): void {
-    if (ownerId) {
-      clearActiveProject(ownerId)
-    }
-
-    setSelectedTarget(null)
-  }
-
-  function exitResearchStudio(): void {
-    if (ownerId) {
-      clearActiveProject(ownerId)
-    }
-
-    onExit()
-  }
-
-  // ==========================================================
-  // 8. Account availability
-  // ==========================================================
-
-  if (!ownerId) {
-    return (
-      <div className="research-studio">
-        <header className="rs-titlebar">
-          <button
-            className="rs-back-button"
-            onClick={exitResearchStudio}
-          >
-            <ArrowLeft size={16} />
-            QuantDesk
-          </button>
-        </header>
-
-        <div className="rs-empty-editor">
-          <p>
-            Your research account is not available.
-          </p>
-        </div>
-      </div>
+  function openLocalProject(
+    project: ResearchProject,
+  ): void {
+    selectTarget(
+      createLocalResearchTarget(
+        ownerId,
+        project,
+      ),
     )
   }
 
   // ==========================================================
-  // 9. Project management dashboard
+  // 8. Server project navigation
+  // ==========================================================
+
+  function openServerProject(
+    project: ResearchProjectResponse,
+  ): void {
+    selectTarget(
+      createServerResearchTarget(
+        ownerId,
+        project,
+      ),
+    )
+  }
+
+  // ==========================================================
+  // 9. Return to the dashboard
+  // ==========================================================
+
+  function returnToProjects(): void {
+    clearActiveProject(ownerId)
+    setSelectedTarget(null)
+  }
+
+  function exitResearchStudio(): void {
+    clearActiveProject(ownerId)
+    onExit()
+  }
+
+  // ==========================================================
+  // 10. Project management
   // ==========================================================
 
   if (!activeTarget) {
@@ -272,65 +256,15 @@ export default function ResearchStudioPage({
       <ProjectManager
         key={ownerId}
         ownerId={ownerId}
-        onOpen={openProject}
+        onOpen={openLocalProject}
+        onOpenServer={openServerProject}
         onExit={exitResearchStudio}
       />
     )
   }
 
   // ==========================================================
-  // 10. Server-backed project boundary
-  // ==========================================================
-
-  /**
-   * Server-backed targets must never be forwarded to
-   * the existing local-storage workbench.
-   *
-   * Phase 5.5 will introduce the actual server workspace
-   * loading and persistence implementation.
-   *
-   * Server project selection remains disabled in the
-   * dashboard during this checkpoint.
-   */
-  if (activeTarget.storage === 'server') {
-    return (
-      <div className="research-studio">
-        <header className="rs-titlebar">
-          <button
-            className="rs-back-button"
-            onClick={returnToProjects}
-          >
-            <ArrowLeft size={16} />
-            Projects
-          </button>
-
-          <span className="rs-title-divider" />
-
-          <span className="rs-title">
-            {activeTarget.project.name}
-          </span>
-        </header>
-
-        <div className="rs-empty-editor">
-          <p role="status">
-            Server workspace integration
-            is not yet available.
-          </p>
-
-          <button
-            type="button"
-            className="rp-secondary"
-            onClick={returnToProjects}
-          >
-            Return to projects
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  // ==========================================================
-  // 11. Existing local research workbench
+  // 11. Storage-specific workbench routing
   // ==========================================================
 
   return (
@@ -346,12 +280,60 @@ export default function ResearchStudioPage({
         </div>
       }
     >
-      <ResearchWorkbenchPage
-        key={researchTargetKey(activeTarget)}
-        ownerId={ownerId}
-        project={activeTarget.project}
-        onExit={returnToProjects}
-      />
+      {activeTarget.storage === 'server' ? (
+        <ServerResearchWorkbenchPage
+          key={researchTargetKey(activeTarget)}
+          ownerId={ownerId}
+          projectId={activeTarget.project.id}
+          onExit={returnToProjects}
+        />
+      ) : (
+        <ResearchWorkbenchPage
+          key={researchTargetKey(activeTarget)}
+          ownerId={ownerId}
+          project={activeTarget.project}
+          onExit={returnToProjects}
+        />
+      )}
     </Suspense>
+  )
+}
+
+// ============================================================
+// 12. Account availability and isolation
+// ============================================================
+
+export default function ResearchStudioPage({
+  ownerId,
+  onExit,
+}: ResearchStudioProps) {
+  if (!ownerId) {
+    return (
+      <div className="research-studio">
+        <header className="rs-titlebar">
+          <button
+            className="rs-back-button"
+            onClick={onExit}
+          >
+            <ArrowLeft size={16} />
+            QuantDesk
+          </button>
+        </header>
+
+        <div className="rs-empty-editor">
+          <p>
+            Your research account is not available.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <AuthenticatedResearchStudio
+      key={ownerId}
+      ownerId={ownerId}
+      onExit={onExit}
+    />
   )
 }

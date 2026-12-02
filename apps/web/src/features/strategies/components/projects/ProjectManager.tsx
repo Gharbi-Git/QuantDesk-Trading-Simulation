@@ -31,20 +31,29 @@ import {
   workspaceKey,
 } from '../../types/projects'
 
+import {
+  ServerProjectCatalogPanel,
+} from './ServerProjectCatalogPanel'
+
 import type {
   ProjectTemplate,
   ResearchProject,
 } from '../../types/projects'
 
-import {
-  ServerProjectCatalogPanel,
-} from './ServerProjectCatalogPanel'
+import type {
+  ResearchProjectResponse,
+} from '../../api/researchContracts'
 
 import './project-manager.css'
+
+// ============================================================
+// 1. Storage-specific navigation callbacks
+// ============================================================
 
 type Props = {
   ownerId: string
   onOpen: (project: ResearchProject) => void
+  onOpenServer: (project: ResearchProjectResponse) => void
   onExit: () => void
 }
 
@@ -55,15 +64,14 @@ type Draft =
 function formatActivityDate(
   value: string | null,
 ): string {
-  if (!value) return '—'
+  if (!value) {
+    return '—'
+  }
 
-  return new Intl.DateTimeFormat(
-    undefined,
-    {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    },
-  ).format(new Date(value))
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(value))
 }
 
 function errorMessage(error: unknown): string {
@@ -75,10 +83,7 @@ function errorMessage(error: unknown): string {
 function initialize(ownerId: string) {
   try {
     return {
-      projects: loadProjects(
-        localStorage,
-        ownerId,
-      ),
+      projects: loadProjects(localStorage, ownerId),
       error: '',
     }
   } catch (error) {
@@ -89,29 +94,29 @@ function initialize(ownerId: string) {
   }
 }
 
+// ============================================================
+// 2. Project management dashboard
+// ============================================================
+
 export function ProjectManager({
   ownerId,
   onOpen,
+  onOpenServer,
   onExit,
 }: Props) {
-  const [initial] = useState(
-    () => initialize(ownerId),
-  )
+  const [initial] =
+    useState(() => initialize(ownerId))
 
   const [projects, setProjects] =
     useState(initial.projects)
 
-  const [query, setQuery] =
-    useState('')
-
-  const [error, setError] =
-    useState(initial.error)
+  const [query, setQuery] = useState('')
+  const [error, setError] = useState(initial.error)
 
   const [draft, setDraft] =
     useState<Draft | null>(null)
 
-  const [name, setName] =
-    useState('')
+  const [name, setName] = useState('')
 
   const [template, setTemplate] =
     useState<ProjectTemplate>('blank')
@@ -127,52 +132,42 @@ export function ProjectManager({
       )
 
   const projectActivity = new Map(
-    orderedProjects.map(
-      (project) => [
+    orderedProjects.map((project) => [
+      project.id,
+      getProjectActivity(
+        localStorage,
+        ownerId,
         project.id,
-
-        getProjectActivity(
-          localStorage,
-          ownerId,
-          project.id,
-        ),
-      ],
-    ),
+      ),
+    ]),
   )
 
-  const resumeProject =
-    orderedProjects.find(
-      (project) =>
-        projectActivity
-          .get(project.id)
-          ?.lastOpenedAt,
-    )
+  const resumeProject = orderedProjects.find(
+    (project) =>
+      projectActivity.get(project.id)?.lastOpenedAt,
+  )
 
   const filteredProjects =
-    orderedProjects.filter(
-      (project) =>
-        project.name.toLowerCase().includes(
-          query.trim().toLowerCase(),
-        ),
+    orderedProjects.filter((project) =>
+      project.name
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
     )
 
   // ==========================================================
-  // Existing local project operations
+  // 3. Existing local project management
   // ==========================================================
 
-  function beginCreate() {
+  function beginCreate(): void {
     setError('')
     setName('')
     setTemplate('blank')
-
-    setDraft({
-      mode: 'create',
-    })
+    setDraft({ mode: 'create' })
   }
 
   function beginRename(
     project: ResearchProject,
-  ) {
+  ): void {
     setError('')
     setName(project.name)
 
@@ -182,12 +177,12 @@ export function ProjectManager({
     })
   }
 
-  function cancelDraft() {
+  function cancelDraft(): void {
     setDraft(null)
     setError('')
   }
 
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent): void {
     event.preventDefault()
 
     if (!draft || blocked) {
@@ -222,13 +217,11 @@ export function ProjectManager({
         cancelDraft()
       }
     } catch (exception) {
-      setError(
-        errorMessage(exception),
-      )
+      setError(errorMessage(exception))
     }
   }
 
-  function open(project: ResearchProject) {
+  function open(project: ResearchProject): void {
     try {
       const latest = requireProject(
         localStorage,
@@ -236,8 +229,7 @@ export function ProjectManager({
         project.id,
       )
 
-      // Validate stored files before mounting
-      // the existing local editor.
+      // Validate local source before mounting Monaco.
       readProjectNodes(
         localStorage,
         ownerId,
@@ -245,18 +237,15 @@ export function ProjectManager({
       )
 
       setError('')
-
       onOpen(latest)
     } catch (exception) {
-      setError(
-        errorMessage(exception),
-      )
+      setError(errorMessage(exception))
     }
   }
 
   function duplicate(
     project: ResearchProject,
-  ) {
+  ): void {
     if (blocked) {
       return
     }
@@ -271,13 +260,11 @@ export function ProjectManager({
       setProjects(next)
       setError('')
     } catch (exception) {
-      setError(
-        errorMessage(exception),
-      )
+      setError(errorMessage(exception))
     }
   }
 
-  function remove(project: ResearchProject) {
+  function remove(project: ResearchProject): void {
     if (blocked) {
       return
     }
@@ -302,19 +289,13 @@ export function ProjectManager({
       setDraft(null)
       setError('')
     } catch (exception) {
-      setError(
-        errorMessage(exception),
-      )
-
+      setError(errorMessage(exception))
       return
     }
 
     try {
       localStorage.removeItem(
-        workspaceKey(
-          ownerId,
-          project.id,
-        ),
+        workspaceKey(ownerId, project.id),
       )
 
       removeProjectSession(
@@ -330,7 +311,7 @@ export function ProjectManager({
   }
 
   // ==========================================================
-  // Dashboard
+  // 4. Dashboard presentation
   // ==========================================================
 
   return (
@@ -345,7 +326,6 @@ export function ProjectManager({
         </button>
 
         <span className="rs-title-divider" />
-
         <span className="rs-title">
           Research Studio
         </span>
@@ -354,32 +334,23 @@ export function ProjectManager({
       <main className="rp-main">
         <div className="rp-content">
 
-          {/* ================================================
-              Server-backed project catalog
-
-              This component does not use localStorage.
-              Server projects cannot yet open in the local
-              workbench.
-              ================================================ */}
+          {/* Server-backed research projects */}
 
           <ServerProjectCatalogPanel
             key={ownerId}
+            onOpen={onOpenServer}
           />
 
           <hr
             style={{
+              margin: '32px 0',
               border: 0,
-              borderTop: '1px solid var(--rs-border)',
-              margin: '36px 0',
+              borderTop: '1px solid currentColor',
+              opacity: 0.15,
             }}
           />
 
-          {/* ================================================
-              Existing local research projects
-
-              Preserved until workspace integration and
-              explicit migration are implemented.
-              ================================================ */}
+          {/* Existing browser-backed projects */}
 
           <section aria-label="Local research projects">
             <div className="rp-heading">
@@ -393,6 +364,7 @@ export function ProjectManager({
               </div>
 
               <button
+                type="button"
                 className="rp-primary"
                 onClick={beginCreate}
                 disabled={blocked}
@@ -412,17 +384,14 @@ export function ProjectManager({
                       Last opened local project
                     </span>
 
-                    <strong>
-                      {resumeProject.name}
-                    </strong>
+                    <strong>{resumeProject.name}</strong>
                   </div>
                 </div>
 
                 <button
+                  type="button"
                   className="rp-secondary"
-                  onClick={() =>
-                    open(resumeProject)
-                  }
+                  onClick={() => open(resumeProject)}
                 >
                   Resume workspace
                   <ArrowRight size={15} />
@@ -450,7 +419,7 @@ export function ProjectManager({
                   <button
                     type="button"
                     onClick={cancelDraft}
-                    aria-label="Cancel local project form"
+                    aria-label="Cancel"
                   >
                     <X size={17} />
                   </button>
@@ -478,26 +447,25 @@ export function ProjectManager({
                     <select
                       value={template}
                       onChange={(event) =>
-  setTemplate(event.target.value as ProjectTemplate)
-}
+                        setTemplate(
+                          event.target.value as ProjectTemplate,
+                        )
+                      }
                     >
-                      {projectTemplates.map(
-                        (item) => (
-                          <option
-                            value={item.id}
-                            key={item.id}
-                          >
-                            {item.label}
-                          </option>
-                        ),
-                      )}
+                      {projectTemplates.map((item) => (
+                        <option
+                          value={item.id}
+                          key={item.id}
+                        >
+                          {item.label}
+                        </option>
+                      ))}
                     </select>
 
                     <small>
                       {
                         projectTemplates.find(
-                          (item) =>
-                            item.id === template,
+                          (item) => item.id === template,
                         )?.description
                       }
                     </small>
@@ -518,7 +486,7 @@ export function ProjectManager({
                     className="rp-primary"
                   >
                     {draft.mode === 'create'
-                      ? 'Create local project'
+                      ? 'Create project'
                       : 'Save name'}
                   </button>
                 </div>
@@ -526,10 +494,7 @@ export function ProjectManager({
             )}
 
             {error && (
-              <div
-                className="rp-error"
-                role="alert"
-              >
+              <div className="rp-error" role="alert">
                 {error}
               </div>
             )}
@@ -549,8 +514,9 @@ export function ProjectManager({
 
                 {query && (
                   <button
+                    type="button"
                     onClick={() => setQuery('')}
-                    aria-label="Clear local project search"
+                    aria-label="Clear project search"
                   >
                     <X size={14} />
                   </button>
@@ -578,126 +544,98 @@ export function ProjectManager({
                 </thead>
 
                 <tbody>
-                  {filteredProjects.map(
-                    (project) => (
-                      <tr key={project.id}>
-                        <td>
+                  {filteredProjects.map((project) => (
+                    <tr key={project.id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="rp-project-link"
+                          onClick={() => open(project)}
+                        >
+                          <FolderOpen size={20} />
+                          <span>{project.name}</span>
+                        </button>
+                      </td>
+
+                      <td>
+                        {
+                          projectTemplates.find(
+                            (item) => item.id === project.template,
+                          )?.label
+                        }
+                      </td>
+
+                      <td className="rp-date">
+                        {formatActivityDate(
+                          projectActivity.get(project.id)
+                            ?.lastOpenedAt ?? null,
+                        )}
+                      </td>
+
+                      <td className="rp-date">
+                        {formatActivityDate(
+                          projectActivity.get(project.id)
+                            ?.lastModifiedAt ?? null,
+                        )}
+                      </td>
+
+                      <td>
+                        <div className="rp-row-actions">
                           <button
-                            className="rp-project-link"
-                            onClick={() =>
-                              open(project)
-                            }
+                            type="button"
+                            className="rp-open"
+                            onClick={() => open(project)}
                           >
-                            <FolderOpen size={20} />
-
-                            <span>
-                              {project.name}
-                            </span>
+                            Open
+                            <ArrowRight size={14} />
                           </button>
-                        </td>
 
-                        <td>
-                          {
-                            projectTemplates.find(
-                              (item) =>
-                                item.id === project.template,
-                            )?.label
-                          }
-                        </td>
+                          <button
+                            type="button"
+                            onClick={() => beginRename(project)}
+                            title="Rename local project"
+                            aria-label={`Rename ${project.name}`}
+                          >
+                            <Pencil size={15} />
+                          </button>
 
-                        <td className="rp-date">
-                          {formatActivityDate(
-                            projectActivity
-                              .get(project.id)
-                              ?.lastOpenedAt ?? null,
-                          )}
-                        </td>
+                          <button
+                            type="button"
+                            onClick={() => duplicate(project)}
+                            title="Duplicate local project"
+                            aria-label={`Duplicate ${project.name}`}
+                          >
+                            <Copy size={15} />
+                          </button>
 
-                        <td className="rp-date">
-                          {formatActivityDate(
-                            projectActivity
-                              .get(project.id)
-                              ?.lastModifiedAt ?? null,
-                          )}
-                        </td>
-
-                        <td>
-                          <div className="rp-row-actions">
-                            <button
-                              className="rp-open"
-                              onClick={() =>
-                                open(project)
-                              }
-                            >
-                              Open
-                              <ArrowRight size={14} />
-                            </button>
-
-                            <button
-                              onClick={() =>
-                                beginRename(project)
-                              }
-                              title="Rename project"
-                              aria-label={`Rename ${project.name}`}
-                            >
-                              <Pencil size={15} />
-                            </button>
-
-                            <button
-                              onClick={() =>
-                                duplicate(project)
-                              }
-                              title="Duplicate project"
-                              aria-label={`Duplicate ${project.name}`}
-                            >
-                              <Copy size={15} />
-                            </button>
-
-                            <button
-                              className="rp-delete"
-                              onClick={() =>
-                                remove(project)
-                              }
-                              title="Delete project"
-                              aria-label={`Delete ${project.name}`}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ),
-                  )}
+                          <button
+                            type="button"
+                            className="rp-delete"
+                            onClick={() => remove(project)}
+                            title="Delete local project"
+                            aria-label={`Delete ${project.name}`}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
 
-            {filteredProjects.length === 0
-              && !blocked
-              && (
-                <div className="rp-empty">
-                  <FolderOpen
-                    size={38}
-                    strokeWidth={1.2}
-                  />
+            {filteredProjects.length === 0 && !blocked && (
+              <div className="rp-empty">
+                <FolderOpen size={38} strokeWidth={1.2} />
 
-                  <p>
-                    {query
-                      ? 'No matching local research projects.'
-                      : 'No local research projects yet.'}
-                  </p>
-
-                  {!query && (
-                    <button
-                      className="rp-secondary"
-                      onClick={beginCreate}
-                    >
-                      <Plus size={15} />
-                      Create your first local project
-                    </button>
-                  )}
-                </div>
-              )}
+                <p>
+                  {query
+                    ? 'No matching local research projects.'
+                    : 'No local research projects yet.'}
+                </p>
+              </div>
+            )}
           </section>
         </div>
       </main>
@@ -705,19 +643,10 @@ export function ProjectManager({
       <footer className="rs-statusbar">
         <div className="rs-status-group">
           <span className="rs-status-dot" />
-
-          <span>
-            {projects.length} local projects
-          </span>
-
-          <span>
-            Server and local storage
-          </span>
+          <span>Server and local storage</span>
         </div>
 
-        <span>
-          QuantDesk Research Studio
-        </span>
+        <span>QuantDesk Research Studio</span>
       </footer>
     </div>
   )
