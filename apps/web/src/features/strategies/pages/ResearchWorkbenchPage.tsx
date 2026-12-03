@@ -270,7 +270,7 @@ export default function ResearchWorkbenchPage({
         !leavePromptOpen,
     },
   )
-  
+
 
   return (
     <SharedResearchWorkbench
@@ -282,7 +282,7 @@ export default function ResearchWorkbenchPage({
       setLeavePromptOpen={setLeavePromptOpen}
       onExit={onExit}
     />
-    
+
   )
 }
 
@@ -461,8 +461,8 @@ export function ServerResearchWorkbenchPage({
   serverRunConfigurations={serverRunConfigurations}
   onExit={onExit}
 />
-    
-    
+
+
   )
 }
 

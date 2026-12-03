@@ -106,7 +106,7 @@ export function ResearchRevisionRestoreControls({
 
   runSettings,
   runConfigurationsVerified = false,
-  
+
 }: Props) {
   const workspace = useSyncExternalStore(
     restoration.subscribe,

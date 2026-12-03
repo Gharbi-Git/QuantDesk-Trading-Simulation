@@ -1291,7 +1291,7 @@ export function useServerResearchWorkspace(
 
     save:
       controller.save,
-    restoreRevision: 
+    restoreRevision:
       controller.restoreRevision,
 
     clearError:
