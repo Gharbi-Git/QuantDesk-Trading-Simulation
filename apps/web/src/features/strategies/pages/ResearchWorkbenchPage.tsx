@@ -3,6 +3,9 @@ import {
   getShortcutLabel,
   isConfigurableAction,
 } from '../types/shortcutPreferences'
+import {
+  ResearchRevisionHistoryDialog,
+} from '../components/projects/ResearchRevisionHistoryDialog'
 
 import {
   Fragment,
@@ -13,20 +16,11 @@ import {
 } from 'react'
 
 import {
-  hasResearchDialog,
-  requestResearchDecision,
-} from '../components/feedback/researchDialogs'
-
-import {
-  registerResearchLeaveGuard,
-  requestResearchLeave,
-} from '../types/researchNavigation'
-
-import {
   ArrowLeft,
   Columns2,
   Command,
   CircleDashed,
+  GitMerge,
   Package,
   Files,
   FolderOpen,
@@ -39,7 +33,18 @@ import {
   Search,
   X,
   Settings as SettingsIcon,
+  History,
 } from 'lucide-react'
+
+import {
+  hasResearchDialog,
+  requestResearchDecision,
+} from '../components/feedback/researchDialogs'
+
+import {
+  registerResearchLeaveGuard,
+  requestResearchLeave,
+} from '../types/researchNavigation'
 
 import { CommandPalette } from '../components/commands/CommandPalette'
 import { EditorTabMenu } from '../components/workbench/EditorTabMenu'
@@ -90,6 +95,18 @@ import type { ResearchDraftRecovery } from '../hooks/useResearchDraftRecovery'
 import {
   ResearchDraftRecoveryPanel,
 } from '../components/projects/ResearchDraftRecoveryPanel'
+
+import {
+  useLiveWorkspaceReconciliation,
+} from '../hooks/useLiveWorkspaceReconciliation'
+
+import type {
+  LiveWorkspaceReconciliation,
+} from '../hooks/useLiveWorkspaceReconciliation'
+
+import {
+  LiveResearchReconciliationDialog,
+} from '../components/projects/LiveResearchReconciliationDialog'
 
 import { useServerResearchWorkspace } from '../hooks/useServerResearchWorkspace'
 
@@ -192,6 +209,8 @@ type SharedWorkbenchProps = {
 
   draftRecovery?: ResearchDraftRecovery
 
+  liveConflict?: LiveWorkspaceReconciliation
+
   onExit: () => void
 }
 
@@ -227,6 +246,7 @@ export default function ResearchWorkbenchPage({
         !leavePromptOpen,
     },
   )
+  
 
   return (
     <SharedResearchWorkbench
@@ -238,6 +258,7 @@ export default function ResearchWorkbenchPage({
       setLeavePromptOpen={setLeavePromptOpen}
       onExit={onExit}
     />
+    
   )
 }
 
@@ -265,6 +286,12 @@ export function ServerResearchWorkbenchPage({
     useResearchDraftRecovery(
       ownerId,
       projectId,
+      server,
+    )
+
+  const liveConflict =
+    useLiveWorkspaceReconciliation(
+      ownerId,
       server,
     )
 
@@ -387,8 +414,11 @@ export function ServerResearchWorkbenchPage({
       preferencesState={preferencesState}
       setLeavePromptOpen={setLeavePromptOpen}
       draftRecovery={recovery}
+      liveConflict={liveConflict}
       onExit={onExit}
     />
+    
+    
   )
 }
 
@@ -404,6 +434,7 @@ function SharedResearchWorkbench({
   preferencesState,
   setLeavePromptOpen,
   draftRecovery,
+  liveConflict,
   onExit,
 }: SharedWorkbenchProps) {
   const {
@@ -420,6 +451,8 @@ function SharedResearchWorkbench({
   } = preferencesState
 
   const [settingsOpen, setSettingsOpen] =
+    useState(false)
+  const [historyOpen, setHistoryOpen] =
     useState(false)
 
   const layoutOwnerId =
@@ -1125,6 +1158,15 @@ function SharedResearchWorkbench({
   // ==========================================================
 
   async function confirmExit(): Promise<boolean> {
+    // Do not leave during live conflict reconciliation.
+
+ if (
+  historyOpen
+  || liveConflict?.isOpen()
+) {
+  return false
+}
+
     if (
       hasResearchDialog() ||
       settingsOpen ||
@@ -1635,6 +1677,25 @@ function SharedResearchWorkbench({
         event.stopImmediatePropagation()
       }
 
+     // Modal workspace inspectors take precedence
+// over global workbench commands.
+
+if (
+  historyOpen
+  || liveConflict?.isOpen()
+) {
+  if (
+    event.key !== 'Escape'
+    && (action || blocked)
+  ) {
+    consumeEvent()
+  }
+
+  // Preserve native modal Escape handling.
+
+  return
+}
+
       if (hasResearchDialog()) {
         if (action || blocked) {
           consumeEvent()
@@ -1820,6 +1881,33 @@ function SharedResearchWorkbench({
                 : 'Save'}
             </button>
 
+            {storage === 'server' && (
+  <button
+    type="button"
+    className="rs-tool-button"
+    disabled={
+      (workspace.isSaving?.() ?? false)
+      || settingsOpen
+      || Boolean(runConfigDialog)
+      || Boolean(paletteMode)
+      || Boolean(tabMenu)
+      || goToLineOpen
+      || Boolean(liveConflict?.isOpen())
+    }
+    title="Inspect committed workspace revisions"
+    onClick={() => {
+      if (hasResearchDialog()) {
+        return
+      }
+
+      setHistoryOpen(true)
+    }}
+  >
+    <History size={15} />
+
+    History
+  </button>
+)}
             <ExecutionControls
               activePythonFileId={
                 isRunnablePythonFile(currentFile)
@@ -2321,6 +2409,30 @@ function SharedResearchWorkbench({
               {workspace.status}
             </span>
 
+            {/* Live server revision conflict */}
+
+            {liveConflict?.available && (
+              <button
+                type="button"
+                className="rs-tool-button"
+                title="Reconcile your working copy with the latest server revision"
+                disabled={
+                  liveConflict.state.phase !== 'idle' ||
+                  settingsOpen ||
+                  runConfigDialog !== null ||
+                  paletteMode !== null ||
+                  tabMenu !== null ||
+                  goToLineOpen
+                }
+                onClick={() => {
+                  void liveConflict.begin()
+                }}
+              >
+                <GitMerge size={15} />
+                Resolve conflict
+              </button>
+            )}
+
             {(sessionSaveFailed || groupSaveFailed) && (
               <span
                 className="rs-save-error"
@@ -2665,6 +2777,33 @@ function SharedResearchWorkbench({
             onImportPreferences={replacePreferences}
             onResetAll={resetAllPreferences}
             onDismiss={() => setSettingsOpen(false)}
+          />
+        )}
+
+        {/* ==================================================
+            26. Live workspace reconciliation dialog
+
+            Keep the existing workbench mounted while
+            conflict resolution is in progress.
+            ================================================== */}
+
+                {liveConflict &&
+          liveConflict.state.phase !== 'idle' && (
+            <LiveResearchReconciliationDialog
+              reconciliation={liveConflict}
+            />
+          )}
+
+        {/* Workspace revision history dialog */}
+
+        {storage === 'server' && historyOpen && (
+          <ResearchRevisionHistoryDialog
+            key={project.id}
+            projectId={project.id}
+            projectName={project.name}
+            onCancel={() => {
+              setHistoryOpen(false)
+            }}
           />
         )}
       </div>
