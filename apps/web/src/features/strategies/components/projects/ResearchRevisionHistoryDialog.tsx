@@ -39,6 +39,17 @@ import {
 import {
   ResearchThemeContext,
 } from '../settings/ResearchThemeContext'
+import {
+  ResearchRevisionRestoreControls,
+} from './ResearchRevisionRestoreControls'
+
+import type {
+  ResearchRevisionRestoration,
+} from './ResearchRevisionRestoreControls'
+
+import type {
+  ProjectExecutionSettings,
+} from '../../types/runConfigurations'
 
 import {
   ThemedMonacoEditor,
@@ -58,9 +69,14 @@ type Props = {
 
   projectName: string
 
+  restoration?: ResearchRevisionRestoration
+
+  restorationBusy?: boolean
+
+  runSettings: ProjectExecutionSettings
+
   onCancel: () => void
 }
-
 type SnapshotViewerProps = {
   snapshot: HistoricalSnapshot
 }
@@ -473,6 +489,12 @@ export function ResearchRevisionHistoryDialog({
 
   projectName,
 
+  restoration,
+
+  restorationBusy = false,
+
+  runSettings,
+
   onCancel,
 }: Props) {
   const preferences =
@@ -532,14 +554,15 @@ export function ResearchRevisionHistoryDialog({
 
       <header className="rs-titlebar">
         <button
-          type="button"
-          className="rs-back-button"
-          onClick={onCancel}
-        >
-          <ArrowLeft size={16} />
+  type="button"
+  className="rs-back-button"
+  onClick={onCancel}
+  disabled={restorationBusy}
+>
+  <ArrowLeft size={16} />
 
-          Workbench
-        </button>
+  Workbench
+</button>
 
         <span className="rs-title-divider" />
 
@@ -548,12 +571,22 @@ export function ResearchRevisionHistoryDialog({
 
           Workspace revision history
         </span>
-        <button
+      <button
   type="button"
   className="rs-tool-button"
   aria-pressed={comparisonOpen}
+  disabled={restorationBusy}
   onClick={() => {
-    setComparisonOpen((previous) => !previous)
+    if (
+      restoration?.getSnapshot().status
+      === 'saving'
+    ) {
+      return
+    }
+
+    setComparisonOpen(
+      (previous) => !previous,
+    )
   }}
 >
   {comparisonOpen
@@ -573,6 +606,13 @@ export function ResearchRevisionHistoryDialog({
       {/* ======================================================
           Main history layout
           ====================================================== */}
+          {!comparisonOpen && restoration && (
+  <ResearchRevisionRestoreControls
+    history={history}
+    restoration={restoration}
+    runSettings={runSettings}
+  />
+)}
 {comparisonOpen ? (
   <ResearchRevisionComparisonPanel
     key={projectId}
@@ -602,7 +642,9 @@ export function ResearchRevisionHistoryDialog({
               type="button"
               className="rs-tool-button"
               title="Refresh workspace history"
-              disabled={history.loading}
+             disabled={
+  history.loading || restorationBusy
+}
               onClick={() => {
                 void history.refresh()
               }}
@@ -698,6 +740,7 @@ export function ResearchRevisionHistoryDialog({
                 <button
                   key={revision.id}
                   type="button"
+                  disabled={restorationBusy}
                   className={
                     selected
                       ? 'rh-revision-row rh-selected'

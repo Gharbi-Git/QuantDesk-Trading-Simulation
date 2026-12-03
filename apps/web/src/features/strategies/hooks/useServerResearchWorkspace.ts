@@ -25,6 +25,7 @@ import {
 import type {
   WorkspaceNode,
 } from '../types/workspace'
+
 import type {
   ReconciliationPlan,
 } from '../types/workspaceReconciliation'
@@ -75,6 +76,13 @@ export type ServerWorkspacePersistence = Pick<
   ResearchWorkspaceAdapter,
   'load' | 'save'
 >
+export interface ResearchRevisionRestoreSource {
+  revision: NonNullable<
+    ServerWorkspaceSnapshot['revision']
+  >
+
+  nodes: WorkspaceNode[]
+}
 
 export interface ServerWorkspaceLoadOptions {
   /**
@@ -119,11 +127,17 @@ function initialState(
 ): ServerWorkspaceState {
   return {
     projectId,
+
     status: 'idle',
+
     baseline: null,
+
     nodes: [],
+
     dirty: false,
+
     error: null,
+
     requiresReload: true,
   }
 }
@@ -134,7 +148,9 @@ function describeError(
   if (error instanceof ResearchApiError) {
     return {
       code: error.code,
+
       message: error.message,
+
       status: error.status,
     }
   }
@@ -155,11 +171,13 @@ function calculateDirty(
   baseline: ServerWorkspaceSnapshot | null,
   nodes: WorkspaceNode[],
 ): boolean {
-  return baseline !== null
+  return (
+    baseline !== null
     && !areWorkspaceNodesEqual(
       baseline.nodes,
       nodes,
     )
+  )
 }
 
 // ============================================================
@@ -242,12 +260,60 @@ export function canSaveServerWorkspace(
  * All workspace updates must pass through updateNodes
  * or replaceNodes.
  */
+export function canRestoreResearchRevision(
+  state: ServerWorkspaceState,
+
+  source: ResearchRevisionRestoreSource,
+): boolean {
+  const baseline = state.baseline
+
+  const current = baseline?.revision
+
+  if (
+    state.status !== 'ready'
+    || state.requiresReload
+    || state.dirty
+    || baseline === null
+    || !current
+  ) {
+    return false
+  }
+
+  const revision = source.revision
+
+  if (
+    revision.projectId.toLowerCase()
+      !== state.projectId.toLowerCase()
+    || baseline.project.id.toLowerCase()
+      !== state.projectId.toLowerCase()
+    || revision.id.toLowerCase()
+      === current.id.toLowerCase()
+    || !Number.isSafeInteger(
+      revision.revisionNumber,
+    )
+    || revision.revisionNumber < 1
+    || revision.revisionNumber
+      >= current.revisionNumber
+  ) {
+    return false
+  }
+
+  return (
+    isValidWorkspace(source.nodes)
+    && areWorkspaceNodesEqual(
+      baseline.nodes,
+      state.nodes,
+    )
+  )
+}
 export function createServerResearchWorkspace(
   projectId: string,
+
   persistence: ServerWorkspacePersistence =
     researchWorkspaceAdapter,
 ) {
   let state = initialState(projectId)
+  let restoringRevision = false
 
   const listeners = new Set<() => void>()
 
@@ -303,6 +369,7 @@ export function createServerResearchWorkspace(
     }
 
     // Never silently overwrite unsaved source.
+
     if (
       state.dirty
       && options.discardChanges !== true
@@ -312,6 +379,7 @@ export function createServerResearchWorkspace(
 
     const operation = {
       controller: new AbortController(),
+
       previous: state,
     }
 
@@ -319,18 +387,23 @@ export function createServerResearchWorkspace(
 
     publish({
       ...state,
+
       status: 'loading',
+
       error: null,
+
       requiresReload: true,
     })
 
     try {
       const response = await persistence.load(
         projectId,
+
         operation.controller.signal,
       )
 
       // Ignore stale and cancelled requests.
+
       if (
         activeLoad !== operation
         || operation.controller.signal.aborted
@@ -338,22 +411,29 @@ export function createServerResearchWorkspace(
         return false
       }
 
-      const baseline = cloneSnapshot(response)
+      const baseline =
+        cloneSnapshot(response)
 
       // Saved and editable nodes are independent.
-      const workingCopy = cloneNodes(
-        baseline.nodes,
-      )
+
+      const workingCopy =
+        cloneNodes(baseline.nodes)
 
       activeLoad = null
 
       publish({
         projectId,
+
         status: 'ready',
+
         baseline,
+
         nodes: workingCopy,
+
         dirty: false,
+
         error: null,
+
         requiresReload: false,
       })
 
@@ -370,11 +450,14 @@ export function createServerResearchWorkspace(
 
       // Even an explicitly requested discard must
       // not destroy local changes when loading fails.
+
       publish({
         ...operation.previous,
 
         status: 'error',
+
         error: describeError(error),
+
         requiresReload: true,
       })
 
@@ -398,6 +481,7 @@ export function createServerResearchWorkspace(
     operation.controller.abort()
 
     // Restore the exact state that preceded the load.
+
     publish(operation.previous)
   }
 
@@ -405,17 +489,22 @@ export function createServerResearchWorkspace(
   // 7. Working copy mutations
   // ==========================================================
 
-  function replaceNodes(
-    nextNodes: WorkspaceNode[],
-  ): boolean {
-    if (!canEditServerWorkspace(state)) {
-      return false
-    }
+ function replaceNodes(
+  nextNodes: WorkspaceNode[],
+): boolean {
+  if (
+    restoringRevision
+    || !canEditServerWorkspace(state)
+  ) {
+    return false
+  }
 
     if (!isValidWorkspace(nextNodes)) {
       throw new ResearchApiError(
         0,
+
         'INVALID_WORKING_COPY',
+
         'The working copy contains an invalid file hierarchy.',
       )
     }
@@ -429,7 +518,8 @@ export function createServerResearchWorkspace(
       return false
     }
 
-    const workingCopy = cloneNodes(nextNodes)
+    const workingCopy =
+      cloneNodes(nextNodes)
 
     publish({
       ...state,
@@ -443,6 +533,7 @@ export function createServerResearchWorkspace(
 
       // Clear correctable errors after editing,
       // but preserve unresolved conflicts.
+
       error:
         state.status === 'ready'
         && !state.requiresReload
@@ -458,13 +549,17 @@ export function createServerResearchWorkspace(
    * including changes made while a save is in progress.
    */
   function updateNodes(
-    updater: WorkspaceUpdater,
-  ): boolean {
-    if (!canEditServerWorkspace(state)) {
-      return false
-    }
+  updater: WorkspaceUpdater,
+): boolean {
+  if (
+    restoringRevision
+    || !canEditServerWorkspace(state)
+  ) {
+    return false
+  }
 
-    const previous = cloneNodes(state.nodes)
+    const previous =
+      cloneNodes(state.nodes)
 
     return replaceNodes(
       updater(previous),
@@ -474,6 +569,187 @@ export function createServerResearchWorkspace(
   // ==========================================================
   // 8. Save the exact captured working copy
   // ==========================================================
+  // ============================================================
+// Non-destructive historical workspace restoration
+// ============================================================
+
+async function restoreRevision(
+  expected: ServerWorkspaceState,
+
+  source: ResearchRevisionRestoreSource,
+): Promise<boolean> {
+  // The working copy must still be exactly the
+  // state observed when restoration was confirmed.
+
+  if (
+    restoringRevision
+    || state !== expected
+    || !canRestoreResearchRevision(
+      state,
+      source,
+    )
+    || state.baseline === null
+    || state.baseline.revision === null
+  ) {
+    return false
+  }
+
+  const capturedBaseline =
+    cloneSnapshot(state.baseline)
+
+  const currentRevision =
+    capturedBaseline.revision!
+
+  const submittedNodes =
+    cloneNodes(source.nodes)
+
+  const expectsNewRevision =
+    !areWorkspaceNodesEqual(
+      capturedBaseline.nodes,
+      submittedNodes,
+    )
+
+  // Do not modify the editable workspace before
+  // the backend confirms the restoration.
+
+  restoringRevision = true
+
+  publish({
+    ...state,
+
+    status: 'saving',
+
+    error: null,
+  })
+
+  try {
+    // Reuse the existing workspace save contract.
+    //
+    // The expected revision is the current baseline,
+    // not the historical revision being restored.
+
+    const result = await persistence.save(
+      capturedBaseline,
+
+      submittedNodes,
+    )
+
+    // Validate the confirmed result before adopting
+    // the restored source as the active workspace.
+
+    if (
+      result.project.id.toLowerCase()
+        !== projectId.toLowerCase()
+      || result.revision.projectId.toLowerCase()
+        !== projectId.toLowerCase()
+      || !areWorkspaceNodesEqual(
+        result.nodes,
+        submittedNodes,
+      )
+      || result.createdNewRevision
+        !== expectsNewRevision
+    ) {
+      throw new Error(
+        'The server returned an inconsistent restoration result.',
+      )
+    }
+
+    if (expectsNewRevision) {
+      if (
+        result.revision.revisionNumber
+          !== currentRevision.revisionNumber + 1
+        || result.revision.id.toLowerCase()
+          === currentRevision.id.toLowerCase()
+      ) {
+        throw new Error(
+          'The restored workspace did not produce the expected new revision.',
+        )
+      }
+    } else {
+      // Identical source is a valid no-op.
+      // The backend must retain the current revision.
+
+      if (
+        result.revision.id.toLowerCase()
+          !== currentRevision.id.toLowerCase()
+        || result.revision.revisionNumber
+          !== currentRevision.revisionNumber
+      ) {
+        throw new Error(
+          'An unchanged restoration returned an unexpected revision.',
+        )
+      }
+    }
+
+    const confirmedBaseline =
+      cloneSnapshot({
+        project: result.project,
+
+        revision: result.revision,
+
+        nodes: result.nodes,
+      })
+
+    const workingCopy =
+      cloneNodes(
+        confirmedBaseline.nodes,
+      )
+
+    restoringRevision = false
+
+    // Publish the new saved baseline and editable
+    // source together, after successful persistence.
+
+    publish({
+      ...state,
+
+      status: 'ready',
+
+      baseline: confirmedBaseline,
+
+      nodes: workingCopy,
+
+      dirty: false,
+
+      error: null,
+
+      requiresReload: false,
+    })
+
+    return true
+  } catch (error) {
+    restoringRevision = false
+
+    const failure =
+      describeError(error)
+
+    const recoverable =
+      isRecoverableSaveRejection(failure)
+
+    // Preserve both the old saved baseline and the
+    // current editable source if restoration fails.
+
+    publish({
+      ...state,
+
+      status:
+        failure.status === 409
+          ? 'conflict'
+          : recoverable
+            ? 'ready'
+            : 'error',
+
+      error: failure,
+
+      requiresReload: !recoverable,
+    })
+
+    // Never automatically retry an uncertain
+    // restoration request.
+
+    return false
+  }
+}
 
   async function save(): Promise<boolean> {
     if (
@@ -486,6 +762,7 @@ export function createServerResearchWorkspace(
 
     // A clean workspace with an existing revision
     // does not require another HTTP mutation.
+
     if (
       !state.dirty
       && state.baseline.revision !== null
@@ -495,6 +772,7 @@ export function createServerResearchWorkspace(
 
     // Capture both snapshots before beginning
     // the asynchronous operation.
+
     const capturedBaseline =
       cloneSnapshot(state.baseline)
 
@@ -503,20 +781,25 @@ export function createServerResearchWorkspace(
 
     publish({
       ...state,
+
       status: 'saving',
+
       error: null,
     })
 
     try {
       const result = await persistence.save(
         capturedBaseline,
+
         submittedNodes,
       )
 
       const confirmedBaseline =
         cloneSnapshot({
           project: result.project,
+
           revision: result.revision,
+
           nodes: result.nodes,
         })
 
@@ -541,12 +824,14 @@ export function createServerResearchWorkspace(
         ),
 
         error: null,
+
         requiresReload: false,
       })
 
       return true
     } catch (error) {
-      const failure = describeError(error)
+      const failure =
+        describeError(error)
 
       const recoverable =
         isRecoverableSaveRejection(failure)
@@ -568,133 +853,289 @@ export function createServerResearchWorkspace(
 
       // The baseline and the current source remain
       // untouched. No automatic retries are attempted.
+
       return false
     }
   }
-/**
- * Apply a prepared draft reconciliation without
- * performing a server mutation.
- *
- * The expected state must still be the exact
- * state captured before preparing the merge.
- */
-function applyDraftReconciliation(
-  expected: ServerWorkspaceState,
-  plan: ReconciliationPlan,
-  choices: ReadonlyMap<string, WorkspaceMergeChoice>,
-): boolean {
-  if (
-    state !== expected
-    || state.status !== 'ready'
-    || state.baseline === null
-    || state.dirty
-    || state.requiresReload
-  ) {
-    return false
-  }
 
-  const snapshots = plan.getSnapshots()
-
-  if (
-    snapshots.source.kind !== 'draft'
-    || snapshots.projectId.toLowerCase()
-      !== projectId.toLowerCase()
-  ) {
-    return false
-  }
-
-  const result = plan.resolve(choices)
-
-  if (result.status !== 'ready') {
-    return false
-  }
-
-  const current = state.baseline
-
-  const next = result.baseline
-
-  if (
-    next.project.id.toLowerCase()
-      !== projectId.toLowerCase()
-  ) {
-    return false
-  }
-
-  const currentNumber =
-    current.revision?.revisionNumber ?? 0
-
-  const nextNumber =
-    next.revision?.revisionNumber ?? 0
-
-  const currentId =
-    current.revision?.id.toLowerCase() ?? null
-
-  const nextId =
-    next.revision?.id.toLowerCase() ?? null
-
-  // Never replace a newer observed revision with
-  // an older reconciliation baseline.
-  if (
-    nextNumber < currentNumber
-    || next.project.version < current.project.version
-  ) {
-    return false
-  }
-
-  if (
-    (nextNumber === currentNumber)
-    !== (nextId === currentId)
-  ) {
-    return false
-  }
-
-  // Immutable revisions must have identical source.
-  if (
-    nextId === currentId
-    && !areWorkspaceNodesEqual(
-      current.nodes,
-      next.nodes,
-    )
-  ) {
-    return false
-  }
-
-  if (
-    !isValidWorkspace(next.nodes)
-    || !isValidWorkspace(result.nodes)
-  ) {
-    return false
-  }
-
-  const baseline = cloneSnapshot(next)
-
-  const workingCopy = cloneNodes(result.nodes)
-
-  // Publish the baseline and working copy together.
-  // There must never be an intermediate clean state.
-  publish({
-    ...state,
-
-    status: 'ready',
-
-    baseline,
-
-    nodes: workingCopy,
-
-    dirty: calculateDirty(
-      baseline,
-      workingCopy,
-    ),
-
-    error: null,
-
-    requiresReload: false,
-  })
-
-  return true
-}
   // ==========================================================
-  // 9. Dismiss correctable errors
+  // 9. Atomic reconciliation application
+  // ==========================================================
+
+  /**
+   * Apply a prepared reconciliation without performing
+   * a server mutation.
+   *
+   * Supports stale browser recovery drafts and
+   * active optimistic concurrency conflicts.
+   *
+   * The expected state must still be the exact state
+   * captured before preparing the merge.
+   */
+  function applyReconciliation(
+    sourceKind: 'draft' | 'live-conflict',
+
+    expected: ServerWorkspaceState,
+
+    plan: ReconciliationPlan,
+
+    choices: ReadonlyMap<
+      string,
+      WorkspaceMergeChoice
+    >,
+  ): boolean {
+    // --------------------------------------------------------
+    // Validate active workspace identity
+    // --------------------------------------------------------
+
+    if (
+      state !== expected
+      || state.baseline === null
+    ) {
+      return false
+    }
+
+    // --------------------------------------------------------
+    // Validate reconciliation availability
+    // --------------------------------------------------------
+
+    if (sourceKind === 'draft') {
+      if (
+        state.status !== 'ready'
+        || state.dirty
+        || state.requiresReload
+      ) {
+        return false
+      }
+    } else {
+      if (
+        state.status !== 'conflict'
+        || !state.requiresReload
+      ) {
+        return false
+      }
+    }
+
+    const snapshots =
+      plan.getSnapshots()
+
+    // --------------------------------------------------------
+    // Validate source and project identity
+    // --------------------------------------------------------
+
+    if (
+      snapshots.source.kind !== sourceKind
+      || snapshots.projectId.toLowerCase()
+        !== projectId.toLowerCase()
+    ) {
+      return false
+    }
+
+    const current = state.baseline
+
+    const currentNumber =
+      current.revision?.revisionNumber ?? 0
+
+    const currentId =
+      current.revision?.id.toLowerCase() ?? null
+
+    // --------------------------------------------------------
+    // Protect the original live working copy
+    // --------------------------------------------------------
+
+    // A live conflict plan must describe exactly
+    // the active baseline and unsaved working copy.
+
+    if (sourceKind === 'live-conflict') {
+      if (
+        snapshots.baseRevisionNumber
+          !== currentNumber
+
+        || (
+          snapshots.baseRevisionId?.toLowerCase()
+          ?? null
+        ) !== currentId
+
+        || !areWorkspaceNodesEqual(
+          snapshots.baseNodes,
+          current.nodes,
+        )
+
+        || !areWorkspaceNodesEqual(
+          snapshots.localNodes,
+          state.nodes,
+        )
+      ) {
+        return false
+      }
+    }
+
+    // --------------------------------------------------------
+    // Resolve the user's explicit decisions
+    // --------------------------------------------------------
+
+    const result =
+      plan.resolve(choices)
+
+    if (result.status !== 'ready') {
+      return false
+    }
+
+    const next = result.baseline
+
+    if (
+      next.project.id.toLowerCase()
+        !== projectId.toLowerCase()
+    ) {
+      return false
+    }
+
+    const nextNumber =
+      next.revision?.revisionNumber ?? 0
+
+    const nextId =
+      next.revision?.id.toLowerCase() ?? null
+
+    // --------------------------------------------------------
+    // Prevent baseline regression
+    // --------------------------------------------------------
+
+    if (
+      nextNumber < currentNumber
+      || next.project.version < current.project.version
+    ) {
+      return false
+    }
+
+    if (
+      (nextNumber === currentNumber)
+      !== (nextId === currentId)
+    ) {
+      return false
+    }
+
+    // A live revision conflict should advance
+    // the observed workspace revision.
+
+    if (
+      sourceKind === 'live-conflict'
+      && nextNumber <= currentNumber
+    ) {
+      return false
+    }
+
+    // --------------------------------------------------------
+    // Protect immutable revision source
+    // --------------------------------------------------------
+
+    if (
+      nextId === currentId
+      && !areWorkspaceNodesEqual(
+        current.nodes,
+        next.nodes,
+      )
+    ) {
+      return false
+    }
+
+    // --------------------------------------------------------
+    // Validate the complete merged workspace
+    // --------------------------------------------------------
+
+    if (
+      !isValidWorkspace(next.nodes)
+      || !isValidWorkspace(result.nodes)
+    ) {
+      return false
+    }
+
+    const baseline =
+      cloneSnapshot(next)
+
+    const workingCopy =
+      cloneNodes(result.nodes)
+
+    // --------------------------------------------------------
+    // Publish one atomic state transition
+    // --------------------------------------------------------
+
+    // Publish the new baseline and reconciled source
+    // together, with no intermediate clean state.
+
+    publish({
+      ...state,
+
+      status: 'ready',
+
+      baseline,
+
+      nodes: workingCopy,
+
+      dirty: calculateDirty(
+        baseline,
+        workingCopy,
+      ),
+
+      error: null,
+
+      requiresReload: false,
+    })
+
+    return true
+  }
+
+  // ==========================================================
+  // 10. Apply stale draft reconciliation
+  // ==========================================================
+
+  function applyDraftReconciliation(
+    expected: ServerWorkspaceState,
+
+    plan: ReconciliationPlan,
+
+    choices: ReadonlyMap<
+      string,
+      WorkspaceMergeChoice
+    >,
+  ): boolean {
+    return applyReconciliation(
+      'draft',
+
+      expected,
+
+      plan,
+
+      choices,
+    )
+  }
+
+  // ==========================================================
+  // 11. Apply live workspace reconciliation
+  // ==========================================================
+
+  function applyLiveReconciliation(
+    expected: ServerWorkspaceState,
+
+    plan: ReconciliationPlan,
+
+    choices: ReadonlyMap<
+      string,
+      WorkspaceMergeChoice
+    >,
+  ): boolean {
+    return applyReconciliation(
+      'live-conflict',
+
+      expected,
+
+      plan,
+
+      choices,
+    )
+  }
+
+  // ==========================================================
+  // 12. Dismiss correctable errors
   // ==========================================================
 
   function clearError(): boolean {
@@ -708,27 +1149,39 @@ function applyDraftReconciliation(
 
     publish({
       ...state,
+
       error: null,
     })
 
     return true
   }
 
-return {
-  getSnapshot,
-  subscribe,
-  load,
-  cancelLoad,
-  replaceNodes,
-  updateNodes,
-  save,
-  clearError,
-  applyDraftReconciliation,
-}
+  // ==========================================================
+  // 13. Public controller interface
+  // ==========================================================
+
+  return {
+    getSnapshot,
+
+    subscribe,
+
+    load,
+
+    cancelLoad,
+replaceNodes,
+updateNodes,
+save,
+restoreRevision,
+clearError,
+
+    applyDraftReconciliation,
+
+    applyLiveReconciliation,
+  }
 }
 
 // ============================================================
-// 10. React integration
+// 14. React integration
 // ============================================================
 
 /**
@@ -740,22 +1193,31 @@ return {
  */
 export function useServerResearchWorkspace(
   projectId: string,
+
   persistence: ServerWorkspacePersistence =
     researchWorkspaceAdapter,
 ) {
   const controller = useMemo(
-    () => createServerResearchWorkspace(
-      projectId,
-      persistence,
-    ),
+    () =>
+      createServerResearchWorkspace(
+        projectId,
+        persistence,
+      ),
+
     [projectId, persistence],
   )
 
   const state = useSyncExternalStore(
     controller.subscribe,
+
     controller.getSnapshot,
+
     controller.getSnapshot,
   )
+
+  // ----------------------------------------------------------
+  // Load and cleanup
+  // ----------------------------------------------------------
 
   useEffect(() => {
     void controller.load()
@@ -765,9 +1227,14 @@ export function useServerResearchWorkspace(
       //
       // Do not abort a submitted mutation and assume
       // that the server has rolled it back.
+
       controller.cancelLoad()
     }
   }, [controller])
+
+  // ----------------------------------------------------------
+  // Derived workspace state
+  // ----------------------------------------------------------
 
   const project =
     state.baseline?.project ?? null
@@ -788,30 +1255,59 @@ export function useServerResearchWorkspace(
     state.status === 'loading'
     || state.status === 'saving'
 
+  // ==========================================================
+  // 15. Public React hook interface
+  // ==========================================================
+
   return {
-  ...state,
+    ...state,
 
-  getSnapshot: controller.getSnapshot,
+    getSnapshot:
+      controller.getSnapshot,
 
-  subscribe: controller.subscribe,
+    subscribe:
+      controller.subscribe,
 
-  project,
-  revision,
-  savedNodes,
+    project,
+
+    revision,
+
+    savedNodes,
 
     canEdit,
+
     canSave,
+
     busy,
 
-    load: controller.load,
-    replaceNodes: controller.replaceNodes,
-    updateNodes: controller.updateNodes,
-    save: controller.save,
-    clearError: controller.clearError,
+    load:
+      controller.load,
+
+    replaceNodes:
+      controller.replaceNodes,
+
+    updateNodes:
+      controller.updateNodes,
+
+    save:
+      controller.save,
+    restoreRevision: 
+      controller.restoreRevision,
+
+    clearError:
+      controller.clearError,
+
     applyDraftReconciliation:
-  controller.applyDraftReconciliation,
+      controller.applyDraftReconciliation,
+
+    applyLiveReconciliation:
+      controller.applyLiveReconciliation,
   }
 }
+
+// ============================================================
+// 16. Public React hook type
+// ============================================================
 
 export type ServerResearchWorkspace =
   ReturnType<typeof useServerResearchWorkspace>

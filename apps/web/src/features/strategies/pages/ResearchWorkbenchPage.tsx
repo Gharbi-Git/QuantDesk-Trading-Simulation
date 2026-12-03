@@ -6,6 +6,9 @@ import {
 import {
   ResearchRevisionHistoryDialog,
 } from '../components/projects/ResearchRevisionHistoryDialog'
+import type {
+  ResearchRevisionRestoration,
+} from '../components/projects/ResearchRevisionRestoreControls'
 
 import {
   Fragment,
@@ -210,6 +213,7 @@ type SharedWorkbenchProps = {
   draftRecovery?: ResearchDraftRecovery
 
   liveConflict?: LiveWorkspaceReconciliation
+  revisionRestoration?: ResearchRevisionRestoration
 
   onExit: () => void
 }
@@ -407,16 +411,17 @@ export function ServerResearchWorkbenchPage({
 
   return (
     <SharedResearchWorkbench
-      ownerId={ownerId}
-      project={server.baseline.project}
-      storage="server"
-      workspace={workspace}
-      preferencesState={preferencesState}
-      setLeavePromptOpen={setLeavePromptOpen}
-      draftRecovery={recovery}
-      liveConflict={liveConflict}
-      onExit={onExit}
-    />
+  ownerId={ownerId}
+  project={server.baseline.project}
+  storage="server"
+  workspace={workspace}
+  preferencesState={preferencesState}
+  setLeavePromptOpen={setLeavePromptOpen}
+  draftRecovery={recovery}
+  liveConflict={liveConflict}
+  revisionRestoration={server}
+  onExit={onExit}
+/>
     
     
   )
@@ -435,6 +440,7 @@ function SharedResearchWorkbench({
   setLeavePromptOpen,
   draftRecovery,
   liveConflict,
+  revisionRestoration,
   onExit,
 }: SharedWorkbenchProps) {
   const {
@@ -2796,16 +2802,38 @@ if (
 
         {/* Workspace revision history dialog */}
 
-        {storage === 'server' && historyOpen && (
-          <ResearchRevisionHistoryDialog
-            key={project.id}
-            projectId={project.id}
-            projectName={project.name}
-            onCancel={() => {
-              setHistoryOpen(false)
-            }}
-          />
-        )}
+{storage === 'server' && historyOpen && (
+  <ResearchRevisionHistoryDialog
+    key={project.id}
+
+    projectId={project.id}
+
+    projectName={project.name}
+
+    restoration={revisionRestoration}
+
+    restorationBusy={
+      workspace.isSaving?.() ?? false
+    }
+
+    runSettings={runSettings}
+
+    onCancel={() => {
+      // Never close the history interface while
+      // a restoration mutation is in progress.
+
+      if (
+        workspace.isSaving?.()
+        || revisionRestoration
+          ?.getSnapshot().status === 'saving'
+      ) {
+        return
+      }
+
+      setHistoryOpen(false)
+    }}
+  />
+)}
       </div>
     </ResearchThemeContext.Provider>
   )
