@@ -3,7 +3,7 @@
 #
 # The build stage compiles the trusted runner.
 # The test stage verifies Linux-specific behavior
-# under a non-root execution identity.
+# and strict lint compliance under a non-root identity.
 #
 # OCI sandbox supervision remains under development.
 
@@ -27,12 +27,16 @@ RUN cargo build --release --locked
 
 # Dedicated Linux test target.
 #
-# This stage is not included in the final
-# runner runtime image.
+# Compiler tools and test fixtures are not copied
+# into the final runner runtime image.
 
 FROM build AS test
 
 WORKDIR /repo
+
+# Linux-specific lint validation requires Clippy.
+
+RUN rustup component add clippy --toolchain 1.100.0
 
 # Existing cross-language archive fixtures.
 
@@ -54,7 +58,17 @@ USER 65532:65532
 
 WORKDIR /repo/services/strategy-runner
 
+# Standard Linux regression suite.
+#
+# Storage fault injection is executed separately
+# with a dedicated bounded tmpfs.
+
 RUN cargo test --locked --offline
+
+# Validate all Linux-specific library, binary,
+# example and integration test code.
+
+RUN cargo clippy --all-targets --locked --offline -- -D warnings
 
 
 # Minimal trusted runner runtime.
