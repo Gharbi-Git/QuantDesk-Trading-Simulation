@@ -1,5 +1,16 @@
-//! QuantDesk runner bootstrap. No strategy container launching or exchange routing yet.
-pub fn runner_component_name() -> &'static str { "quantdesk-strategy-runner" }
+#![forbid(unsafe_code)]
+
+//! QuantDesk Strategy Runner.
+//!
+//! Provides controlled research execution infrastructure.
+//! Public execution orchestration and financial routing
+//! are implemented in later milestones.
+
+pub mod runtime;
+
+pub fn runner_component_name() -> &'static str {
+    "quantdesk-strategy-runner"
+}
 
 #[cfg(test)]
 mod tests {
