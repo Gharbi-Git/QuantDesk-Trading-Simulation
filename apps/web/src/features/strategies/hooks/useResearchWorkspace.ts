@@ -349,4 +349,23 @@ autosave.delayMs, storageKey, saveError])
 }
 
 export type ResearchWorkspace =
-  ReturnType<typeof useResearchWorkspace>
+  Omit<
+    ReturnType<typeof useResearchWorkspace>,
+    'save'
+  > & {
+    save: () => boolean | Promise<boolean>
+
+    /**
+     * Server-backed workspaces may have an active
+     * asynchronous save operation.
+     */
+    isSaving?: () => boolean
+
+    /**
+     * Read the latest pending-change state.
+     *
+     * Unlike a render-time dirty flag, this can be
+     * checked again after awaiting an HTTP save.
+     */
+    hasPendingChanges?: () => boolean
+  }

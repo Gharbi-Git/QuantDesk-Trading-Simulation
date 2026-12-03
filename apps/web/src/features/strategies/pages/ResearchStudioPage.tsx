@@ -1,4 +1,3 @@
-
 import {
   lazy,
   Suspense,
@@ -14,18 +13,46 @@ import {
 
 import {
   recordProjectOpened,
-  rememberActiveProject,
-  restoreActiveProject,
 } from '../types/session'
+
+import {
+  createLocalResearchTarget,
+  createServerResearchReference,
+  rememberResearchSelection,
+  researchSelectionKey,
+  resolveResearchSelection,
+  restoreResearchSelection,
+} from '../types/researchProjectTarget'
+
+import type {
+  ResearchStudioSelection,
+} from '../types/researchProjectTarget'
 
 import type {
   ResearchProject,
 } from '../types/projects'
 
+import type {
+  ResearchProjectResponse,
+} from '../api/researchContracts'
+
 import './research-studio.css'
+
+// ============================================================
+// 1. Lazy-loaded workbench entry points
+// ============================================================
 
 const ResearchWorkbenchPage = lazy(
   () => import('./ResearchWorkbenchPage'),
+)
+
+const ServerResearchWorkbenchPage = lazy(
+  () =>
+    import('./ResearchWorkbenchPage').then(
+      (module) => ({
+        default: module.ServerResearchWorkbenchPage,
+      }),
+    ),
 )
 
 type ResearchStudioProps = {
@@ -33,9 +60,20 @@ type ResearchStudioProps = {
   onExit: () => void
 }
 
-function clearActiveProject(ownerId: string) {
+type AuthenticatedResearchStudioProps = {
+  ownerId: string
+  onExit: () => void
+}
+
+// ============================================================
+// 2. Session helpers
+// ============================================================
+
+function clearActiveProject(
+  ownerId: string,
+): void {
   try {
-    rememberActiveProject(
+    rememberResearchSelection(
       sessionStorage,
       ownerId,
       null,
@@ -45,62 +83,80 @@ function clearActiveProject(ownerId: string) {
   }
 }
 
-export default function ResearchStudioPage({
+function initializeSelection(
+  ownerId: string,
+): ResearchStudioSelection | null {
+  try {
+    return restoreResearchSelection(
+      localStorage,
+      sessionStorage,
+      ownerId,
+    )
+  } catch {
+    return null
+  }
+}
+
+// ============================================================
+// 3. Authenticated Research Studio
+// ============================================================
+
+function AuthenticatedResearchStudio({
   ownerId,
   onExit,
-}: ResearchStudioProps) {
-  const [activeProject, setActiveProject] =
-    useState<ResearchProject | null>(() => {
-      if (!ownerId) return null
+}: AuthenticatedResearchStudioProps) {
+  const [selectedProject, setSelectedProject] =
+    useState<ResearchStudioSelection | null>(
+      () => initializeSelection(ownerId),
+    )
 
-      try {
-        return restoreActiveProject(
-          localStorage,
-          sessionStorage,
-          ownerId,
-        )
-      } catch {
-        return null
-      }
-    })
+  const activeProject = resolveResearchSelection(
+    ownerId,
+    selectedProject,
+  )
+
+  // ==========================================================
+  // 4. Persist the active project reference
+  // ==========================================================
 
   useEffect(() => {
-    if (!ownerId) return
-
-    if (!activeProject) {
-      clearActiveProject(ownerId)
-      return
-    }
-
     try {
-      rememberActiveProject(
+      rememberResearchSelection(
         sessionStorage,
         ownerId,
-        activeProject.id,
+        activeProject,
       )
     } catch {
       // Continue without automatic project recovery.
+    }
+
+    // Only local projects participate in the
+    // existing local recent-project metadata.
+    if (
+      !activeProject
+      || activeProject.storage !== 'local'
+    ) {
+      return
     }
 
     try {
       recordProjectOpened(
         localStorage,
         ownerId,
-        activeProject.id,
+        activeProject.project.id,
       )
     } catch {
-      // Continue without recent-project metadata.
+      // Recent-project metadata is optional.
     }
   }, [ownerId, activeProject])
 
-  useEffect(() => {
-    if (!ownerId) return
+  // ==========================================================
+  // 5. Research Studio navigation lifecycle
+  // ==========================================================
 
-    function clearIfOutsideResearch() {
-      if (
-        ownerId &&
-        window.location.hash !== '#research'
-      ) {
+  useEffect(() => {
+    function clearIfOutsideResearch(): void {
+      if (window.location.hash !== '#research') {
         clearActiveProject(ownerId)
       }
     }
@@ -116,49 +172,155 @@ export default function ResearchStudioPage({
         clearIfOutsideResearch,
       )
 
+      // Do not clear the active project merely
+      // because this component is being unmounted.
+      //
+      // Browser refresh and React StrictMode
+      // must preserve the active project reference.
       clearIfOutsideResearch()
     }
   }, [ownerId])
 
-  function openProject(project: ResearchProject) {
-    if (ownerId) {
-      try {
-        rememberActiveProject(
-          sessionStorage,
-          ownerId,
-          project.id,
-        )
-      } catch {
-        // The project can still be opened.
-      }
+  // ==========================================================
+  // 6. Select a project
+  // ==========================================================
+
+  function selectProject(
+    selection: ResearchStudioSelection,
+  ): void {
+    const resolved = resolveResearchSelection(
+      ownerId,
+      selection,
+    )
+
+    if (!resolved) {
+      return
     }
 
-    setActiveProject(project)
+    try {
+      rememberResearchSelection(
+        sessionStorage,
+        ownerId,
+        resolved,
+      )
+    } catch {
+      // The project can still be opened.
+    }
+
+    setSelectedProject(resolved)
   }
 
-  function returnToProjects() {
-    if (ownerId) {
-      clearActiveProject(ownerId)
-    }
+  // ==========================================================
+  // 7. Open a local project
+  // ==========================================================
 
-    setActiveProject(null)
+  function openLocalProject(
+    project: ResearchProject,
+  ): void {
+    selectProject(
+      createLocalResearchTarget(
+        ownerId,
+        project,
+      ),
+    )
   }
 
-  function exitResearchStudio() {
-    if (ownerId) {
-      clearActiveProject(ownerId)
-    }
+  // ==========================================================
+  // 8. Open a server project
+  // ==========================================================
 
+  function openServerProject(
+    project: ResearchProjectResponse,
+  ): void {
+    selectProject(
+      createServerResearchReference(
+        ownerId,
+        project.id,
+      ),
+    )
+  }
+
+  // ==========================================================
+  // 9. Explicit navigation exits
+  // ==========================================================
+
+  function returnToProjects(): void {
+    clearActiveProject(ownerId)
+    setSelectedProject(null)
+  }
+
+  function exitResearchStudio(): void {
+    clearActiveProject(ownerId)
     onExit()
   }
 
+  // ==========================================================
+  // 10. Project management
+  // ==========================================================
+
+  if (!activeProject) {
+    return (
+      <ProjectManager
+        key={ownerId}
+        ownerId={ownerId}
+        onOpen={openLocalProject}
+        onOpenServer={openServerProject}
+        onExit={exitResearchStudio}
+      />
+    )
+  }
+
+  // ==========================================================
+  // 11. Storage-specific workbench routing
+  // ==========================================================
+
+  return (
+    <Suspense
+      fallback={
+        <div className="research-studio">
+          <div
+            className="rs-empty-editor"
+            role="status"
+          >
+            Opening research workspace...
+          </div>
+        </div>
+      }
+    >
+      {activeProject.storage === 'server' ? (
+        <ServerResearchWorkbenchPage
+          key={researchSelectionKey(activeProject)}
+          ownerId={ownerId}
+          projectId={activeProject.projectId}
+          onExit={returnToProjects}
+        />
+      ) : (
+        <ResearchWorkbenchPage
+          key={researchSelectionKey(activeProject)}
+          ownerId={ownerId}
+          project={activeProject.project}
+          onExit={returnToProjects}
+        />
+      )}
+    </Suspense>
+  )
+}
+
+// ============================================================
+// 12. Account availability and isolation
+// ============================================================
+
+export default function ResearchStudioPage({
+  ownerId,
+  onExit,
+}: ResearchStudioProps) {
   if (!ownerId) {
     return (
       <div className="research-studio">
         <header className="rs-titlebar">
           <button
             className="rs-back-button"
-            onClick={exitResearchStudio}
+            onClick={onExit}
           >
             <ArrowLeft size={16} />
             QuantDesk
@@ -174,36 +336,11 @@ export default function ResearchStudioPage({
     )
   }
 
-  if (!activeProject) {
-    return (
-      <ProjectManager
-        key={ownerId}
-        ownerId={ownerId}
-        onOpen={openProject}
-        onExit={exitResearchStudio}
-      />
-    )
-  }
-
   return (
-    <Suspense
-      fallback={
-        <div className="research-studio">
-          <div
-            className="rs-empty-editor"
-            role="status"
-          >
-            Opening research workspace...
-          </div>
-        </div>
-      }
-    >
-      <ResearchWorkbenchPage
-        key={`${ownerId}:${activeProject.id}`}
-        ownerId={ownerId}
-        project={activeProject}
-        onExit={returnToProjects}
-      />
-    </Suspense>
+    <AuthenticatedResearchStudio
+      key={ownerId}
+      ownerId={ownerId}
+      onExit={onExit}
+    />
   )
 }
