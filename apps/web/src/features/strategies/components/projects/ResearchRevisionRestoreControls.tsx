@@ -52,6 +52,7 @@ type Props = {
   restoration: ResearchRevisionRestoration
 
   runSettings: ProjectExecutionSettings
+  runConfigurationsVerified?: boolean
 }
 
 type Confirmation = {
@@ -104,6 +105,8 @@ export function ResearchRevisionRestoreControls({
   restoration,
 
   runSettings,
+  runConfigurationsVerified = false,
+  
 }: Props) {
   const workspace = useSyncExternalStore(
     restoration.subscribe,
@@ -444,6 +447,21 @@ export function ResearchRevisionRestoreControls({
                 committed revisions will remain
                 available.
               </p>
+              <p>
+  {runConfigurationsVerified
+    ? (
+        'Run configuration warnings are based on '
+        + 'the most recently loaded server catalog.'
+      )
+    : (
+        'The run configuration catalog is unavailable '
+        + 'or outdated. Some affected configurations '
+        + 'may not be listed below.'
+      )}
+  {' '}
+  Configuration definitions will not be deleted
+  during workspace restoration.
+</p>
 
               {invalidConfigurations.length > 0 && (
                 <div className="rr-configuration-warning">

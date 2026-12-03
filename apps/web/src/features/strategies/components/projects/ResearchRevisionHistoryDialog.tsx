@@ -74,6 +74,7 @@ type Props = {
   restorationBusy?: boolean
 
   runSettings: ProjectExecutionSettings
+  runConfigurationsVerified?: boolean
 
   onCancel: () => void
 }
@@ -486,14 +487,11 @@ function HistoricalSnapshotViewer({
 
 export function ResearchRevisionHistoryDialog({
   projectId,
-
   projectName,
-
   restoration,
-
   restorationBusy = false,
-
   runSettings,
+  runConfigurationsVerified = false,
 
   onCancel,
 }: Props) {
@@ -611,6 +609,9 @@ export function ResearchRevisionHistoryDialog({
     history={history}
     restoration={restoration}
     runSettings={runSettings}
+    runConfigurationsVerified={
+    runConfigurationsVerified
+  }
   />
 )}
 {comparisonOpen ? (

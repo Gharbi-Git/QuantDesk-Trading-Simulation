@@ -1,7 +1,11 @@
 import {
+  useContext,
+  useId,
   useMemo,
   useState,
 } from 'react'
+
+import { DiffEditor } from '@monaco-editor/react'
 
 import {
   ArrowLeft,
@@ -10,9 +14,17 @@ import {
   RotateCcw,
 } from 'lucide-react'
 
+import {
+  ResearchThemeContext,
+} from '../settings/ResearchThemeContext'
+
+import {
+  resolveMonacoTheme,
+} from '../../types/preferences'
+
 import type {
-  PreparedDraftReconciliation,
-} from '../../hooks/useResearchDraftRecovery'
+  ReconciliationPlan,
+} from '../../types/workspaceReconciliation'
 
 import type {
   WorkspaceMergeChoice,
@@ -20,6 +32,7 @@ import type {
 
 import {
   getNodePath,
+  resolveEditorLanguage,
 } from '../../types/workspace'
 
 import type {
@@ -28,9 +41,22 @@ import type {
 
 import './project-manager.css'
 
+// ============================================================
+// 1. Component contracts
+// ============================================================
+
 type Props = {
-  session: PreparedDraftReconciliation
+  session: {
+    plan: ReconciliationPlan
+
+    apply: (
+      choices: ReadonlyMap<string, WorkspaceMergeChoice>,
+    ) => boolean
+  }
+
   onCancel: () => void
+
+  backLabel?: string
 }
 
 type NodePreviewProps = {
@@ -39,8 +65,13 @@ type NodePreviewProps = {
   nodes: WorkspaceNode[]
 }
 
+type SourceDiffPreviewProps = {
+  local: WorkspaceNode
+  server: WorkspaceNode
+}
+
 // ============================================================
-// 1. Read-only source preview
+// 2. Read-only source preview
 // ============================================================
 
 function NodePreview({
@@ -110,13 +141,217 @@ function NodePreview({
 }
 
 // ============================================================
-// 2. Reconciliation interface
+// 3. Read-only Monaco diff preview
+// ============================================================
+
+function SourceDiffPreview({
+  local,
+  server,
+}: SourceDiffPreviewProps) {
+  const [expanded, setExpanded] =
+    useState(false)
+
+  const preferences =
+    useContext(ResearchThemeContext)
+
+  const instanceId = useId()
+
+  const modelRoot =
+    `inmemory://quantdesk-reconciliation/${encodeURIComponent(instanceId)}`
+
+  if (
+    local.kind !== 'file'
+    || server.kind !== 'file'
+  ) {
+    return null
+  }
+
+  const theme = resolveMonacoTheme(
+    preferences.theme,
+    'quantdesk-research',
+  )
+
+  return (
+    <div
+      style={{
+        marginTop: '16px',
+      }}
+    >
+      <button
+        type="button"
+        className="rp-secondary"
+        aria-expanded={expanded}
+        onClick={() => {
+          setExpanded(
+            (previous) => !previous,
+          )
+        }}
+      >
+        {expanded
+          ? 'Hide Monaco comparison'
+          : 'Compare changes in Monaco'}
+      </button>
+
+      {expanded && (
+        <>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '12px',
+              margin: '12px 0',
+            }}
+          >
+            <strong>
+              Current server
+            </strong>
+
+            <strong>
+              Local working copy
+            </strong>
+          </div>
+
+          <div
+            style={{
+              height: '360px',
+              overflow: 'hidden',
+              border: '1px solid var(--rs-border)',
+              borderRadius: '6px',
+            }}
+          >
+            <DiffEditor
+              width="100%"
+              height="100%"
+
+              original={server.content}
+              modified={local.content}
+
+              originalLanguage={
+                resolveEditorLanguage(
+                  server.name,
+                )
+              }
+
+              modifiedLanguage={
+                resolveEditorLanguage(
+                  local.name,
+                )
+              }
+
+              originalModelPath={
+                `${modelRoot}/server/${encodeURIComponent(server.name)}`
+              }
+
+              modifiedModelPath={
+                `${modelRoot}/local/${encodeURIComponent(local.name)}`
+              }
+
+              keepCurrentOriginalModel={false}
+
+              keepCurrentModifiedModel={false}
+
+              theme={theme}
+
+              // Register the same Graphite theme used
+              // by PythonEditor. Recovery can be opened
+              // before the main editor has been mounted.
+
+              beforeMount={(monaco) => {
+                monaco.editor.defineTheme(
+                  'quantdesk-research',
+                  {
+                    base: 'vs-dark',
+
+                    inherit: true,
+
+                    rules: [],
+
+                    colors: {
+                      'editor.background':
+                        '#191b1e',
+
+                      'editor.foreground':
+                        '#d4d7dd',
+
+                      'editorLineNumber.foreground':
+                        '#626872',
+
+                      'editorLineNumber.activeForeground':
+                        '#c8cdd5',
+
+                      'editorCursor.foreground':
+                        '#a6c4e8',
+
+                      'editor.lineHighlightBackground':
+                        '#ffffff07',
+
+                      'editor.selectionBackground':
+                        '#365778',
+
+                      'editorIndentGuide.background1':
+                        '#30343a',
+
+                      'editorIndentGuide.activeBackground1':
+                        '#505862',
+
+                      'editorWidget.background':
+                        '#24272b',
+
+                      'editorWidget.border':
+                        '#3b4149',
+                    },
+                  },
+                )
+              }}
+
+              options={{
+                readOnly: true,
+
+                originalEditable: false,
+
+                renderSideBySide: true,
+
+                enableSplitViewResizing: true,
+
+                automaticLayout: true,
+
+                minimap: {
+                  enabled: false,
+                },
+
+                scrollBeyondLastLine: false,
+
+                fontSize:
+                  preferences.editor.fontSize,
+
+                fontFamily:
+                  "'Cascadia Code', Consolas, monospace",
+              }}
+            />
+          </div>
+
+          <small>
+            Read-only comparison. Resolve the
+            conflict using the choices below.
+          </small>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ============================================================
+// 4. Reconciliation interface
 // ============================================================
 
 export function ResearchReconciliationPanel({
   session,
   onCancel,
+  backLabel = 'Recovery',
 }: Props) {
+  const preferences =
+    useContext(ResearchThemeContext)
+
   const snapshots = useMemo(
     () => session.plan.getSnapshots(),
     [session],
@@ -143,6 +378,15 @@ export function ResearchReconciliationPanel({
 
   const serverNumber =
     snapshots.server.revision?.revisionNumber ?? 0
+
+  const localLabel =
+    snapshots.source.kind === 'live-conflict'
+      ? 'Local working copy'
+      : 'Local draft'
+
+  // ==========================================================
+  // 5. Direct and structural conflict discovery
+  // ==========================================================
 
   const initialDirectIds =
     initial.status === 'conflict'
@@ -177,6 +421,7 @@ export function ResearchReconciliationPanel({
 
   // Keep previously resolved rows visible so users
   // can change their decisions before applying.
+
   const reviewIds = [
     ...new Set([
       ...initialDirectIds,
@@ -186,6 +431,10 @@ export function ResearchReconciliationPanel({
   ]
     .filter((id) => knownIds.has(id))
     .sort()
+
+  // ==========================================================
+  // 6. Explicit conflict decisions
+  // ==========================================================
 
   function setChoice(
     nodeId: string,
@@ -206,6 +455,10 @@ export function ResearchReconciliationPanel({
     })
   }
 
+  // ==========================================================
+  // 7. Guarded reconciliation application
+  // ==========================================================
+
   function apply(): void {
     if (result.status !== 'ready') {
       return
@@ -214,13 +467,14 @@ export function ResearchReconciliationPanel({
     setError(null)
 
     try {
-      const applied = session.apply(choices)
+      const applied =
+        session.apply(choices)
 
       if (!applied) {
         setError(
           'The workspace changed before the merge could be applied. '
           + 'Cancel and prepare reconciliation again. '
-          + 'Your original recovery draft remains available.',
+          + 'Your original recovery backup remains available.',
         )
       }
     } catch (exception) {
@@ -232,8 +486,17 @@ export function ResearchReconciliationPanel({
     }
   }
 
+  // ==========================================================
+  // 8. Main reconciliation interface
+  // ==========================================================
+
   return (
-    <div className="research-studio">
+    <div
+      className="research-studio"
+      data-research-theme={preferences.theme}
+    >
+      {/* Titlebar */}
+
       <header className="rs-titlebar">
         <button
           type="button"
@@ -241,7 +504,7 @@ export function ResearchReconciliationPanel({
           onClick={onCancel}
         >
           <ArrowLeft size={16} />
-          Recovery
+          {backLabel}
         </button>
 
         <span className="rs-title-divider" />
@@ -253,6 +516,8 @@ export function ResearchReconciliationPanel({
 
       <main className="rp-main">
         <div className="rp-content">
+          {/* Heading */}
+
           <div className="rp-heading">
             <div>
               <h1>
@@ -267,9 +532,12 @@ export function ResearchReconciliationPanel({
             </div>
           </div>
 
+          {/* Revision information */}
+
           <p>
             Original revision:
             {' '}
+
             <strong>
               #{snapshots.baseRevisionNumber}
             </strong>
@@ -278,6 +546,7 @@ export function ResearchReconciliationPanel({
 
             Current server revision:
             {' '}
+
             <strong>
               #{serverNumber}
             </strong>
@@ -295,6 +564,8 @@ export function ResearchReconciliationPanel({
             name, location and content.
           </p>
 
+          {/* Application errors */}
+
           {error && (
             <div
               className="rp-error"
@@ -303,6 +574,8 @@ export function ResearchReconciliationPanel({
               {error}
             </div>
           )}
+
+          {/* Reconciliation status */}
 
           {result.status === 'conflict' ? (
             <div
@@ -342,7 +615,9 @@ export function ResearchReconciliationPanel({
               }}
             >
               <CheckCircle2 size={18} />
+
               {' '}
+
               <strong>
                 Reconciliation is ready.
               </strong>
@@ -362,7 +637,9 @@ export function ResearchReconciliationPanel({
             </div>
           )}
 
-          {/* Explicit conflict decisions */}
+          {/* ==================================================
+              9. Individual conflict cards
+              ================================================== */}
 
           {reviewIds.map((id) => {
             const original =
@@ -386,7 +663,8 @@ export function ResearchReconciliationPanel({
               ?? original?.name
               ?? id
 
-            const choice = choices.get(id)
+            const choice =
+              choices.get(id)
 
             const unresolved =
               result.status === 'conflict'
@@ -408,6 +686,8 @@ export function ResearchReconciliationPanel({
                   margin: '16px 0',
                 }}
               >
+                {/* Conflict identity */}
+
                 <h2
                   style={{
                     fontSize: '16px',
@@ -431,17 +711,22 @@ export function ResearchReconciliationPanel({
                   Node ID: {id}
                 </small>
 
+                {/* Side-by-side source previews */}
+
                 <div
                   style={{
                     display: 'grid',
+
                     gridTemplateColumns:
                       'repeat(auto-fit, minmax(240px, 1fr))',
+
                     gap: '12px',
+
                     marginTop: '12px',
                   }}
                 >
                   <NodePreview
-                    label="Local draft"
+                    label={localLabel}
                     nodeId={id}
                     nodes={snapshots.localNodes}
                   />
@@ -452,6 +737,18 @@ export function ResearchReconciliationPanel({
                     nodes={snapshots.server.nodes}
                   />
                 </div>
+
+                {/* Independent Monaco diff preview */}
+
+                {local?.kind === 'file'
+                  && server?.kind === 'file' && (
+                    <SourceDiffPreview
+                      local={local}
+                      server={server}
+                    />
+                  )}
+
+                {/* Original common ancestor */}
 
                 <details
                   style={{
@@ -469,13 +766,20 @@ export function ResearchReconciliationPanel({
                   />
                 </details>
 
+                {/* Explicit resolution choices */}
+
                 <fieldset
                   style={{
                     border: 0,
+
                     padding: 0,
+
                     marginTop: '16px',
+
                     display: 'flex',
+
                     flexWrap: 'wrap',
+
                     gap: '16px',
                   }}
                 >
@@ -488,9 +792,12 @@ export function ResearchReconciliationPanel({
                       type="radio"
                       name={`merge-choice-${id}`}
                       checked={choice === 'local'}
-                      onChange={() =>
-                        setChoice(id, 'local')
-                      }
+                      onChange={() => {
+                        setChoice(
+                          id,
+                          'local',
+                        )
+                      }}
                     />
 
                     {' '}
@@ -505,9 +812,12 @@ export function ResearchReconciliationPanel({
                       type="radio"
                       name={`merge-choice-${id}`}
                       checked={choice === 'server'}
-                      onChange={() =>
-                        setChoice(id, 'server')
-                      }
+                      onChange={() => {
+                        setChoice(
+                          id,
+                          'server',
+                        )
+                      }}
                     />
 
                     {' '}
@@ -521,9 +831,9 @@ export function ResearchReconciliationPanel({
                     type="button"
                     className="rp-secondary"
                     disabled={choice === undefined}
-                    onClick={() =>
+                    onClick={() => {
                       setChoice(id, null)
-                    }
+                    }}
                   >
                     Reset decision
                   </button>
@@ -532,7 +842,9 @@ export function ResearchReconciliationPanel({
             )
           })}
 
-          {/* Final result preview */}
+          {/* ==================================================
+              10. Final merged workspace preview
+              ================================================== */}
 
           {result.status === 'ready' && (
             <details>
@@ -549,12 +861,17 @@ export function ResearchReconciliationPanel({
                     )}
 
                     {' '}
+
                     ({node.kind})
                   </li>
                 ))}
               </ul>
             </details>
           )}
+
+          {/* ==================================================
+              11. Reconciliation actions
+              ================================================== */}
 
           <div
             className="rp-form-actions"
@@ -594,10 +911,12 @@ export function ResearchReconciliationPanel({
             </button>
           </div>
 
+          {/* Persistence notice */}
+
           <p>
             Applying the reconciliation does not
             create a PostgreSQL revision.
-            The original browser recovery draft
+            The original browser recovery backup
             is retained.
           </p>
         </div>

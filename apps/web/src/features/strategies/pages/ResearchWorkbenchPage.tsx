@@ -9,6 +9,25 @@ import {
 import type {
   ResearchRevisionRestoration,
 } from '../components/projects/ResearchRevisionRestoreControls'
+import {
+  useServerRunConfigurations,
+} from '../hooks/useServerRunConfigurations'
+
+import type {
+  ServerRunConfigurations,
+} from '../hooks/useServerRunConfigurations'
+
+import {
+  ServerRunConfigurationsDialog,
+} from '../components/workbench/ServerRunConfigurationsDialog'
+
+import {
+  configuredExecutionBlockReason,
+} from '../types/serverExecutionAvailability'
+
+import {
+  projectServerRunSettings,
+} from '../api/researchRunConfigurationCatalog'
 
 import {
   Fragment,
@@ -214,6 +233,7 @@ type SharedWorkbenchProps = {
 
   liveConflict?: LiveWorkspaceReconciliation
   revisionRestoration?: ResearchRevisionRestoration
+  serverRunConfigurations?: ServerRunConfigurations
 
   onExit: () => void
 }
@@ -285,6 +305,11 @@ export function ServerResearchWorkbenchPage({
 
   const server =
     useServerResearchWorkspace(projectId)
+  const serverRunConfigurations =
+  useServerRunConfigurations(
+    projectId,
+    server,
+  )
 
   const recovery =
     useResearchDraftRecovery(
@@ -300,37 +325,50 @@ export function ServerResearchWorkbenchPage({
     )
 
   const getSnapshot = server.getSnapshot
+  const getConfigurationSnapshot =
+  serverRunConfigurations.getSnapshot
 
   // Protect unsaved changes and pending server mutations.
 
   useEffect(() => {
-    function beforeUnload(
-      event: BeforeUnloadEvent,
-    ) {
-      if (
-        !hasServerWorkspacePendingChanges(
-          getSnapshot(),
-        )
-      ) {
-        return
-      }
+  function beforeUnload(
+    event: BeforeUnloadEvent,
+  ) {
+    const workspacePending =
+      hasServerWorkspacePendingChanges(
+        getSnapshot(),
+      )
 
-      event.preventDefault()
-      event.returnValue = ''
+    const configurationPending =
+      getConfigurationSnapshot().status
+      === 'mutating'
+
+    if (
+      !workspacePending
+      && !configurationPending
+    ) {
+      return
     }
 
-    window.addEventListener(
+    event.preventDefault()
+    event.returnValue = ''
+  }
+
+  window.addEventListener(
+    'beforeunload',
+    beforeUnload,
+  )
+
+  return () => {
+    window.removeEventListener(
       'beforeunload',
       beforeUnload,
     )
-
-    return () => {
-      window.removeEventListener(
-        'beforeunload',
-        beforeUnload,
-      )
-    }
-  }, [getSnapshot])
+  }
+}, [
+  getSnapshot,
+  getConfigurationSnapshot,
+])
 
   // Wait for the authoritative server workspace.
 
@@ -410,7 +448,7 @@ export function ServerResearchWorkbenchPage({
     createServerWorkbenchWorkspace(server)
 
   return (
-    <SharedResearchWorkbench
+ <SharedResearchWorkbench
   ownerId={ownerId}
   project={server.baseline.project}
   storage="server"
@@ -420,6 +458,7 @@ export function ServerResearchWorkbenchPage({
   draftRecovery={recovery}
   liveConflict={liveConflict}
   revisionRestoration={server}
+  serverRunConfigurations={serverRunConfigurations}
   onExit={onExit}
 />
     
@@ -430,7 +469,6 @@ export function ServerResearchWorkbenchPage({
 // ============================================================
 // 4. Shared Research Workbench
 // ============================================================
-
 function SharedResearchWorkbench({
   ownerId,
   project,
@@ -441,6 +479,7 @@ function SharedResearchWorkbench({
   draftRecovery,
   liveConflict,
   revisionRestoration,
+  serverRunConfigurations,
   onExit,
 }: SharedWorkbenchProps) {
   const {
@@ -534,13 +573,63 @@ function SharedResearchWorkbench({
   const [executionNotice, setExecutionNotice] =
     useState('')
 
-  const [runSettings, setRunSettings] =
-    useState<ProjectExecutionSettings>(
-      () => normalizeRunSettings(
-        project.executionSettings,
-        workspace.nodes,
-      ),
-    )
+ const [localRunSettings, setLocalRunSettings] =
+  useState<ProjectExecutionSettings>(
+    () =>
+      storage === 'local'
+        ? normalizeRunSettings(
+            project.executionSettings,
+            workspace.nodes,
+          )
+        : {
+            activeConfigurationId: null,
+            configurations: [],
+          },
+  )
+
+const runSettings: ProjectExecutionSettings =
+  storage === 'server'
+    ? (
+        serverRunConfigurations?.settings
+        ?? {
+          activeConfigurationId: null,
+          configurations: [],
+        }
+      )
+    : localRunSettings
+
+const serverWorkspaceState =
+  revisionRestoration?.getSnapshot()
+
+const committedNodes =
+  serverWorkspaceState?.baseline?.nodes ?? []
+
+const configuredExecutionError =
+  storage === 'server'
+    ? (
+        serverRunConfigurations
+        && serverWorkspaceState
+          ? configuredExecutionBlockReason(
+              serverRunConfigurations.getSnapshot(),
+              serverWorkspaceState,
+            )
+          : 'Server run configurations are unavailable.'
+      )
+    : null
+
+const unavailableConfigurationIds =
+  new Set(
+    serverRunConfigurations?.catalog?.items
+      .filter(
+        (item) =>
+          !item.entryPoint.isAvailable,
+      )
+      .map(
+        (item) =>
+          item.configuration.id,
+      )
+    ?? [],
+  )
 
   const [runConfigDialog, setRunConfigDialog] =
     useState<{ fileId?: string } | null>(null)
@@ -1186,6 +1275,12 @@ function SharedResearchWorkbench({
     if (workspace.isSaving?.()) {
       return false
     }
+    if (
+  serverRunConfigurations?.getSnapshot().status
+  === 'mutating'
+) {
+  return false
+}
 
     const pendingChanges =
       workspace.hasPendingChanges?.() ??
@@ -1310,108 +1405,194 @@ function SharedResearchWorkbench({
   // 17. Run configuration persistence
   // ==========================================================
 
-  useEffect(() => {
-    if (
-      storage === 'server' ||
-      project.executionSettings !== undefined ||
-      initialRunSettingsSaved.current ||
-      workspace.saveError
-    ) {
-      return
-    }
+  // ==========================================================
+// 17. Run configuration persistence and execution intents
+// ==========================================================
 
-    initialRunSettingsSaved.current = true
-
-    try {
-      const saved = saveProjectRunSettings(
-        localStorage,
-        ownerId,
-        project.id,
-        runSettings,
-        true,
-      )
-
-      setRunSettings(saved)
-    } catch {
-      setExecutionNotice(
-        'Unable to initialize saved run configurations.',
-      )
-
-      setFocusMode(false)
-      setActiveBottomPanel('output')
-      setOutputVisible(true)
-    }
-  }, [
-    storage,
-    ownerId,
-    project.id,
-    project.executionSettings,
-    runSettings,
-    workspace.saveError,
-    setActiveBottomPanel,
-    setOutputVisible,
-  ])
-
-  function saveRunSettings(
-    next: ProjectExecutionSettings,
-  ): string | null {
-    // Server run configurations remain session-only
-    // until the backend integration in Phase 5.9.
-
-    if (storage === 'server') {
-      setRunSettings(
-        normalizeRunSettings(
-          next,
-          workspace.nodes,
-        ),
-      )
-
-      return null
-    }
-
-    try {
-      const saved = saveProjectRunSettings(
-        localStorage,
-        ownerId,
-        project.id,
-        next,
-      )
-
-      setRunSettings(saved)
-
-      return null
-    } catch {
-      return 'Unable to save run configurations. Check browser storage.'
-    }
+useEffect(() => {
+  if (
+    storage === 'server'
+    || project.executionSettings !== undefined
+    || initialRunSettingsSaved.current
+    || workspace.saveError
+  ) {
+    return
   }
 
-  function selectRunConfiguration(id: string | null) {
-    const error = saveRunSettings({
-      ...runSettings,
-      activeConfigurationId: id,
-    })
+  initialRunSettingsSaved.current = true
 
-    if (error) {
-      setExecutionNotice(error)
-      setFocusMode(false)
-      setActiveBottomPanel('output')
-      setOutputVisible(true)
-    }
-  }
+  try {
+    const saved = saveProjectRunSettings(
+      localStorage,
+      ownerId,
+      project.id,
+      localRunSettings,
+      true,
+    )
 
-  function handleExecutionAction(action: ExecutionAction) {
+    setLocalRunSettings(saved)
+  } catch {
     setExecutionNotice(
-      describeExecutionAction(
-        action,
-        workspace.nodes,
-        runSettings,
-      ),
+      'Unable to initialize saved run configurations.',
     )
 
     setFocusMode(false)
     setActiveBottomPanel('output')
     setOutputVisible(true)
   }
+}, [
+  storage,
+  ownerId,
+  project.id,
+  project.executionSettings,
+  localRunSettings,
+  workspace.saveError,
+  setActiveBottomPanel,
+  setOutputVisible,
+])
+
+function saveRunSettings(
+  next: ProjectExecutionSettings,
+): string | null {
+  // Server configurations must only be mutated
+  // through the individual version-checked API operations.
+
+  if (storage === 'server') {
+    return (
+      'Server configurations must be saved through '
+      + 'the persisted configuration editor.'
+    )
+  }
+
+  try {
+    const saved = saveProjectRunSettings(
+      localStorage,
+      ownerId,
+      project.id,
+      next,
+    )
+
+    setLocalRunSettings(saved)
+
+    return null
+  } catch {
+    return 'Unable to save run configurations. Check browser storage.'
+  }
+}
+
+function showExecutionNotice(
+  message: string,
+): void {
+  setExecutionNotice(message)
+
+  setFocusMode(false)
+  setActiveBottomPanel('output')
+  setOutputVisible(true)
+}
+
+function selectRunConfiguration(
+  id: string | null,
+): void {
+  if (storage === 'server') {
+    if (
+      !serverRunConfigurations
+      || !serverRunConfigurations.select(id)
+    ) {
+      showExecutionNotice(
+        'Unable to select this configuration. Refresh the server configuration catalog.',
+      )
+    }
+
+    return
+  }
+
+  const error = saveRunSettings({
+    ...localRunSettings,
+    activeConfigurationId: id,
+  })
+
+  if (error) {
+    showExecutionNotice(error)
+  }
+}
+
+function handleExecutionAction(
+  action: ExecutionAction,
+): void {
+  // Protect every configured execution entry point,
+  // including keyboard shortcuts and command palette actions.
+
+  if (
+    storage === 'server'
+    && action.kind === 'run-project'
+  ) {
+    const configurationState =
+      serverRunConfigurations?.getSnapshot()
+
+    const currentWorkspace =
+      revisionRestoration?.getSnapshot()
+
+    if (
+      !configurationState
+      || !currentWorkspace
+    ) {
+      showExecutionNotice(
+        'Execution not submitted: server configuration state is unavailable.',
+      )
+
+      return
+    }
+
+    const reason =
+      configuredExecutionBlockReason(
+        configurationState,
+        currentWorkspace,
+      )
+
+    if (
+      reason !== null
+      || configurationState.catalog === null
+      || currentWorkspace.baseline === null
+    ) {
+      showExecutionNotice(
+        'Execution not submitted: '
+        + (
+            reason
+            ?? 'The committed execution target is unavailable.'
+          ),
+      )
+
+      return
+    }
+
+    const committedSettings =
+      projectServerRunSettings(
+        configurationState.catalog,
+        configurationState.activeConfigurationId,
+      )
+
+    showExecutionNotice(
+      describeExecutionAction(
+        action,
+        currentWorkspace.baseline.nodes,
+        committedSettings,
+      ),
+    )
+
+    return
+  }
+
+  // Preserve existing current-file and local execution
+  // intent behavior. No execution jobs are submitted yet.
+
+  showExecutionNotice(
+    describeExecutionAction(
+      action,
+      workspace.nodes,
+      runSettings,
+    ),
+  )
+}
 
   // ==========================================================
   // 18. Workbench command execution
@@ -1915,18 +2096,43 @@ if (
   </button>
 )}
             <ExecutionControls
-              activePythonFileId={
-                isRunnablePythonFile(currentFile)
-                  ? currentFile.id
-                  : null
-              }
-              settings={runSettings}
-              onSelectConfiguration={selectRunConfiguration}
-              onEditConfigurations={() =>
-                setRunConfigDialog({})
-              }
-              onAction={handleExecutionAction}
-            />
+  activePythonFileId={
+    isRunnablePythonFile(currentFile)
+      ? currentFile.id
+      : null
+  }
+
+  settings={runSettings}
+
+  configurationSelectionDisabled={
+    storage === 'server'
+    && !serverRunConfigurations?.canMutate
+  }
+
+  configurationEditorDisabled={
+    workspace.isSaving?.() ?? false
+  }
+
+  configuredExecutionError={
+    configuredExecutionError
+  }
+
+  unavailableConfigurationIds={
+    unavailableConfigurationIds
+  }
+
+  onSelectConfiguration={
+    selectRunConfiguration
+  }
+
+  onEditConfigurations={() =>
+    setRunConfigDialog({})
+  }
+
+  onAction={
+    handleExecutionAction
+  }
+/>
 
             <span className="rs-toolbar-separator" />
 
@@ -2502,15 +2708,33 @@ if (
 
             {/* Server run configuration status */}
 
-            {storage === 'server' && (
-              <span
-                className="rs-focus-status"
-                title="Server run configurations are temporarily session-only"
-              >
-                Run configs: session only
-              </span>
-            )}
+            {/* Persistent server run configuration status */}
 
+{storage === 'server' && (
+  <span
+    className={
+      serverRunConfigurations?.error
+        ? 'rs-save-error'
+        : 'rs-focus-status'
+    }
+    role="status"
+    title={
+      serverRunConfigurations?.error?.message
+      ?? 'Run configuration definitions are stored in PostgreSQL'
+    }
+  >
+    {!serverRunConfigurations
+      ? 'Run configs: unavailable'
+      : serverRunConfigurations.busy
+        ? 'Run configs: synchronizing...'
+        : serverRunConfigurations.requiresRefresh
+          || !serverRunConfigurations.matchesWorkspace
+          ? 'Run configs: refresh required'
+          : serverRunConfigurations.status === 'ready'
+            ? `Run configs: ${serverRunConfigurations.settings.configurations.length} persisted`
+            : 'Run configs: loading...'}
+  </span>
+)}
             {/* Browser recovery draft status */}
 
             {storage === 'server' && draftRecovery && (
@@ -2756,17 +2980,51 @@ if (
 
         {/* Run configurations dialog */}
 
-        {runConfigDialog && (
-          <RunConfigurationsDialog
-            settings={runSettings}
-            nodes={workspace.nodes}
-            initialFileId={runConfigDialog.fileId}
-            onSave={saveRunSettings}
+        {/* Run configurations dialog */}
+
+{runConfigDialog && (
+  storage === 'server'
+    ? (
+        serverRunConfigurations && (
+          <ServerRunConfigurationsDialog
+            key={project.id}
+
+            configurations={
+              serverRunConfigurations
+            }
+
+            committedNodes={
+              committedNodes
+            }
+
+            initialFileId={
+              runConfigDialog.fileId
+            }
+
             onDismiss={() =>
               setRunConfigDialog(null)
             }
           />
-        )}
+        )
+      )
+    : (
+        <RunConfigurationsDialog
+          settings={localRunSettings}
+
+          nodes={workspace.nodes}
+
+          initialFileId={
+            runConfigDialog.fileId
+          }
+
+          onSave={saveRunSettings}
+
+          onDismiss={() =>
+            setRunConfigDialog(null)
+          }
+        />
+      )
+)}
 
         {/* Research settings dialog */}
 
@@ -2817,6 +3075,11 @@ if (
     }
 
     runSettings={runSettings}
+    runConfigurationsVerified={
+  serverRunConfigurations?.status === 'ready'
+  && !serverRunConfigurations.requiresRefresh
+  && serverRunConfigurations.matchesWorkspace
+}
 
     onCancel={() => {
       // Never close the history interface while
