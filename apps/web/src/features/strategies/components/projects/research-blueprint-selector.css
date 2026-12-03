@@ -1,0 +1,414 @@
+/* ============================================================
+   QUANTDESK — Research blueprint architecture selector
+   ============================================================ */
+
+/* Wider creation form */
+
+.research-studio .rp-blueprint-form {
+  width: 100%;
+  max-width: 1080px;
+}
+
+/* Selector foundation */
+
+.rb-selector {
+  min-width: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--rs-border);
+}
+
+.rb-selector-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.rb-selector h3,
+.rb-selector h4 {
+  margin: 0;
+  color: var(--rs-text);
+  font-weight: 600;
+}
+
+.rb-selector h3 {
+  font-size: 15px;
+}
+
+.rb-selector h4 {
+  font-size: 13px;
+}
+
+.rb-muted {
+  margin: 6px 0;
+  color: var(--rs-muted);
+  font-size: 12px;
+}
+
+.research-studio .rb-refresh {
+  flex-shrink: 0;
+}
+
+/* ============================================================
+   Architecture selection layout
+   ============================================================ */
+
+.rb-layout {
+  display: grid;
+  grid-template-columns:
+    minmax(220px, 0.8fr)
+    minmax(0, 1.5fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.rb-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.research-studio .rb-option {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  padding: 13px;
+  gap: 10px;
+
+  background: var(--rs-background);
+  color: var(--rs-text);
+
+  border: 1px solid var(--rs-border);
+  border-radius: 5px;
+
+  text-align: left;
+}
+
+.research-studio .rb-option:hover:not(:disabled) {
+  background: var(--rs-hover);
+  border-color: var(--rs-accent);
+}
+
+.research-studio .rb-option-selected {
+  background: var(--rs-selection);
+  border-color: var(--rs-accent);
+}
+
+.rb-selection-icon {
+  margin-top: 2px;
+  color: var(--rs-muted);
+}
+
+.rb-option-selected .rb-selection-icon {
+  color: var(--rs-accent);
+}
+
+.rb-option-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rb-option-content strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.rb-option-meta {
+  color: var(--rs-muted);
+  font-size: 11px;
+}
+
+/* ============================================================
+   Architecture details
+   ============================================================ */
+
+.rb-preview {
+  min-width: 0;
+  background: var(--rs-background);
+  border: 1px solid var(--rs-border);
+  border-radius: 5px;
+}
+
+.rb-details {
+  padding: 20px;
+}
+
+.rb-details-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rb-details-heading h3 {
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.rb-version {
+  flex-shrink: 0;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: var(--rs-muted);
+}
+
+.rb-description {
+  margin: 12px 0;
+  color: var(--rs-text);
+  line-height: 1.65;
+  font-size: 13px;
+}
+
+.rb-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.rb-metadata > span {
+  padding: 3px 9px;
+  color: var(--rs-muted);
+  background: var(--rs-panel);
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+.rb-detail-section,
+.rb-structure {
+  margin-top: 20px;
+  padding-top: 17px;
+  border-top: 1px solid var(--rs-border);
+}
+
+.rb-application-list,
+.rb-methodology-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding-inline-start: 20px;
+
+  color: var(--rs-text);
+  line-height: 1.6;
+  font-size: 12px;
+}
+
+.rb-methodology-list > li::marker {
+  color: var(--rs-accent);
+}
+
+/* ============================================================
+   Initial workspace tree
+   ============================================================ */
+
+.rb-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rb-section-heading > svg {
+  color: var(--rs-accent);
+}
+
+.rb-tree {
+  margin-top: 10px;
+  max-height: 340px;
+  overflow: auto;
+  background: var(--rs-panel);
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+}
+
+.rb-tree-list {
+  list-style: none;
+  padding: 8px 0;
+  margin: 0;
+}
+
+.rb-tree-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+
+.rb-tree-item:hover {
+  background: var(--rs-hover);
+}
+
+.rb-tree-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rb-tree-item-main > svg {
+  flex-shrink: 0;
+  color: var(--rs-muted);
+}
+
+.rb-tree-item-main > .rb-folder-icon {
+  color: #c7aa70;
+}
+
+.rb-tree-item-main > .rb-python-icon {
+  color: var(--rs-accent);
+}
+
+.rb-node-name {
+  font-family:
+    "Cascadia Code",
+    Consolas,
+    monospace;
+
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rb-node-description {
+  padding-inline-start: 24px;
+  color: var(--rs-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rb-entry-label {
+  margin-inline-start: auto;
+  padding: 2px 6px;
+  flex-shrink: 0;
+
+  color: var(--rs-accent);
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+
+  font-size: 10px;
+}
+
+.rb-entry-path {
+  display: inline-block;
+  margin-top: 9px;
+  padding: 6px 10px;
+
+  background: var(--rs-panel);
+  color: var(--rs-accent);
+
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rb-empty-tree {
+  margin: 0;
+  padding: 20px;
+  color: var(--rs-muted);
+  font-size: 12px;
+}
+
+/* ============================================================
+   Loading, errors and placeholder
+   ============================================================ */
+
+.rb-status,
+.rb-error-container {
+  padding: 20px;
+
+  background: var(--rs-background);
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+
+  color: var(--rs-muted);
+  font-size: 13px;
+}
+
+.rb-error-container p {
+  margin: 10px 0;
+}
+
+.rb-placeholder {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+
+  gap: 12px;
+  min-height: 240px;
+  padding: 28px;
+
+  text-align: center;
+  color: var(--rs-muted);
+}
+
+.rb-placeholder > svg {
+  color: var(--rs-accent);
+}
+
+.rb-placeholder strong {
+  color: var(--rs-text);
+  font-size: 14px;
+}
+
+.rb-placeholder p {
+  max-width: 320px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.rb-persistence-note {
+  margin: 16px 0 0;
+  color: var(--rs-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* ============================================================
+   Responsive architecture browser
+   ============================================================ */
+
+@media (max-width: 850px) {
+  .rb-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rb-options {
+    display: grid;
+    grid-template-columns:
+      repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .rb-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rb-selector-heading {
+    flex-wrap: wrap;
+  }
+
+  .rb-details {
+    padding: 14px;
+  }
+
+  .rb-tree-item-main {
+    flex-wrap: wrap;
+  }
+}

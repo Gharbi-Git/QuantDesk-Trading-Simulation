@@ -1,4 +1,5 @@
 import { useState } from 'react'
+
 import type { FormEvent } from 'react'
 
 import {
@@ -17,8 +18,15 @@ import {
   useServerResearchProjects,
 } from '../../hooks/useServerResearchProjects'
 
+import {
+  useResearchBlueprintCatalog,
+} from '../../hooks/useResearchBlueprintCatalog'
+
+import {
+  ResearchBlueprintSelector,
+} from './ResearchBlueprintSelector'
+
 import type {
-  ResearchBlueprintIdentifier,
   ResearchProjectResponse,
 } from '../../api/researchContracts'
 
@@ -26,99 +34,128 @@ import type {
   ResearchProjectIdentity,
 } from '../../api/researchProjectCatalog'
 
+// ============================================================
+// 1. Component contracts
+// ============================================================
+
 type Props = {
   onOpen: (project: ResearchProjectResponse) => void
 }
 
-// Temporary catalog until Phase 5.7.
-const BLUEPRINT_OPTIONS: ReadonlyArray<{
-  id: ResearchBlueprintIdentifier
-  label: string
-  version: string
-}> = [
-  {
-    id: 'blank',
-    label: 'Blank Workspace',
-    version: '1.0',
-  },
-  {
-    id: 'exploratory',
-    label: 'Exploratory Research',
-    version: '1.0',
-  },
-  {
-    id: 'modular',
-    label: 'Modular Research',
-    version: '1.0',
-  },
-  {
-    id: 'experiment',
-    label: 'Experiment',
-    version: '1.0',
-  },
-  {
-    id: 'pipeline',
-    label: 'Pipeline',
-    version: '1.0',
-  },
-]
-
 type ProjectDraft =
-  | { mode: 'create' }
+  | {
+      mode: 'create'
+    }
   | {
       mode: 'rename'
       identity: ResearchProjectIdentity
     }
 
-function templateLabel(template: string): string {
-  return (
-    BLUEPRINT_OPTIONS.find(
-      (option) => option.id === template,
-    )?.label
-    ?? (
-      template === 'momentum'
-        ? 'Momentum'
-        : template === 'options'
-          ? 'Options'
-          : template
-    )
-  )
+// ============================================================
+// 2. Historical project presentation
+// ============================================================
+
+/**
+ * Display labels for existing projects.
+ *
+ * These labels are only presentation fallbacks.
+ * They do not control project creation or determine
+ * the available blueprint versions.
+ *
+ * The backend catalog is authoritative for all
+ * new research architecture selections.
+ */
+function templateLabel(
+  template: string,
+): string {
+  switch (template) {
+    case 'blank':
+      return 'Blank Workspace'
+
+    case 'exploratory':
+      return 'Exploratory Research'
+
+    case 'modular':
+      return 'Modular Quantitative Research'
+
+    case 'experiment':
+      return 'Experiment-Driven Research'
+
+    case 'pipeline':
+      return 'Research Pipeline'
+
+    case 'momentum':
+      return 'Momentum'
+
+    case 'options':
+      return 'Options'
+
+    default:
+      return template
+  }
 }
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value))
+function formatDate(
+  value: string,
+): string {
+  return new Intl.DateTimeFormat(
+    undefined,
+    {
+      dateStyle: 'medium',
+
+      timeStyle: 'short',
+    },
+  ).format(new Date(value))
 }
+
+// ============================================================
+// 3. Server project catalog
+// ============================================================
 
 export function ServerProjectCatalogPanel({
   onOpen,
 }: Props) {
-  const catalog = useServerResearchProjects()
+  const catalog =
+    useServerResearchProjects()
 
-  const [query, setQuery] = useState('')
+  // ----------------------------------------------------------
+  // Dashboard and form state
+  // ----------------------------------------------------------
+
+  const [query, setQuery] =
+    useState('')
+
   const [draft, setDraft] =
     useState<ProjectDraft | null>(null)
 
-  const [name, setName] = useState('')
+  const [name, setName] =
+    useState('')
 
-  const [template, setTemplate] =
-    useState<ResearchBlueprintIdentifier>('blank')
+  // ----------------------------------------------------------
+  // Authoritative research architecture catalog
+  // ----------------------------------------------------------
+
+  const blueprints =
+    useResearchBlueprintCatalog(
+      draft?.mode === 'create',
+    )
 
   const selectedBlueprint =
-    BLUEPRINT_OPTIONS.find(
-      (option) => option.id === template,
-    )
+    blueprints.selectedBlueprint
+
+  // ==========================================================
+  // 4. Derived dashboard state
+  // ==========================================================
 
   const normalizedQuery =
     query.trim().toLowerCase()
 
   const filteredProjects =
-    catalog.projects.filter((project) =>
-      project.name
-        .toLowerCase()
-        .includes(normalizedQuery),
+    catalog.projects.filter(
+      (project) =>
+        project.name
+          .toLowerCase()
+          .includes(normalizedQuery),
     )
 
   const canOpen =
@@ -127,19 +164,36 @@ export function ServerProjectCatalogPanel({
     && !catalog.requiresRefresh
     && draft === null
 
-  // ----------------------------------------------------------
-  // Open a server-backed workspace
-  // ----------------------------------------------------------
+  const canSubmit =
+    draft !== null
+    && catalog.canMutate
+    && !catalog.busy
+    && !catalog.requiresRefresh
+    && name.trim().length > 0
+    && (
+      draft.mode === 'rename'
+      || blueprints.canCreate
+    )
 
-  function open(project: ResearchProjectResponse): void {
+  // ==========================================================
+  // 5. Open a server-backed workspace
+  // ==========================================================
+
+  function open(
+    project: ResearchProjectResponse,
+  ): void {
     if (!canOpen) {
       return
     }
 
-    // Resolve against the current authoritative catalog.
-    const current = catalog.projects.find(
-      (item) => item.id === project.id,
-    )
+    // Resolve against the current authoritative
+    // server project catalog.
+
+    const current =
+      catalog.projects.find(
+        (item) =>
+          item.id === project.id,
+      )
 
     if (!current) {
       return
@@ -148,35 +202,56 @@ export function ServerProjectCatalogPanel({
     onOpen(current)
   }
 
-  // ----------------------------------------------------------
-  // Form lifecycle
-  // ----------------------------------------------------------
+  // ==========================================================
+  // 6. Form lifecycle
+  // ==========================================================
 
   function beginCreate(): void {
-    if (!catalog.canMutate) {
+    if (
+      !catalog.canMutate
+      || catalog.busy
+      || catalog.requiresRefresh
+      || draft !== null
+    ) {
       return
     }
 
     catalog.clearError()
+
     setName('')
-    setTemplate('blank')
-    setDraft({ mode: 'create' })
+
+    // Retrieve the currently available architectures
+    // and invalidate any previous blueprint selection.
+
+    blueprints.refresh()
+
+    setDraft({
+      mode: 'create',
+    })
   }
 
   function beginRename(
     project: ResearchProjectResponse,
   ): void {
-    if (!catalog.canMutate) {
+    if (
+      !catalog.canMutate
+      || catalog.busy
+      || catalog.requiresRefresh
+      || draft !== null
+    ) {
       return
     }
 
     catalog.clearError()
+
     setName(project.name)
 
     setDraft({
       mode: 'rename',
+
       identity: {
         id: project.id,
+
         version: project.version,
       },
     })
@@ -188,12 +263,17 @@ export function ServerProjectCatalogPanel({
     }
 
     setDraft(null)
+
+    setName('')
+
+    blueprints.clearSelection()
+
     catalog.clearError()
   }
 
-  // ----------------------------------------------------------
-  // Create and rename
-  // ----------------------------------------------------------
+  // ==========================================================
+  // 7. Create and rename
+  // ==========================================================
 
   async function submit(
     event: FormEvent<HTMLFormElement>,
@@ -202,35 +282,82 @@ export function ServerProjectCatalogPanel({
 
     if (
       !draft
-      || !catalog.canMutate
-      || !name.trim()
+      || !canSubmit
     ) {
       return
     }
 
     let succeeded: boolean
 
+    // --------------------------------------------------------
+    // Create a new server-backed research project
+    // --------------------------------------------------------
+
     if (draft.mode === 'create') {
-      if (!selectedBlueprint) {
+      if (
+        !blueprints.canCreate
+        || !selectedBlueprint
+      ) {
         return
       }
 
-      succeeded = await catalog.create({
-        name: name.trim(),
-        template: selectedBlueprint.id,
-        blueprintVersion: selectedBlueprint.version,
-      })
+      // Capture the exact architecture selected by
+      // the user before starting the asynchronous
+      // project creation operation.
+
+      const identifier =
+        selectedBlueprint.identifier
+
+      const blueprintVersion =
+        selectedBlueprint.version
+
+      succeeded =
+        await catalog.create({
+          name: name.trim(),
+
+          template: identifier,
+
+          blueprintVersion,
+        })
+
+      // The backend is responsible for:
+      //
+      // - validating the blueprint identifier
+      // - validating the exact blueprint version
+      // - creating the research project
+      // - generating the initial source structure
+      // - persisting the initial workspace revision
+      //
+      // The frontend does not generate source files.
     } else {
-      succeeded = await catalog.rename(
-        draft.identity,
-        name.trim(),
-      )
+      // ------------------------------------------------------
+      // Rename an existing project
+      // ------------------------------------------------------
+
+      succeeded =
+        await catalog.rename(
+          draft.identity,
+
+          name.trim(),
+        )
     }
+
+    // --------------------------------------------------------
+    // Complete the successful operation
+    // --------------------------------------------------------
 
     if (succeeded) {
       setDraft(null)
+
+      setName('')
+
+      blueprints.clearSelection()
     }
   }
+
+  // ==========================================================
+  // 8. Refresh the server project catalog
+  // ==========================================================
 
   function refresh(): void {
     if (catalog.busy) {
@@ -238,13 +365,27 @@ export function ServerProjectCatalogPanel({
     }
 
     setDraft(null)
+
+    setName('')
+
+    blueprints.clearSelection()
+
     void catalog.refresh()
   }
+
+  // ==========================================================
+  // 9. Delete a server-backed research project
+  // ==========================================================
 
   async function remove(
     project: ResearchProjectResponse,
   ): Promise<void> {
-    if (!catalog.canMutate) {
+    if (
+      !catalog.canMutate
+      || catalog.busy
+      || catalog.requiresRefresh
+      || draft !== null
+    ) {
       return
     }
 
@@ -258,26 +399,35 @@ export function ServerProjectCatalogPanel({
 
     await catalog.remove({
       id: project.id,
+
       version: project.version,
     })
   }
 
-  // ----------------------------------------------------------
-  // Dashboard presentation
-  // ----------------------------------------------------------
+  // ==========================================================
+  // 10. Dashboard presentation
+  // ==========================================================
 
   return (
     <section
       aria-label="Server-backed research projects"
       aria-busy={catalog.busy}
     >
+      {/* ======================================================
+          Dashboard heading
+          ====================================================== */}
+
       <div className="rp-heading">
         <div>
-          <h1>Server research projects</h1>
+          <h1>
+            Server research projects
+          </h1>
 
           <p>
             <Database size={14} />
+
             {' '}
+
             Persistent projects stored in PostgreSQL.
           </p>
         </div>
@@ -290,6 +440,7 @@ export function ServerProjectCatalogPanel({
             disabled={catalog.busy}
           >
             <RefreshCw size={15} />
+
             Refresh
           </button>
 
@@ -299,18 +450,29 @@ export function ServerProjectCatalogPanel({
             onClick={beginCreate}
             disabled={
               !catalog.canMutate
+              || catalog.busy
+              || catalog.requiresRefresh
               || draft !== null
             }
           >
             <Plus size={17} />
+
             New server project
           </button>
         </div>
       </div>
 
+      {/* ======================================================
+          11. Create or rename project form
+          ====================================================== */}
+
       {draft && (
         <form
-          className="rp-form"
+          className={
+            draft.mode === 'create'
+              ? 'rp-form rp-blueprint-form'
+              : 'rp-form'
+          }
           onSubmit={submit}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
@@ -318,6 +480,8 @@ export function ServerProjectCatalogPanel({
             }
           }}
         >
+          {/* Form heading */}
+
           <div className="rp-form-heading">
             <strong>
               {draft.mode === 'create'
@@ -335,6 +499,8 @@ export function ServerProjectCatalogPanel({
             </button>
           </div>
 
+          {/* Project name */}
+
           <label>
             Project name
 
@@ -348,50 +514,31 @@ export function ServerProjectCatalogPanel({
                 || catalog.requiresRefresh
               }
               placeholder="e.g. volatility-research"
-              onChange={(event) =>
-                setName(event.target.value)
-              }
+              onChange={(event) => {
+                setName(
+                  event.target.value,
+                )
+              }}
             />
           </label>
 
+          {/* ==================================================
+              12. Dynamic research architecture selector
+              ================================================== */}
+
           {draft.mode === 'create' && (
-            <label>
-              Research blueprint
-
-              <select
-                value={template}
-                disabled={
-                  catalog.busy
-                  || catalog.requiresRefresh
-                }
-                onChange={(event) =>
-                  setTemplate(
-                    event.target.value as ResearchBlueprintIdentifier,
-                  )
-                }
-              >
-                {BLUEPRINT_OPTIONS.map((option) => (
-                  <option
-                    key={option.id}
-                    value={option.id}
-                  >
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-
-              {selectedBlueprint && (
-                <small>
-                  Blueprint version: {selectedBlueprint.version}
-                </small>
-              )}
-
-              <small>
-                The backend creates the initial
-                workspace and its first revision.
-              </small>
-            </label>
+            <ResearchBlueprintSelector
+              catalog={blueprints}
+              disabled={
+                catalog.busy
+                || catalog.requiresRefresh
+              }
+            />
           )}
+
+          {/* ==================================================
+              13. Form actions
+              ================================================== */}
 
           <div className="rp-form-actions">
             <button
@@ -406,14 +553,7 @@ export function ServerProjectCatalogPanel({
             <button
               type="submit"
               className="rp-primary"
-              disabled={
-                !catalog.canMutate
-                || !name.trim()
-                || (
-                  draft.mode === 'create'
-                  && !selectedBlueprint
-                )
-              }
+              disabled={!canSubmit}
             >
               {catalog.status === 'mutating'
                 ? 'Saving...'
@@ -425,9 +565,18 @@ export function ServerProjectCatalogPanel({
         </form>
       )}
 
+      {/* ======================================================
+          14. Server catalog errors
+          ====================================================== */}
+
       {catalog.error && (
-        <div className="rp-error" role="alert">
-          <strong>{catalog.error.message}</strong>
+        <div
+          className="rp-error"
+          role="alert"
+        >
+          <strong>
+            {catalog.error.message}
+          </strong>
 
           {catalog.requiresRefresh && (
             <p>
@@ -447,6 +596,10 @@ export function ServerProjectCatalogPanel({
         </div>
       )}
 
+      {/* ======================================================
+          15. Catalog operation status
+          ====================================================== */}
+
       {(
         catalog.status === 'loading'
         || catalog.status === 'idle'
@@ -462,6 +615,10 @@ export function ServerProjectCatalogPanel({
         </p>
       )}
 
+      {/* ======================================================
+          16. Project search and count
+          ====================================================== */}
+
       <div className="rp-list-toolbar">
         <div className="rp-search">
           <Search size={16} />
@@ -470,15 +627,19 @@ export function ServerProjectCatalogPanel({
             value={query}
             placeholder="Search server projects"
             aria-label="Search server projects"
-            onChange={(event) =>
-              setQuery(event.target.value)
-            }
+            onChange={(event) => {
+              setQuery(
+                event.target.value,
+              )
+            }}
           />
 
           {query && (
             <button
               type="button"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('')
+              }}
               aria-label="Clear server project search"
             >
               <X size={14} />
@@ -487,51 +648,86 @@ export function ServerProjectCatalogPanel({
         </div>
 
         <span>
-          {filteredProjects.length}{' '}
+          {filteredProjects.length}
+
+          {' '}
+
           {filteredProjects.length === 1
             ? 'project'
             : 'projects'}
         </span>
       </div>
 
+      {/* ======================================================
+          17. Server project table
+          ====================================================== */}
+
       <div className="rp-table-container">
         <table className="rp-table">
           <thead>
             <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Blueprint</th>
-              <th scope="col">Revision</th>
-              <th scope="col">Last updated</th>
-              <th scope="col">Actions</th>
+              <th scope="col">
+                Name
+              </th>
+
+              <th scope="col">
+                Blueprint
+              </th>
+
+              <th scope="col">
+                Revision
+              </th>
+
+              <th scope="col">
+                Last updated
+              </th>
+
+              <th scope="col">
+                Actions
+              </th>
             </tr>
           </thead>
 
           <tbody>
             {filteredProjects.map((project) => (
               <tr key={project.id}>
+                {/* Project name */}
+
                 <td>
                   <button
                     type="button"
                     className="rp-project-link"
                     disabled={!canOpen}
-                    onClick={() => open(project)}
+                    onClick={() => {
+                      open(project)
+                    }}
                     title="Open server workspace"
                   >
                     <FolderOpen size={20} />
-                    <span>{project.name}</span>
+
+                    <span>
+                      {project.name}
+                    </span>
                   </button>
                 </td>
 
+                {/* Architecture and provenance */}
+
                 <td>
-                  {templateLabel(project.template)}
+                  {templateLabel(
+                    project.template,
+                  )}
 
                   {project.blueprintVersion && (
                     <small>
                       {' '}
+
                       v{project.blueprintVersion}
                     </small>
                   )}
                 </td>
+
+                {/* Latest committed workspace revision */}
 
                 <td>
                   {project.currentRevisionNumber === 0
@@ -539,34 +735,55 @@ export function ServerProjectCatalogPanel({
                     : `#${project.currentRevisionNumber}`}
                 </td>
 
+                {/* Last modification date */}
+
                 <td className="rp-date">
-                  {formatDate(project.updatedAtUtc)}
+                  {formatDate(
+                    project.updatedAtUtc,
+                  )}
                 </td>
+
+                {/* Project actions */}
 
                 <td>
                   <div className="rp-row-actions">
+                    {/* Open */}
+
                     <button
                       type="button"
                       className="rp-open"
                       disabled={!canOpen}
-                      onClick={() => open(project)}
+                      onClick={() => {
+                        open(project)
+                      }}
                     >
                       Open
+
                       <ArrowRight size={14} />
                     </button>
 
+                    {/* Rename */}
+
                     <button
                       type="button"
-                      onClick={() => beginRename(project)}
+                      onClick={() => {
+                        beginRename(project)
+                      }}
                       disabled={
                         !catalog.canMutate
+                        || catalog.busy
+                        || catalog.requiresRefresh
                         || draft !== null
                       }
                       title="Rename server project"
-                      aria-label={`Rename server project ${project.name}`}
+                      aria-label={
+                        `Rename server project ${project.name}`
+                      }
                     >
                       <Pencil size={15} />
                     </button>
+
+                    {/* Delete */}
 
                     <button
                       type="button"
@@ -576,10 +793,14 @@ export function ServerProjectCatalogPanel({
                       }}
                       disabled={
                         !catalog.canMutate
+                        || catalog.busy
+                        || catalog.requiresRefresh
                         || draft !== null
                       }
                       title="Delete server project"
-                      aria-label={`Delete server project ${project.name}`}
+                      aria-label={
+                        `Delete server project ${project.name}`
+                      }
                     >
                       <Trash2 size={15} />
                     </button>
@@ -591,11 +812,18 @@ export function ServerProjectCatalogPanel({
         </table>
       </div>
 
+      {/* ======================================================
+          18. Empty catalog state
+          ====================================================== */}
+
       {catalog.status === 'ready'
         && filteredProjects.length === 0
         && (
           <div className="rp-empty">
-            <Database size={36} strokeWidth={1.2} />
+            <Database
+              size={36}
+              strokeWidth={1.2}
+            />
 
             <p>
               {normalizedQuery
@@ -604,6 +832,10 @@ export function ServerProjectCatalogPanel({
             </p>
           </div>
         )}
+
+      {/* ======================================================
+          19. Server persistence information
+          ====================================================== */}
 
       <p>
         Server workspace source is saved as immutable
