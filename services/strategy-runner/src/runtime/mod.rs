@@ -4,6 +4,7 @@
 //! users, projects or financial operations.
 
 pub mod sandbox_lifecycle;
+pub mod sandbox_specification;
 pub mod source_archive;
 pub mod unicode_case_folding;
 pub mod validated_workspace;
