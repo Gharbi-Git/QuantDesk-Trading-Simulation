@@ -4,3 +4,4 @@
 //! users, projects or financial operations.
 
 pub mod source_archive;
+pub mod workspace_manifest;
