@@ -1,0 +1,654 @@
+//! M05 trusted Docker command transport.
+//!
+//! Initially exposes read-only daemon queries only.
+//! No researcher-controlled executable, command,
+//! Docker endpoint or configuration is accepted.
+//!
+//! Docker management credentials and access remain
+//! outside the researcher sandbox.
+//!
+//! Killing the local Docker client does not prove
+//! cancellation of a daemon-side operation.
+
+use std::error::Error;
+use std::fmt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Child;
+use tokio::time::{timeout, timeout_at};
+
+pub const MAX_DOCKER_STDOUT_BYTES: usize = 1024 * 1024;
+
+pub const MAX_DOCKER_STDERR_BYTES: usize = 64 * 1024;
+
+const CLIENT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
+
+const LOCAL_DOCKER_HOST: &str = if cfg!(target_os = "windows") {
+    "npipe:////./pipe/dockerDesktopLinuxEngine"
+} else {
+    "unix:///var/run/docker.sock"
+};
+
+const JSON_FORMAT: &str = "{{json .}}";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockerQuery {
+    Version,
+    Info,
+}
+
+impl DockerQuery {
+    fn arguments(self) -> [&'static str; 3] {
+        match self {
+            Self::Version => ["version", "--format", JSON_FORMAT],
+
+            Self::Info => ["info", "--format", JSON_FORMAT],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputStream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportError {
+    InvalidConfiguration,
+    DeadlineExceeded,
+    SpawnFailed,
+    IoFailure,
+    OutputLimitExceeded(OutputStream),
+    ClientExit(Option<i32>),
+    ClientCleanupUncertain,
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidConfiguration => {
+                formatter.write_str("Invalid trusted Docker transport configuration.")
+            }
+
+            Self::DeadlineExceeded => {
+                formatter.write_str("Docker client operation exceeded its deadline.")
+            }
+
+            Self::SpawnFailed => formatter.write_str("Unable to launch the trusted Docker client."),
+
+            Self::IoFailure => formatter.write_str("Docker client communication failed."),
+
+            Self::OutputLimitExceeded(stream) => {
+                write!(
+                    formatter,
+                    "Docker client {stream:?} exceeded its output limit."
+                )
+            }
+
+            Self::ClientExit(code) => {
+                write!(formatter, "Docker client exited unsuccessfully: {code:?}.")
+            }
+
+            Self::ClientCleanupUncertain => {
+                formatter.write_str("Docker client termination could not be verified.")
+            }
+        }
+    }
+}
+
+impl Error for TransportError {}
+
+pub type TransportResult<T> = Result<T, TransportError>;
+
+/// Bounded raw output from a successful Docker query.
+///
+/// Output is not automatically printed or interpreted
+/// as trusted runtime evidence.
+pub struct CapturedOutput {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl CapturedOutput {
+    pub fn stdout(&self) -> &[u8] {
+        &self.stdout
+    }
+
+    pub fn stderr(&self) -> &[u8] {
+        &self.stderr
+    }
+}
+
+// Avoid exposing daemon metadata or diagnostic
+// contents through accidental debug formatting.
+impl fmt::Debug for CapturedOutput {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CapturedOutput")
+            .field("stdout_bytes", &self.stdout.len())
+            .field("stderr_bytes", &self.stderr.len())
+            .finish()
+    }
+}
+
+/// Trusted local Docker CLI configuration.
+///
+/// Both paths must originate from worker
+/// infrastructure, never from an execution job.
+///
+/// The executable, configuration directory and
+/// their ancestors must be controlled by trusted
+/// infrastructure throughout their use.
+#[derive(Debug)]
+pub struct DockerTransport {
+    executable: PathBuf,
+    config_directory: PathBuf,
+}
+
+impl DockerTransport {
+    pub fn new(executable: PathBuf, config_directory: PathBuf) -> TransportResult<Self> {
+        let transport = Self {
+            executable,
+            config_directory,
+        };
+
+        transport.validate_configuration()?;
+
+        Ok(transport)
+    }
+
+    pub fn endpoint(&self) -> &'static str {
+        LOCAL_DOCKER_HOST
+    }
+
+    /// Executes an allowlisted, read-only query.
+    ///
+    /// The caller must provide a monotonic deadline
+    /// and execute this future inside a Tokio runtime
+    /// with process I/O and timers enabled.
+    ///
+    /// No external operation is automatically retried.
+    pub async fn query(
+        &self,
+        query: DockerQuery,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        let command = self.build_command(query);
+
+        run_command(
+            command,
+            deadline,
+            MAX_DOCKER_STDOUT_BYTES,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
+    fn validate_configuration(&self) -> TransportResult<()> {
+        if !cfg!(any(target_os = "linux", target_os = "windows")) {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        if !self.executable.is_absolute()
+            || !self.executable.is_file()
+            || !self.config_directory.is_absolute()
+        {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        // Windows batch files can introduce implicit
+        // shell execution. Require an actual executable
+        // path rather than a .bat or .cmd wrapper.
+        #[cfg(target_os = "windows")]
+        {
+            let is_executable = self
+                .executable
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+
+            if !is_executable {
+                return Err(TransportError::InvalidConfiguration);
+            }
+        }
+
+        let metadata = std::fs::symlink_metadata(&self.config_directory)
+            .map_err(|_| TransportError::InvalidConfiguration)?;
+
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        // Do not inherit ~/.docker/config.json,
+        // saved credentials, selected contexts or
+        // arbitrary configuration files.
+        let mut contents = std::fs::read_dir(&self.config_directory)
+            .map_err(|_| TransportError::InvalidConfiguration)?;
+
+        if contents.next().is_some() {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        Ok(())
+    }
+
+    fn build_command(&self, query: DockerQuery) -> Command {
+        let mut command = Command::new(&self.executable);
+
+        command
+            .env_clear()
+            .current_dir(&self.config_directory)
+            .arg("--host")
+            .arg(LOCAL_DOCKER_HOST)
+            .arg("--config")
+            .arg(&self.config_directory)
+            .args(query.arguments());
+
+        configure_platform_environment(&mut command);
+
+        command
+    }
+}
+
+fn configure_platform_environment(_command: &mut Command) {
+    // Windows system configuration is trusted
+    // infrastructure configuration. Do not inherit
+    // Docker variables, proxies, credentials or PATH.
+    #[cfg(target_os = "windows")]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        _command.env("SystemRoot", system_root);
+    }
+}
+
+async fn run_command(
+    command: Command,
+    deadline: Instant,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> TransportResult<CapturedOutput> {
+    if Instant::now() >= deadline {
+        return Err(TransportError::DeadlineExceeded);
+    }
+
+    let mut command = tokio::process::Command::from(command);
+
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = command.spawn().map_err(|_| TransportError::SpawnFailed)?;
+
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(cleanup_failure(&mut child, TransportError::IoFailure).await);
+    };
+
+    let operation = timeout_at(tokio::time::Instant::from_std(deadline), async {
+        // Drain both streams concurrently while
+        // independently observing process exit.
+        //
+        // This avoids waiting for process exit
+        // while a full pipe blocks the client.
+        tokio::try_join!(
+            async {
+                child.wait().await.map_err(|_| TransportError::IoFailure)
+            },
+            capture_stream(stdout, stdout_limit, OutputStream::Stdout,),
+            capture_stream(stderr, stderr_limit, OutputStream::Stderr,),
+        )
+    })
+    .await;
+
+    match operation {
+        Ok(Ok((status, stdout, stderr))) => {
+            // The client was already reaped.
+            // Do not accept a response obtained after
+            // the caller's operation deadline.
+            if Instant::now() >= deadline {
+                return Err(TransportError::DeadlineExceeded);
+            }
+
+            if !status.success() {
+                return Err(TransportError::ClientExit(status.code()));
+            }
+
+            Ok(CapturedOutput { stdout, stderr })
+        }
+
+        Ok(Err(error)) => Err(cleanup_failure(&mut child, error).await),
+
+        Err(_) => Err(cleanup_failure(&mut child, TransportError::DeadlineExceeded).await),
+    }
+}
+
+async fn capture_stream<R>(
+    mut reader: R,
+    limit: usize,
+    stream: OutputStream,
+) -> TransportResult<Vec<u8>>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut captured = Vec::new();
+    let mut buffer = [0u8; 4096];
+
+    loop {
+        let count = reader
+            .read(&mut buffer)
+            .await
+            .map_err(|_| TransportError::IoFailure)?;
+
+        if count == 0 {
+            return Ok(captured);
+        }
+
+        if count > limit.saturating_sub(captured.len()) {
+            return Err(TransportError::OutputLimitExceeded(stream));
+        }
+
+        captured.extend_from_slice(&buffer[..count]);
+    }
+}
+
+async fn cleanup_failure(child: &mut Child, original_error: TransportError) -> TransportError {
+    // Only concerns the local Docker CLI process.
+    //
+    // This does NOT prove that a Docker daemon
+    // request was cancelled or rolled back.
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return original_error;
+    }
+
+    // Attempt immediate local client termination.
+    // A separate short cleanup budget allows reaping
+    // even if the original operation deadline expired.
+    let _ = child.start_kill();
+
+    let reaped = matches!(
+        timeout(CLIENT_CLEANUP_TIMEOUT, child.wait(),).await,
+        Ok(Ok(_))
+    );
+
+    if reaped {
+        original_error
+    } else {
+        // kill_on_drop remains a best-effort
+        // fallback, not verified termination.
+        TransportError::ClientCleanupUncertain
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    const FIXTURE_MODE: &str = "QD_DOCKER_TRANSPORT_TEST_MODE";
+
+    fn budget() -> Instant {
+        Instant::now() + Duration::from_secs(30)
+    }
+
+    fn fixture_command(mode: &str) -> Command {
+        let executable = std::env::current_exe().unwrap();
+
+        let mut command = Command::new(executable);
+
+        command.env_clear().env(FIXTURE_MODE, mode).args([
+            "--exact",
+            "runtime::docker_transport::tests::subprocess_fixture",
+            "--nocapture",
+        ]);
+
+        configure_platform_environment(&mut command);
+
+        command
+    }
+
+    // This function becomes a real subprocess fixture
+    // when invoked through fixture_command.
+    //
+    // During ordinary cargo test, it returns without
+    // producing any external side effects.
+    #[test]
+    fn subprocess_fixture() {
+        let Ok(mode) = std::env::var(FIXTURE_MODE) else {
+            return;
+        };
+
+        match mode.as_str() {
+            "success" => {
+                println!("QD_STDOUT_MARKER");
+                eprintln!("QD_STDERR_MARKER");
+            }
+
+            "nonzero" => {
+                std::process::exit(7);
+            }
+
+            "stdout-overflow" => {
+                let mut stream = std::io::stdout().lock();
+
+                stream.write_all(&vec![b'x'; 64 * 1024]).unwrap();
+
+                stream.flush().unwrap();
+            }
+
+            "stderr-overflow" => {
+                let mut stream = std::io::stderr().lock();
+
+                stream.write_all(&vec![b'x'; 64 * 1024]).unwrap();
+
+                stream.flush().unwrap();
+            }
+
+            "sleep" => {
+                std::thread::sleep(Duration::from_secs(30));
+            }
+
+            _ => {
+                panic!("Unknown subprocess fixture.");
+            }
+        }
+    }
+
+    fn test_transport() -> DockerTransport {
+        DockerTransport {
+            executable: std::env::current_exe().unwrap(),
+
+            config_directory: std::env::temp_dir(),
+        }
+    }
+
+    #[test]
+    fn version_query_uses_fixed_arguments() {
+        let transport = test_transport();
+
+        let command = transport.build_command(DockerQuery::Version);
+
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+
+        assert_eq!(
+            arguments,
+            [
+                "--host",
+                LOCAL_DOCKER_HOST,
+                "--config",
+                transport.config_directory.to_str().unwrap(),
+                "version",
+                "--format",
+                "{{json .}}",
+            ]
+        );
+
+        assert_eq!(command.get_program(), transport.executable.as_os_str());
+    }
+
+    #[test]
+    fn info_query_uses_fixed_arguments() {
+        assert_eq!(
+            DockerQuery::Info.arguments(),
+            ["info", "--format", "{{json .}}",]
+        );
+    }
+
+    #[test]
+    fn rejects_relative_executable_path() {
+        let error =
+            DockerTransport::new(PathBuf::from("docker"), std::env::temp_dir()).unwrap_err();
+
+        assert_eq!(error, TransportError::InvalidConfiguration);
+    }
+
+    #[test]
+    fn rejects_relative_configuration_path() {
+        let error = DockerTransport::new(
+            std::env::current_exe().unwrap(),
+            PathBuf::from("relative-config"),
+        )
+        .unwrap_err();
+
+        assert_eq!(error, TransportError::InvalidConfiguration);
+    }
+
+    #[test]
+    fn rejects_nonempty_configuration_directory() {
+        let executable = std::env::current_exe().unwrap();
+
+        // The directory contains the current
+        // test executable and is therefore nonempty.
+        let directory = executable.parent().unwrap().to_path_buf();
+
+        let error = DockerTransport::new(executable, directory).unwrap_err();
+
+        assert_eq!(error, TransportError::InvalidConfiguration);
+    }
+
+    #[tokio::test]
+    async fn accepts_exact_output_limit() {
+        let bytes = capture_stream(&b"abcd"[..], 4, OutputStream::Stdout)
+            .await
+            .unwrap();
+
+        assert_eq!(bytes, b"abcd");
+    }
+
+    #[tokio::test]
+    async fn rejects_output_above_exact_limit() {
+        let error = capture_stream(&b"abcde"[..], 4, OutputStream::Stdout)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            TransportError::OutputLimitExceeded(OutputStream::Stdout)
+        );
+    }
+
+    #[tokio::test]
+    async fn captures_both_subprocess_streams() {
+        let output = run_command(fixture_command("success"), budget(), 16 * 1024, 16 * 1024)
+            .await
+            .unwrap();
+
+        let stdout = std::str::from_utf8(output.stdout()).unwrap();
+
+        let stderr = std::str::from_utf8(output.stderr()).unwrap();
+
+        assert!(stdout.contains("QD_STDOUT_MARKER"));
+
+        assert!(stderr.contains("QD_STDERR_MARKER"));
+    }
+
+    #[tokio::test]
+    async fn rejects_nonzero_client_exit() {
+        let error = run_command(fixture_command("nonzero"), budget(), 16 * 1024, 16 * 1024)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, TransportError::ClientExit(Some(7)));
+    }
+
+    #[tokio::test]
+    async fn terminates_client_on_stdout_overflow() {
+        let error = run_command(
+            fixture_command("stdout-overflow"),
+            budget(),
+            4096,
+            16 * 1024,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            TransportError::OutputLimitExceeded(OutputStream::Stdout)
+        );
+    }
+
+    #[tokio::test]
+    async fn terminates_client_on_stderr_overflow() {
+        let error = run_command(
+            fixture_command("stderr-overflow"),
+            budget(),
+            16 * 1024,
+            4096,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            TransportError::OutputLimitExceeded(OutputStream::Stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn terminates_client_after_deadline() {
+        let started = Instant::now();
+
+        let error = run_command(
+            fixture_command("sleep"),
+            started + Duration::from_millis(500),
+            16 * 1024,
+            16 * 1024,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error, TransportError::DeadlineExceeded);
+
+        // Allow scheduling variation on development
+        // machines, but do not wait for the fixture's
+        // natural 30-second process exit.
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn expired_deadline_prevents_spawn() {
+        let error = run_command(
+            fixture_command("success"),
+            Instant::now(),
+            16 * 1024,
+            16 * 1024,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error, TransportError::DeadlineExceeded);
+    }
+}
