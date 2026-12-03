@@ -4,4 +4,7 @@
 //! users, projects or financial operations.
 
 pub mod source_archive;
+pub mod unicode_case_folding;
+pub mod validated_workspace;
 pub mod workspace_manifest;
+pub mod workspace_paths;
