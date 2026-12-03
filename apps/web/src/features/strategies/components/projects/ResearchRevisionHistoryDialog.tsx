@@ -16,6 +16,7 @@ import {
   History,
   Lock,
   RefreshCw,
+  GitCompare,
 } from 'lucide-react'
 
 import {
@@ -44,6 +45,9 @@ import {
 } from '../settings/ThemedMonacoEditor'
 
 import './research-revision-history.css'
+import {
+  ResearchRevisionComparisonPanel,
+} from './ResearchRevisionComparisonPanel'
 
 // ============================================================
 // 1. Component contracts
@@ -478,6 +482,8 @@ export function ResearchRevisionHistoryDialog({
     useResearchRevisionHistory(
       projectId,
     )
+  const [comparisonOpen, setComparisonOpen] =
+  useState(false)
 
   const dialogRef =
     useRef<HTMLDialogElement | null>(
@@ -542,6 +548,22 @@ export function ResearchRevisionHistoryDialog({
 
           Workspace revision history
         </span>
+        <button
+  type="button"
+  className="rs-tool-button"
+  aria-pressed={comparisonOpen}
+  onClick={() => {
+    setComparisonOpen((previous) => !previous)
+  }}
+>
+  {comparisonOpen
+    ? <History size={15} />
+    : <GitCompare size={15} />}
+
+  {comparisonOpen
+    ? 'Revision history'
+    : 'Compare revisions'}
+</button>
 
         <span className="rs-title-end">
           {projectName}
@@ -551,8 +573,14 @@ export function ResearchRevisionHistoryDialog({
       {/* ======================================================
           Main history layout
           ====================================================== */}
-
-      <div className="rh-layout">
+{comparisonOpen ? (
+  <ResearchRevisionComparisonPanel
+    key={projectId}
+    projectId={projectId}
+    history={history}
+  />
+) : (
+  <div className="rh-layout">
         <aside
           className="rh-revisions"
           aria-label="Committed workspace revisions"
@@ -813,8 +841,9 @@ export function ResearchRevisionHistoryDialog({
               </small>
             </div>
           )}
-        </main>
+                </main>
       </div>
+    )}
 
       {/* Global history footer */}
 
