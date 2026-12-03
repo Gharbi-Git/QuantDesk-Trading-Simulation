@@ -16,6 +16,9 @@ import type {
   ServerExecutionMode,
   ServerRunConfiguration,
 } from './researchRunConfigurationCatalog'
+import {
+  parseExecutionParameters,
+} from '../types/executionParameters'
 
 // ============================================================
 // 1. Public mutation contracts
@@ -29,6 +32,13 @@ export interface ServerRunConfigurationDraft {
 
   environmentProfileId: string | null
   resourceProfileId: string | null
+
+  // Undefined means preserve the existing document
+  // on update, or initialize {} on creation.
+  //
+  // An explicit "{}" clears the parameter document.
+
+  parametersJson?: string
 }
 
 export interface CreateServerRunConfigurationRequest
@@ -142,6 +152,20 @@ export function normalizeServerRunConfigurationDraft(
     }
   }
 
+    if (draft.parametersJson !== undefined) {
+    try {
+      parseExecutionParameters(
+        draft.parametersJson,
+      )
+    } catch (error) {
+      return invalidRequest(
+        error instanceof Error
+          ? error.message
+          : 'Invalid execution parameters.',
+      )
+    }
+  }
+
   return {
     name,
 
@@ -156,6 +180,13 @@ export function normalizeServerRunConfigurationDraft(
 
     resourceProfileId:
       draft.resourceProfileId,
+
+    ...(draft.parametersJson !== undefined
+      ? {
+          parametersJson:
+            draft.parametersJson,
+        }
+      : {}),
   }
 }
 
@@ -212,14 +243,28 @@ export function createResearchRunConfigurationMutations(
 
     // Omitted parameters initialize an empty document.
 
+        const {
+      parametersJson,
+      ...metadata
+    } = draft
+
     const response =
       await api.createRunConfiguration(
         projectId,
         {
-          ...draft,
+          ...metadata,
 
           expectedRevisionId:
             request.expectedRevisionId,
+
+          ...(parametersJson !== undefined
+            ? {
+                parameters:
+                  parseExecutionParameters(
+                    parametersJson,
+                  ),
+              }
+            : {}),
         },
       )
 
@@ -281,18 +326,32 @@ export function createResearchRunConfigurationMutations(
     //
     // Explicit parameter editing follows in 5.9C.
 
+       const {
+      parametersJson,
+      ...metadata
+    } = draft
+
     const response =
       await api.updateRunConfiguration(
         projectId,
         configurationId,
         {
-          ...draft,
+          ...metadata,
 
           expectedRevisionId:
             request.expectedRevisionId,
 
           expectedVersion:
             request.expectedVersion,
+
+          ...(parametersJson !== undefined
+            ? {
+                parameters:
+                  parseExecutionParameters(
+                    parametersJson,
+                  ),
+              }
+            : {}),
         },
       )
 

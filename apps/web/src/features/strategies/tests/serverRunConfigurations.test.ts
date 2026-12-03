@@ -1761,4 +1761,88 @@ describe('Configuration request lifecycle', () => {
       controller.getSnapshot().catalog,
     ).toBeNull()
   })
+  describe('Configuration parameter forwarding', () => {
+  it('preserves explicitly supplied creation parameters', async () => {
+    const {
+      controller,
+      mutations,
+    } = setup()
+
+    await controller.refresh()
+
+    const request = createRequest({
+      parametersJson:
+        '{"lookback":252}',
+    })
+
+    await controller.create(request)
+
+    expect(mutations.create)
+      .toHaveBeenCalledWith(
+        PROJECT_ID,
+
+        request,
+      )
+  })
+
+  it('preserves explicitly supplied replacement parameters', async () => {
+    const {
+      controller,
+      mutations,
+    } = setup()
+
+    await controller.refresh()
+
+    await controller.update(
+      {
+        id: CONFIGURATION_ID,
+
+        version: 2,
+      },
+
+      {
+        ...updateRequest(),
+
+        parametersJson: '{}',
+      },
+    )
+
+    expect(mutations.update)
+      .toHaveBeenCalledWith(
+        PROJECT_ID,
+
+        CONFIGURATION_ID,
+
+        {
+          ...updateRequest(),
+
+          parametersJson: '{}',
+        },
+      )
+  })
+
+  it('rejects invalid parameters before mutation', async () => {
+    const {
+      controller,
+      mutations,
+    } = setup()
+
+    await controller.refresh()
+
+    expect(
+      await controller.create(
+        createRequest({
+          parametersJson:
+            '{"x":1,"x":2}',
+        }),
+      ),
+    ).toMatchObject({
+      status: 'rejected',
+    })
+
+    expect(mutations.create)
+      .not.toHaveBeenCalled()
+  })
 })
+}
+)
