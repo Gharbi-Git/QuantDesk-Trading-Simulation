@@ -1,12 +1,10 @@
 //! Phase 6.4F.2B.1 — Native Linux cgroup observation.
 //!
-//! Observes a trusted cgroup directory without modifying it.
+//! Read-only observation using safe Rust syscall wrappers.
 //!
-//! A successful observation establishes the state of
-//! that directory at observation time. It does not yet
-//! prove that a specific Docker attempt belongs to it.
-//!
-//! Attempt binding and lifecycle integration are separate.
+//! Observation establishes the state of a cgroup directory,
+//! not its authorization or binding to a Docker attempt.
+//! Attempt binding and lifecycle integration remain separate.
 
 use std::error::Error;
 use std::fmt;
@@ -46,11 +44,7 @@ pub type ObserverResult<T> = Result<T, CgroupObserverError>;
 
 /// Canonical path relative to the cgroup v2 hierarchy.
 ///
-/// Example:
-/// /quantdesk.slice/quantdesk-attempt.scope
-///
-/// This is not a general-purpose host filesystem path.
-/// Construction does not grant authorization.
+/// Construction does not establish authorization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CgroupPath {
     value: String,
@@ -101,13 +95,12 @@ pub use native::CgroupObserver;
 
 #[cfg(target_os = "linux")]
 mod native {
-    use std::ffi::CString;
-    use std::fs::{File, OpenOptions};
-    use std::mem::MaybeUninit;
+    use std::fs::File;
+    use std::os::unix::fs::MetadataExt;
 
-    use std::os::fd::{AsRawFd, FromRawFd};
+    use rustix::fs::{Mode, OFlags, fstatfs, open, openat};
 
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use rustix::io::Errno;
 
     use super::*;
 
@@ -115,18 +108,15 @@ mod native {
 
     const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
-    const CGROUP2_MAGIC: libc::c_long = 0x6367_7270;
-
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct DirectoryIdentity {
         device: u64,
         inode: u64,
     }
 
-    /// Holds a directory descriptor for the observed
-    /// cgroup for the lifetime of this object.
+    /// Pinned, read-only cgroup directory.
     ///
-    /// Must be created by trusted worker code.
+    /// Must be opened by trusted worker code.
     /// Never accept a researcher-supplied path.
     #[derive(Debug)]
     pub struct CgroupObserver {
@@ -138,7 +128,6 @@ mod native {
     impl CgroupObserver {
         pub fn open(path: CgroupPath) -> ObserverResult<Self> {
             let directory = open_group(&path)?;
-
             let identity = directory_identity(&directory)?;
 
             Ok(Self {
@@ -152,13 +141,10 @@ mod native {
             &self.path
         }
 
-        /// Read a fresh kernel observation.
+        /// Read fresh kernel evidence.
         ///
-        /// Revalidate the directory before and after
-        /// reading to detect disappearance or replacement.
-        ///
-        /// A populated=false observation does not
-        /// authorize cleanup by itself.
+        /// Validate the pinned directory and its current
+        /// path before and after reading.
         pub fn observe(&self) -> ObserverResult<CgroupEvents> {
             self.ensure_current_directory()?;
 
@@ -201,21 +187,20 @@ mod native {
     }
 
     fn open_group(path: &CgroupPath) -> ObserverResult<File> {
-        let mut directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(CGROUP_ROOT)
-            .map_err(|error| CgroupObserverError::OpenFailed(error.kind()))?;
+        let root_fd = open(
+            CGROUP_ROOT,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(map_open_error)?;
+
+        let mut directory = File::from(root_fd);
 
         ensure_cgroup2(&directory)?;
 
         let root_identity = directory_identity(&directory)?;
 
         for component in path.as_str().trim_start_matches('/').split('/') {
-            // Every component is opened relative to
-            // the previously opened directory.
-            //
-            // No component may be a symbolic link.
             let child = open_child(&directory, component, true)?;
 
             ensure_cgroup2(&child)?;
@@ -237,51 +222,28 @@ mod native {
             return Err(CgroupObserverError::InvalidPath);
         }
 
-        let name = CString::new(name).map_err(|_| CgroupObserverError::InvalidPath)?;
-
-        let mut flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        let mut flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
 
         if directory_only {
-            flags |= libc::O_DIRECTORY;
+            flags |= OFlags::DIRECTORY;
         }
 
-        // SAFETY:
-        // parent remains open throughout openat.
-        // name is a valid NUL-terminated C string.
-        // O_CREAT is not used.
-        let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+        let descriptor = openat(parent, name, flags, Mode::empty()).map_err(map_open_error)?;
 
-        if fd < 0 {
-            return Err(CgroupObserverError::OpenFailed(
-                std::io::Error::last_os_error().kind(),
-            ));
-        }
+        Ok(File::from(descriptor))
+    }
 
-        // SAFETY:
-        // openat returned a fresh owned descriptor.
-        // File takes ownership and closes it on drop.
-        Ok(unsafe { File::from_raw_fd(fd) })
+    fn map_open_error(error: Errno) -> CgroupObserverError {
+        let error = std::io::Error::from_raw_os_error(error.raw_os_error());
+
+        CgroupObserverError::OpenFailed(error.kind())
     }
 
     fn ensure_cgroup2(file: &File) -> ObserverResult<()> {
-        let mut information = MaybeUninit::<libc::statfs>::uninit();
+        let information = fstatfs(file).map_err(|_| CgroupObserverError::MetadataFailed)?;
 
-        // SAFETY:
-        // file is a valid owned descriptor.
-        // information points to writable storage
-        // of the required type and size.
-        let result = unsafe { libc::fstatfs(file.as_raw_fd(), information.as_mut_ptr()) };
-
-        if result != 0 {
-            return Err(CgroupObserverError::MetadataFailed);
-        }
-
-        // SAFETY:
-        // fstatfs returned success and initialized
-        // the statfs structure.
-        let information = unsafe { information.assume_init() };
-
-        if information.f_type != CGROUP2_MAGIC {
+        // Linux CGROUP2_SUPER_MAGIC.
+        if information.f_type != 0x6367_7270 {
             return Err(CgroupObserverError::WrongFilesystem);
         }
 
@@ -325,10 +287,8 @@ mod native {
         fn rejects_symbolic_link_components() {
             let directory = File::open("/proc").unwrap();
 
-            // /proc/self is a kernel-provided
-            // symbolic link to this process.
             assert!(matches!(
-                open_child(&directory, "self", true,),
+                open_child(&directory, "self", true),
                 Err(CgroupObserverError::OpenFailed(_))
             ));
         }
@@ -384,7 +344,7 @@ mod tests {
         ] {
             let path = CgroupPath::new(value).unwrap();
 
-            assert_eq!(path.as_str(), value,);
+            assert_eq!(path.as_str(), value);
         }
     }
 

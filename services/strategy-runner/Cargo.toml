@@ -13,3 +13,5 @@ sha2 = "0.10"
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "=0.1.24"
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
