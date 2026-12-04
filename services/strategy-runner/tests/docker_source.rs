@@ -471,3 +471,255 @@ fn binding_cannot_be_reused_for_another_specification() {
 
     assert!(!binding.matches_specification(&nested));
 }
+
+mod container_creation {
+    use super::*;
+
+    use quantdesk_strategy_runner::runtime::docker_container::{
+        CONTAINER_PURPOSE, CreationError, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS,
+        expected_container_name,
+    };
+
+    fn container_plan() -> DockerContainerPlan {
+        let source_plan = plan();
+
+        let binding = verify(&document_for(&source_plan)).unwrap();
+
+        DockerContainerPlan::new(&specification(), &binding).unwrap()
+    }
+
+    fn option_values<'a>(arguments: &'a [String], option: &str) -> Vec<&'a str> {
+        arguments
+            .windows(2)
+            .filter(|pair| pair[0] == option)
+            .map(|pair| pair[1].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn derives_stable_fenced_container_name() {
+        let first = container_plan();
+        let second = container_plan();
+
+        assert_eq!(first.name(), second.name());
+
+        assert_eq!(first.name(), expected_container_name(&plan()));
+
+        let digest = first.name().strip_prefix("quantdesk-m05-sandbox-").unwrap();
+
+        assert_eq!(digest.len(), 64);
+
+        assert!(
+            digest
+                .bytes()
+                .all(|byte| { byte.is_ascii_digit() || matches!(byte, b'a'..=b'f') })
+        );
+
+        let different = specification_for(
+            AttemptIdentity::new("execution-001", "attempt-001", "worker-001", 2).unwrap(),
+            "main",
+            "main.py",
+        );
+
+        let different_source = SourceVolumePlan::new(&different, ENGINE_ID).unwrap();
+
+        assert_ne!(first.name(), expected_container_name(&different_source),);
+    }
+
+    #[test]
+    fn rejects_mismatched_prepared_source() {
+        let original = plan();
+
+        let binding = verify(&document_for(&original)).unwrap();
+
+        let different = specification_for(attempt(), "analysis", "models/analyse_é.py");
+
+        assert_eq!(
+            DockerContainerPlan::new(&different, &binding,).unwrap_err(),
+            CreationError::InvalidBinding,
+        );
+    }
+
+    #[test]
+    fn generates_creation_only_command() {
+        let plan = container_plan();
+
+        let arguments = plan.arguments();
+
+        assert_eq!(arguments[0], "container");
+
+        assert_eq!(arguments[1], "create");
+
+        assert_eq!(option_values(arguments, "--name",), vec![plan.name()]);
+
+        assert_eq!(
+            option_values(arguments, "--entrypoint",),
+            vec!["/usr/local/bin/python3"]
+        );
+
+        assert_eq!(arguments[arguments.len() - 4], plan.image_id());
+
+        assert_eq!(
+            &arguments[arguments.len() - 3..],
+            &[
+                "-B".to_owned(),
+                "-u".to_owned(),
+                "/workspace/main.py".to_owned(),
+            ],
+        );
+
+        assert!(!arguments.iter().any(|argument| {
+            matches!(
+                argument.as_str(),
+                "run" | "start" | "exec" | "--rm" | "--interactive" | "--tty"
+            )
+        }),);
+    }
+
+    #[test]
+    fn requires_mandatory_creation_security_flags() {
+        let plan = container_plan();
+
+        let arguments = plan.arguments();
+
+        for required in [
+            "--pull=never",
+            "--restart=no",
+            "--runtime=runc",
+            "--network=none",
+            "--ipc=private",
+            "--cgroupns=private",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges=true",
+            "--privileged=false",
+            "--init=false",
+            "--no-healthcheck",
+            "--log-driver=none",
+            "--stop-signal=SIGTERM",
+            "--stop-timeout=2",
+            "--hostname=quantdesk-sandbox",
+        ] {
+            assert!(
+                arguments.iter().any(|argument| { argument == required }),
+                "Missing mandatory flag: {required}",
+            );
+        }
+
+        for prohibited in [
+            "--cap-add",
+            "--device",
+            "--gpus",
+            "--privileged",
+            "--network=host",
+            "--pid=host",
+            "--ipc=host",
+            "--cgroupns=host",
+            "--security-opt=seccomp=unconfined",
+            "--volume",
+            "-v",
+            "--env-file",
+            "--publish",
+            "--use-api-socket",
+        ] {
+            assert!(
+                !arguments.iter().any(|argument| {
+                    argument == prohibited
+                        || argument.starts_with(&format!("{prohibited}="))
+                            && prohibited != "--privileged"
+                }),
+                "Prohibited option: {prohibited}",
+            );
+        }
+    }
+
+    #[test]
+    fn applies_exact_resource_and_mount_configuration() {
+        let plan = container_plan();
+
+        let arguments = plan.arguments();
+
+        for (option, expected) in [
+            ("--user", "65532:65532"),
+            ("--workdir", "/workspace"),
+            ("--cpus", "1.000"),
+            ("--memory", "1073741824"),
+            ("--memory-swap", "1073741824"),
+            ("--pids-limit", "32"),
+            ("--shm-size", "1048576"),
+        ] {
+            assert_eq!(option_values(arguments, option,), vec![expected],);
+        }
+
+        let source_plan = super::plan();
+
+        let expected_mount = format!(
+            "type=volume,source={},target=/workspace,\
+             volume-subpath=attempt-attempt-001/workspace,\
+             readonly,volume-nocopy",
+            source_plan.name(),
+        );
+
+        assert_eq!(
+            option_values(arguments, "--mount",),
+            vec![expected_mount.as_str()],
+        );
+
+        assert_eq!(
+            option_values(arguments, "--tmpfs",),
+            vec![OUTPUT_TMPFS, SCRATCH_TMPFS,],
+        );
+    }
+
+    #[test]
+    fn preserves_exact_environment_and_ownership_metadata() {
+        let plan = container_plan();
+        let specification = specification();
+
+        let environment = option_values(plan.arguments(), "--env");
+
+        let expected: Vec<String> = specification
+            .environment_variables()
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
+
+        assert_eq!(
+            environment,
+            expected.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+
+        assert_eq!(plan.labels().len(), 13);
+
+        assert_eq!(plan.labels()["io.quantdesk.purpose"], CONTAINER_PURPOSE);
+
+        assert_eq!(plan.labels()["io.quantdesk.engine"], ENGINE_ID);
+
+        assert_eq!(plan.labels()["io.quantdesk.fence"], "1");
+
+        assert_eq!(
+            plan.labels()["io.quantdesk.source.digest"],
+            specification.source_digest()
+        );
+
+        assert_eq!(
+            plan.labels()["io.quantdesk.runtime.image"],
+            specification.image_id()
+        );
+
+        assert_eq!(
+            plan.labels()["io.quantdesk.environment.digest"],
+            specification.environment().digest
+        );
+
+        let labels = option_values(plan.arguments(), "--label");
+
+        assert_eq!(labels.len(), plan.labels().len());
+
+        for (key, value) in plan.labels() {
+            let expected = format!("{key}={value}");
+
+            assert!(labels.contains(&expected.as_str()));
+        }
+    }
+}

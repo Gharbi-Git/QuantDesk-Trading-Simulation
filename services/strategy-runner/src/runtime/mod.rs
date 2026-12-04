@@ -3,6 +3,7 @@
 //! Runtime components do not independently authorize
 //! users, projects or financial operations.
 
+pub mod docker_container;
 pub mod docker_engine;
 pub mod docker_image;
 pub mod docker_source;

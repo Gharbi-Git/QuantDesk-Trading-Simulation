@@ -1,16 +1,20 @@
-//! Controlled M05 source binding demonstration.
+//! Controlled M05 source and container demonstration.
 //!
 //! Uses only the embedded M03 portable archive.
-//! Arguments and staging observations are supplied
-//! by trusted development infrastructure.
+//! No researcher jobs or arbitrary archives.
 //!
-//! No researcher job, arbitrary archive or
-//! researcher-controlled command is accepted.
+//! The create mode allocates a container without
+//! starting it. Cleanup is performed separately
+//! by the trusted development harness.
 
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use quantdesk_strategy_runner::runtime::docker_container::{
+    CreationRequest, create_unstarted, expected_container_name,
+};
 
 use quantdesk_strategy_runner::runtime::docker_source::{
     SourceVolumePlan, TrustedStagingReceipt, verify_prepared_source,
@@ -18,7 +22,9 @@ use quantdesk_strategy_runner::runtime::docker_source::{
 
 use quantdesk_strategy_runner::runtime::docker_transport::DockerTransport;
 
-use quantdesk_strategy_runner::runtime::sandbox_lifecycle::AttemptIdentity;
+use quantdesk_strategy_runner::runtime::sandbox_lifecycle::{
+    AttemptIdentity, SandboxLifecycle, SandboxPhase,
+};
 
 use quantdesk_strategy_runner::runtime::sandbox_specification::{
     ApprovedEnvironment, ENVIRONMENT_ID, ENVIRONMENT_PROFILE_ID, ENVIRONMENT_VERSION,
@@ -63,7 +69,9 @@ fn specification(
 
             version: ENVIRONMENT_VERSION.to_owned(),
 
-            // Development placeholder only.
+            // Development placeholder.
+            // Phase 7 supplies the approved
+            // catalog environment digest.
             digest: format!("sha256:{}", "a".repeat(64)),
 
             python_version: python_version.to_owned(),
@@ -71,8 +79,6 @@ fn specification(
         image_id,
     )?;
 
-    // "reference" matches the existing trusted
-    // stage_reference_workspace example.
     let attempt = AttemptIdentity::new(execution_id, "reference", "worker-local", 1)?;
 
     let parameters = json!({});
@@ -130,89 +136,153 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let plan = SourceVolumePlan::new(&specification, engine_id)?;
 
-    match (mode.as_str(), remaining) {
-        ("plan", []) => {
-            let document = json!({
-                "name": plan.name(),
-                "subpath": plan.subpath(),
-                "labels": plan.labels(),
-            });
-
-            println!("{document}");
+    if mode == "plan" {
+        if !remaining.is_empty() {
+            return Err(usage_error().into());
         }
 
-        (
-            "verify",
-            [
-                observed_volume_name,
-                observed_digest,
-                observed_entry_point,
-                observed_subpath,
-            ],
-        ) => {
-            let transport = DockerTransport::new(
-                PathBuf::from(executable.as_str()),
-                PathBuf::from(configuration.as_str()),
-            )?;
+        let document = json!({
+            "name": plan.name(),
+            "subpath": plan.subpath(),
+            "labels": plan.labels(),
 
-            // The trusted demonstration harness
-            // supplies digest, path and materialization
-            // observations from its staging container.
-            //
-            // The full attempt identity and stable
-            // main-file identity are provided by the
-            // fixed development harness context.
-            let receipt = TrustedStagingReceipt {
-                attempt: specification.attempt().clone(),
+            "containerName":
+                expected_container_name(&plan),
+        });
 
-                engine_id: engine_id.to_owned(),
+        println!("{document}");
 
-                volume_name: observed_volume_name.to_owned(),
+        return Ok(());
+    }
 
-                workspace_subpath: observed_subpath.to_owned(),
+    let [
+        observed_volume_name,
+        observed_digest,
+        observed_entry_point,
+        observed_subpath,
+        extra @ ..,
+    ] = remaining
+    else {
+        return Err(usage_error().into());
+    };
 
-                archive_digest: observed_digest.to_owned(),
+    let base_reference = match (mode.as_str(), extra) {
+        ("verify", []) => None,
 
-                entry_point_file_id: "main".to_owned(),
-
-                entry_point_path: observed_entry_point.to_owned(),
-            };
-
-            let binding = verify_prepared_source(
-                &transport,
-                plan,
-                &receipt,
-                Instant::now() + Duration::from_secs(30),
-            )
-            .await?;
-
-            if !binding.matches_specification(&specification) {
-                return Err(io::Error::other("Prepared source binding mismatch.").into());
-            }
-
-            println!("PASS configured engine identity");
-
-            println!("PASS dedicated local source volume");
-
-            println!("PASS exact attempt and fencing labels");
-
-            println!("PASS trusted staging receipt");
-
-            println!("PASS authorized archive digest");
-
-            println!("PASS authorized Python entry point");
-
-            println!("PASS fixed read-only mount specification");
-
-            println!("MOUNT={}", binding.mount_argument());
-
-            println!("M05_PREPARED_SOURCE_BINDING_OK");
-        }
+        ("create", [base_reference]) => Some(base_reference.as_str()),
 
         _ => {
             return Err(usage_error().into());
         }
+    };
+
+    let transport = DockerTransport::new(
+        PathBuf::from(executable.as_str()),
+        PathBuf::from(configuration.as_str()),
+    )?;
+
+    let receipt = TrustedStagingReceipt {
+        attempt: specification.attempt().clone(),
+
+        engine_id: engine_id.to_owned(),
+
+        volume_name: observed_volume_name.to_owned(),
+
+        workspace_subpath: observed_subpath.to_owned(),
+
+        archive_digest: observed_digest.to_owned(),
+
+        entry_point_file_id: "main".to_owned(),
+
+        entry_point_path: observed_entry_point.to_owned(),
+    };
+
+    let Some(base_reference) = base_reference else {
+        let binding = verify_prepared_source(
+            &transport,
+            plan,
+            &receipt,
+            Instant::now() + Duration::from_secs(30),
+        )
+        .await?;
+
+        if !binding.matches_specification(&specification) {
+            return Err(io::Error::other("Prepared source binding mismatch.").into());
+        }
+
+        println!("PASS configured engine identity");
+        println!("PASS dedicated local source volume");
+        println!("PASS exact attempt and fencing labels");
+        println!("PASS trusted staging receipt");
+        println!("PASS authorized archive digest");
+        println!("PASS authorized Python entry point");
+        println!("PASS fixed read-only mount specification");
+
+        println!("MOUNT={}", binding.mount_argument(),);
+
+        println!("M05_PREPARED_SOURCE_BINDING_OK",);
+
+        return Ok(());
+    };
+
+    let approved = ApprovedEnvironment::new(
+        specification.environment().clone(),
+        specification.image_id(),
+    )?;
+
+    let mut lifecycle = SandboxLifecycle::new(specification.attempt().clone());
+
+    // Print the deterministic name before any
+    // creation side effect. This gives the trusted
+    // operator a targeted reconciliation identity.
+    println!("CONTAINER_NAME={}", expected_container_name(&plan),);
+
+    let request = CreationRequest {
+        specification: &specification,
+
+        approved_environment: &approved,
+
+        expected_base_reference: base_reference,
+
+        source_plan: plan,
+
+        staging_receipt: &receipt,
+    };
+
+    let creation = match create_unstarted(
+        &transport,
+        &mut lifecycle,
+        request,
+        Instant::now() + Duration::from_secs(60),
+    )
+    .await
+    {
+        Ok(creation) => creation,
+
+        Err(error) => {
+            eprintln!("LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
+
+            return Err(error.into());
+        }
+    };
+
+    if lifecycle.phase() != SandboxPhase::Creating
+        || lifecycle.launch_requested()
+        || lifecycle.launch_observed()
+    {
+        return Err(io::Error::other("Unexpected creation lifecycle.").into());
     }
+
+    println!("PASS approved image preflight");
+    println!("PASS prepared source preflight");
+    println!("PASS immutable creation plan");
+    println!("PASS bounded Docker creation response");
+
+    println!("CONTAINER_ID={}", creation.identity().runtime_id(),);
+
+    println!("LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
+
+    println!("M05_CONTAINER_CREATION_RESPONSE_OK",);
 
     Ok(())
 }
@@ -221,13 +291,14 @@ fn usage_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         "Usage: docker_source_smoke \
-         <plan|verify> \
+         <plan|verify|create> \
          <docker-executable> \
          <empty-config-directory> \
          <engine-id> \
          <execution-id> \
          <approved-image-id> \
          <python-version> \
-         [volume-name digest entry-point subpath]",
+         [volume-name digest entry-point subpath] \
+         [base-reference for create mode]",
     )
 }

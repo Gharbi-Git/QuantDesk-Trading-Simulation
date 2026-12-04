@@ -1,6 +1,7 @@
 //! M05 trusted Docker command transport.
 //!
-//! Initially exposes read-only daemon queries only.
+//! Exposes allowlisted daemon queries and controlled
+//! creation of unstarted execution containers.
 //! No researcher-controlled executable, command,
 //! Docker endpoint or configuration is accepted.
 //!
@@ -10,6 +11,7 @@
 //! Killing the local Docker client does not prove
 //! cancellation of a daemon-side operation.
 
+use super::docker_container::DockerContainerPlan;
 use super::docker_source::SourceVolumePlan;
 use std::error::Error;
 use std::fmt;
@@ -326,6 +328,33 @@ impl DockerTransport {
         command.args(["volume", "inspect", "--format", JSON_FORMAT, volume_name]);
 
         command
+    }
+
+    /// Creates an unstarted container using only
+    /// the immutable trusted container plan.
+    ///
+    /// This method is restricted to sibling runtime
+    /// modules. Creation authorization and lifecycle
+    /// intent belong to the caller.
+    ///
+    /// A transport failure does not establish
+    /// rollback of the daemon-side operation.
+    pub(super) async fn create_container(
+        &self,
+        plan: &DockerContainerPlan,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        let mut command = self.base_command();
+
+        command.args(plan.arguments());
+
+        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
     }
 }
 
