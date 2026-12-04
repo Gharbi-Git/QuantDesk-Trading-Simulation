@@ -4,6 +4,7 @@
 //! users, projects or financial operations.
 
 pub mod cgroup_events;
+pub mod cgroup_observer;
 pub mod docker_container;
 pub mod docker_engine;
 pub mod docker_image;
