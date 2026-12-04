@@ -10,6 +10,7 @@
 //! Killing the local Docker client does not prove
 //! cancellation of a daemon-side operation.
 
+use super::docker_source::SourceVolumePlan;
 use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
@@ -293,6 +294,36 @@ impl DockerTransport {
             .arg(&self.config_directory);
 
         configure_platform_environment(&mut command);
+
+        command
+    }
+
+    /// Inspects only a volume derived from a trusted
+    /// sandbox specification.
+    pub async fn inspect_source_volume(
+        &self,
+        plan: &SourceVolumePlan,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        run_command(
+            self.build_source_volume_inspect_command(plan.name()),
+            deadline,
+            MAX_DOCKER_STDOUT_BYTES,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
+    fn build_source_volume_inspect_command(&self, volume_name: &str) -> Command {
+        let mut command = self.base_command();
+
+        command.args(["volume", "inspect", "--format", JSON_FORMAT, volume_name]);
 
         command
     }
@@ -712,6 +743,35 @@ mod tests {
                 "--format",
                 "{{json .}}",
                 image_id.as_str(),
+            ]
+        );
+    }
+
+    #[test]
+    fn source_volume_inspection_uses_fixed_arguments() {
+        let transport = test_transport();
+
+        let name = format!("quantdesk-m05-source-{}", "a".repeat(64),);
+
+        let command = transport.build_source_volume_inspect_command(&name);
+
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+
+        assert_eq!(
+            arguments,
+            [
+                "--host",
+                LOCAL_DOCKER_HOST,
+                "--config",
+                transport.config_directory.to_str().unwrap(),
+                "volume",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                name.as_str(),
             ]
         );
     }
