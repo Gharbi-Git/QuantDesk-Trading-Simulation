@@ -1,10 +1,15 @@
-//! Phase 6.4F.2B.1 — Native Linux cgroup observation.
+//! Phase 6.4F.2B — Native Linux cgroup observation
+//! and trusted attempt parent provisioning.
 //!
-//! Read-only observation using safe Rust syscall wrappers.
+//! Uses safe Rust syscall wrappers.
 //!
 //! Observation establishes the state of a cgroup directory,
 //! not its authorization or binding to a Docker attempt.
-//! Attempt binding and lifecycle integration remain separate.
+//!
+//! Parent provisioning requires an administrator-managed
+//! hierarchy and exclusive trusted infrastructure control.
+//!
+//! Lifecycle integration remains separate.
 
 use std::error::Error;
 use std::fmt;
@@ -91,28 +96,40 @@ fn valid_component(value: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub use native::CgroupObserver;
+pub use native::{AttemptParent, CgroupObserver, ParentError, ParentResult};
 
 #[cfg(target_os = "linux")]
 mod native {
     use std::fs::File;
     use std::os::unix::fs::MetadataExt;
 
-    use rustix::fs::{Mode, OFlags, fstatfs, open, openat};
+    use rustix::fs::{AtFlags, Mode, OFlags, fstatfs, mkdirat, open, openat, unlinkat};
 
     use rustix::io::Errno;
 
     use super::*;
 
+    use crate::runtime::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver};
+
     use crate::runtime::cgroup_events::{CgroupEvents, read_cgroup_events};
 
     const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+
+    const ATTEMPT_ROOT: &str = "/quantdesk/m05";
+
+    // -------------------------------------------------
+    // Native directory identity
+    // -------------------------------------------------
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct DirectoryIdentity {
         device: u64,
         inode: u64,
     }
+
+    // -------------------------------------------------
+    // Native read-only cgroup observation
+    // -------------------------------------------------
 
     /// Pinned, read-only cgroup directory.
     ///
@@ -128,6 +145,7 @@ mod native {
     impl CgroupObserver {
         pub fn open(path: CgroupPath) -> ObserverResult<Self> {
             let directory = open_group(&path)?;
+
             let identity = directory_identity(&directory)?;
 
             Ok(Self {
@@ -185,6 +203,10 @@ mod native {
             Ok(())
         }
     }
+
+    // -------------------------------------------------
+    // Safe descriptor-based filesystem operations
+    // -------------------------------------------------
 
     fn open_group(path: &CgroupPath) -> ObserverResult<File> {
         let root_fd = open(
@@ -269,6 +291,313 @@ mod native {
         })
     }
 
+    // -------------------------------------------------
+    // Phase 6.4F.2B.5 — Parent provisioning errors
+    // -------------------------------------------------
+
+    #[derive(Debug)]
+    pub enum ParentError {
+        UnsupportedDriver,
+        InvalidParentPlan,
+        UnexpectedOwnership,
+        UnexpectedPermissions,
+        AlreadyExists,
+        Populated,
+        Frozen,
+        OperationClosed,
+
+        Observation(CgroupObserverError),
+
+        MutationFailed(std::io::ErrorKind),
+
+        AllocationUncertain(Box<ParentError>),
+
+        RemovalUncertain(Box<ParentError>),
+    }
+
+    impl fmt::Display for ParentError {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(formatter, "Attempt parent operation failed: {self:?}")
+        }
+    }
+
+    impl Error for ParentError {}
+
+    impl From<CgroupObserverError> for ParentError {
+        fn from(error: CgroupObserverError) -> Self {
+            Self::Observation(error)
+        }
+    }
+
+    pub type ParentResult<T> = Result<T, ParentError>;
+
+    // -------------------------------------------------
+    // Trusted attempt parent provisioning
+    // -------------------------------------------------
+
+    /// Exclusively allocated parent cgroup.
+    ///
+    /// Preconditions:
+    ///
+    /// - The worker operates in a trusted host namespace.
+    /// - The administrator has provisioned ATTEMPT_ROOT.
+    /// - The configured owner is trusted infrastructure.
+    /// - The worker exclusively controls allocation.
+    /// - Researcher processes cannot modify this hierarchy.
+    ///
+    /// This object never performs automatic removal
+    /// on Drop.
+    #[derive(Debug)]
+    pub struct AttemptParent {
+        root: CgroupObserver,
+        parent: CgroupObserver,
+        leaf: String,
+        owner_uid: u32,
+        removal_requested: bool,
+    }
+
+    impl AttemptParent {
+        /// Allocates a fresh parent for a validated attempt.
+        ///
+        /// Existing directories are never silently adopted.
+        pub fn provision(plan: &AttemptCgroupPlan, owner_uid: u32) -> ParentResult<Self> {
+            if plan.driver() != CgroupDriver::CgroupFs {
+                return Err(ParentError::UnsupportedDriver);
+            }
+
+            let leaf = plan.attempt_digest();
+
+            if !valid_attempt_leaf(leaf) {
+                return Err(ParentError::InvalidParentPlan);
+            }
+
+            let expected = format!("{ATTEMPT_ROOT}/{leaf}");
+
+            if plan.kernel_parent().as_str() != expected || plan.docker_parent() != expected {
+                return Err(ParentError::InvalidParentPlan);
+            }
+
+            Self::provision_named(leaf, owner_uid)
+        }
+
+        /// Internal allocation operation.
+        ///
+        /// Production callers must use provision()
+        /// with a validated AttemptCgroupPlan.
+        fn provision_named(leaf: &str, owner_uid: u32) -> ParentResult<Self> {
+            if !valid_attempt_leaf(leaf) {
+                return Err(ParentError::InvalidParentPlan);
+            }
+
+            // The sandbox's fixed execution UID must
+            // never own the trusted parent hierarchy.
+            if owner_uid == 65532 {
+                return Err(ParentError::UnexpectedOwnership);
+            }
+
+            let root = CgroupObserver::open(CgroupPath::new(ATTEMPT_ROOT)?)?;
+
+            root.ensure_current_directory()?;
+
+            verify_trusted_owner(&root.directory, owner_uid)?;
+
+            // mkdirat is exclusive. EEXIST is a
+            // conflict, not authorization to reuse
+            // an existing allocation.
+            match mkdirat(&root.directory, leaf, Mode::from_bits_truncate(0o755)) {
+                Ok(()) => {}
+
+                Err(Errno::EXIST) => {
+                    return Err(ParentError::AlreadyExists);
+                }
+
+                Err(error) => {
+                    return Err(mutation_error(error));
+                }
+            }
+
+            // From this point forward a resource may
+            // exist even if verification fails.
+            //
+            // Never automatically roll back an
+            // allocation whose identity could not
+            // be established.
+            let verified = (|| -> ParentResult<Self> {
+                root.ensure_current_directory()?;
+
+                let path = CgroupPath::new(&format!("{ATTEMPT_ROOT}/{leaf}"))?;
+
+                let parent = CgroupObserver::open(path)?;
+
+                verify_trusted_owner(&parent.directory, owner_uid)?;
+
+                let allocated = open_child(&root.directory, leaf, true)?;
+
+                ensure_cgroup2(&allocated)?;
+
+                if directory_identity(&allocated)? != parent.identity {
+                    return Err(ParentError::Observation(
+                        CgroupObserverError::IdentityChanged,
+                    ));
+                }
+
+                let events = parent.observe()?;
+
+                if events.populated() {
+                    return Err(ParentError::Populated);
+                }
+
+                if events.frozen() {
+                    return Err(ParentError::Frozen);
+                }
+
+                Ok(Self {
+                    root,
+                    parent,
+                    leaf: leaf.to_owned(),
+                    owner_uid,
+                    removal_requested: false,
+                })
+            })();
+
+            verified.map_err(|error| ParentError::AllocationUncertain(Box::new(error)))
+        }
+
+        /// Returns the canonical kernel parent path.
+        pub fn path(&self) -> &CgroupPath {
+            self.parent.path()
+        }
+
+        /// Observes the original allocated hierarchy.
+        pub fn observe(&self) -> ParentResult<CgroupEvents> {
+            self.verify_identity()?;
+
+            Ok(self.parent.observe()?)
+        }
+
+        /// Independently verifies the pinned root,
+        /// parent identity and infrastructure ownership.
+        fn verify_identity(&self) -> ParentResult<()> {
+            if self.removal_requested {
+                return Err(ParentError::OperationClosed);
+            }
+
+            self.root.ensure_current_directory()?;
+
+            self.parent.ensure_current_directory()?;
+
+            verify_trusted_owner(&self.root.directory, self.owner_uid)?;
+
+            verify_trusted_owner(&self.parent.directory, self.owner_uid)?;
+
+            let current = open_child(&self.root.directory, &self.leaf, true)?;
+
+            ensure_cgroup2(&current)?;
+
+            if directory_identity(&current)? != self.parent.identity {
+                return Err(ParentError::Observation(
+                    CgroupObserverError::IdentityChanged,
+                ));
+            }
+
+            Ok(())
+        }
+
+        /// Removes exactly the original, empty parent.
+        ///
+        /// This is a low-level infrastructure operation.
+        ///
+        /// The caller must prevent concurrent starts,
+        /// exec operations, external migrations and
+        /// other lifecycle mutations before invoking it.
+        ///
+        /// Production callers must additionally verify
+        /// container removal and lifecycle authorization.
+        pub fn remove_empty(&mut self) -> ParentResult<()> {
+            self.verify_identity()?;
+
+            let events = self.parent.observe()?;
+
+            if events.populated() {
+                return Err(ParentError::Populated);
+            }
+
+            if events.frozen() {
+                return Err(ParentError::Frozen);
+            }
+
+            self.verify_identity()?;
+
+            // Record intent before mutating the
+            // hierarchy.
+            //
+            // After this point automatic retry
+            // is forbidden.
+            self.removal_requested = true;
+
+            unlinkat(&self.root.directory, self.leaf.as_str(), AtFlags::REMOVEDIR)
+                .map_err(|error| ParentError::RemovalUncertain(Box::new(mutation_error(error))))?;
+
+            let verified = (|| -> ParentResult<()> {
+                self.root.ensure_current_directory()?;
+
+                match open_child(&self.root.directory, &self.leaf, true) {
+                    Err(CgroupObserverError::OpenFailed(std::io::ErrorKind::NotFound)) => Ok(()),
+
+                    Ok(_) => Err(ParentError::Observation(
+                        CgroupObserverError::IdentityChanged,
+                    )),
+
+                    Err(error) => Err(error.into()),
+                }
+            })();
+
+            verified.map_err(|error| ParentError::RemovalUncertain(Box::new(error)))
+        }
+    }
+
+    // -------------------------------------------------
+    // Parent validation helpers
+    // -------------------------------------------------
+
+    fn valid_attempt_leaf(value: &str) -> bool {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+
+    fn verify_trusted_owner(directory: &File, expected_uid: u32) -> ParentResult<()> {
+        let metadata = directory
+            .metadata()
+            .map_err(|_| CgroupObserverError::MetadataFailed)?;
+
+        if !metadata.is_dir() {
+            return Err(CgroupObserverError::WrongObjectType.into());
+        }
+
+        if metadata.uid() != expected_uid || expected_uid == 65532 {
+            return Err(ParentError::UnexpectedOwnership);
+        }
+
+        // Disallow group or world write permission.
+        if metadata.mode() & 0o022 != 0 {
+            return Err(ParentError::UnexpectedPermissions);
+        }
+
+        Ok(())
+    }
+
+    fn mutation_error(error: Errno) -> ParentError {
+        let error = std::io::Error::from_raw_os_error(error.raw_os_error());
+
+        ParentError::MutationFailed(error.kind())
+    }
+
+    // -------------------------------------------------
+    // Existing native observer regression tests
+    // -------------------------------------------------
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -288,7 +617,7 @@ mod native {
             let directory = File::open("/proc").unwrap();
 
             assert!(matches!(
-                open_child(&directory, "self", true),
+                open_child(&directory, "self", true,),
                 Err(CgroupObserverError::OpenFailed(_))
             ));
         }
@@ -328,7 +657,97 @@ mod native {
             println!("M05_NATIVE_CGROUP_OBSERVATION_OK");
         }
     }
+
+    // -------------------------------------------------
+    // New parent provisioning tests
+    // -------------------------------------------------
+
+    #[cfg(test)]
+    mod provisioning_tests {
+        use super::*;
+
+        #[test]
+        fn accepts_canonical_attempt_leaf_names() {
+            for value in ["a".repeat(64), "0".repeat(64), "0123456789abcdef".repeat(4)] {
+                assert!(valid_attempt_leaf(&value));
+            }
+        }
+
+        #[test]
+        fn rejects_invalid_attempt_leaf_names() {
+            for value in [
+                String::new(),
+                ".".to_owned(),
+                "..".to_owned(),
+                "../attempt".to_owned(),
+                "/attempt".to_owned(),
+                "a".repeat(63),
+                "a".repeat(65),
+                "A".repeat(64),
+                "g".repeat(64),
+            ] {
+                assert!(
+                    !valid_attempt_leaf(&value),
+                    "Invalid leaf accepted: {value}"
+                );
+            }
+        }
+
+        #[test]
+        #[ignore = "requires administrator-provisioned writable Linux cgroup subtree"]
+        fn provisions_and_removes_native_attempt_parent() {
+            let digest = std::env::var("QUANTDESK_TEST_PARENT_DIGEST")
+                .expect("Missing unique test parent digest");
+
+            let owner_uid = std::env::var("QUANTDESK_TEST_OWNER_UID")
+                .expect("Missing trusted owner UID")
+                .parse::<u32>()
+                .expect("Invalid owner UID");
+
+            assert!(valid_attempt_leaf(&digest));
+
+            println!("TEST_PARENT={ATTEMPT_ROOT}/{digest}");
+
+            let mut parent = AttemptParent::provision_named(&digest, owner_uid).unwrap();
+
+            let initial = parent.observe().unwrap();
+
+            assert!(!initial.populated());
+            assert!(!initial.frozen());
+
+            println!("PASS exclusively allocated empty parent");
+
+            assert!(matches!(
+                AttemptParent::provision_named(&digest, owner_uid,),
+                Err(ParentError::AlreadyExists)
+            ));
+
+            println!("PASS duplicate allocation rejected");
+
+            parent.remove_empty().unwrap();
+
+            assert!(matches!(
+                parent.observe(),
+                Err(ParentError::OperationClosed)
+            ));
+
+            assert!(matches!(
+                parent.remove_empty(),
+                Err(ParentError::OperationClosed)
+            ));
+
+            println!("PASS exact parent removed");
+
+            println!("PASS duplicate removal rejected");
+
+            println!("M05_NATIVE_PARENT_PROVISIONING_OK");
+        }
+    }
 }
+
+// -----------------------------------------------------
+// Portable cgroup path validation tests
+// -----------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -344,7 +763,7 @@ mod tests {
         ] {
             let path = CgroupPath::new(value).unwrap();
 
-            assert_eq!(path.as_str(), value);
+            assert_eq!(path.as_str(), value,);
         }
     }
 
@@ -386,6 +805,7 @@ mod tests {
         assert!(CgroupPath::new(&excessive_component).is_err());
 
         let maximum_depth = "/a".repeat(16);
+
         let excessive_depth = "/a".repeat(17);
 
         assert!(CgroupPath::new(&maximum_depth).is_ok());
