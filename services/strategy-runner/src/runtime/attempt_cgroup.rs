@@ -46,6 +46,7 @@ pub enum CgroupPlanError {
     UnsupportedDriver,
     InvalidContainerIdentity,
     MembershipMismatch,
+    InvalidMembershipDocument,
     Path(CgroupObserverError),
 }
 
@@ -333,6 +334,199 @@ mod tests {
                     Err(CgroupPlanError::MembershipMismatch),
                 );
             }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Phase 6.4F.2B.3 — Unified process membership
+    // ---------------------------------------------------------------------
+
+    pub const MAX_MEMBERSHIP_BYTES: usize = 4096;
+
+    /// Parses the unified cgroup v2 membership document.
+    ///
+    /// Expected format:
+    /// 0::/authorized/cgroup/path\n
+    ///
+    /// Does not establish the process identity or origin
+    /// of the supplied document.
+    pub fn parse_unified_membership(bytes: &[u8]) -> PlanResult<CgroupPath> {
+        if bytes.is_empty() || bytes.len() > MAX_MEMBERSHIP_BYTES {
+            return Err(CgroupPlanError::InvalidMembershipDocument);
+        }
+
+        let document =
+            std::str::from_utf8(bytes).map_err(|_| CgroupPlanError::InvalidMembershipDocument)?;
+
+        let record = document
+            .strip_suffix('\n')
+            .ok_or(CgroupPlanError::InvalidMembershipDocument)?;
+
+        let path = record
+            .strip_prefix("0::")
+            .ok_or(CgroupPlanError::InvalidMembershipDocument)?;
+
+        if path.contains('\n') || path.contains('\r') {
+            return Err(CgroupPlanError::InvalidMembershipDocument);
+        }
+
+        Ok(CgroupPath::new(path)?)
+    }
+
+    #[cfg(test)]
+    mod membership_tests {
+        use super::*;
+
+        #[test]
+        fn accepts_unified_membership_document() {
+            let path = parse_unified_membership(b"0::/quantdesk/m05/attempt/container\n").unwrap();
+
+            assert_eq!(path.as_str(), "/quantdesk/m05/attempt/container",);
+        }
+
+        #[test]
+        fn rejects_ambiguous_membership_documents() {
+            for document in [
+                "",
+                "0::",
+                "0::/docker",
+                "0::/docker\r\n",
+                "1:memory:/docker\n",
+                "0::/docker\n0::/other\n",
+                "0::/docker\n1:memory:/other\n",
+                "0::/docker/../other\n",
+                "0::/docker//other\n",
+                "0::/\n",
+                "0::/docker\n\n",
+            ] {
+                assert!(
+                    parse_unified_membership(document.as_bytes()).is_err(),
+                    "Accepted invalid membership: {document:?}",
+                );
+            }
+
+            assert!(parse_unified_membership(&[0xff, b'\n']).is_err());
+        }
+
+        #[test]
+        fn rejects_oversized_membership_document() {
+            let document = vec![b'x'; MAX_MEMBERSHIP_BYTES + 1];
+
+            assert_eq!(
+                parse_unified_membership(&document),
+                Err(CgroupPlanError::InvalidMembershipDocument),
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Trusted Linux acceptance — actual Docker cgroup membership
+    // ---------------------------------------------------------------------
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod live_binding_tests {
+        use super::*;
+
+        use std::fs::File;
+        use std::io::Read;
+
+        use crate::runtime::cgroup_observer::CgroupObserver;
+
+        fn required_environment(name: &str) -> String {
+            std::env::var(name).unwrap_or_else(|_| panic!("Missing test configuration: {name}"))
+        }
+
+        fn read_process_membership(pid: u32) -> CgroupPath {
+            assert!(pid > 0);
+            assert!(pid <= i32::MAX as u32);
+
+            let path = format!("/proc/{pid}/cgroup");
+
+            let file = File::open(path).expect("Cannot open target process membership");
+
+            let mut bytes = Vec::with_capacity(256);
+
+            file.take((MAX_MEMBERSHIP_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .expect("Cannot read target process membership");
+
+            parse_unified_membership(&bytes).expect("Invalid unified membership document")
+        }
+
+        #[test]
+        #[ignore = "requires trusted host PID and cgroup namespaces"]
+        fn observes_live_attempt_binding() {
+            let driver =
+                CgroupDriver::parse(&required_environment("QUANTDESK_TEST_CGROUP_DRIVER")).unwrap();
+
+            let source_token = required_environment("QUANTDESK_TEST_SOURCE_TOKEN");
+
+            let container_id = required_environment("QUANTDESK_TEST_CONTAINER_ID");
+
+            let pid = required_environment("QUANTDESK_TEST_CONTAINER_PID")
+                .parse::<u32>()
+                .expect("Invalid target PID");
+
+            // Test-only derivation. Production planning
+            // must use the validated SourceVolumePlan.
+            let plan = AttemptCgroupPlan::derive(&source_token, driver).unwrap();
+
+            let expected_child = plan.expected_container_path(&container_id).unwrap();
+
+            let first_membership = read_process_membership(pid);
+
+            plan.verify_membership_path(&container_id, &first_membership)
+                .expect("Process is outside the expected hierarchy");
+
+            println!("PASS actual kernel process membership");
+
+            let parent = CgroupObserver::open(plan.kernel_parent().clone())
+                .expect("Cannot open planned parent cgroup");
+
+            let child =
+                CgroupObserver::open(expected_child).expect("Cannot open planned container cgroup");
+
+            let parent_events = parent.observe().expect("Cannot observe parent cgroup");
+
+            let child_events = child.observe().expect("Cannot observe container cgroup");
+
+            assert!(
+                parent_events.populated(),
+                "Parent hierarchy must be populated"
+            );
+
+            assert!(
+                child_events.populated(),
+                "Container hierarchy must be populated"
+            );
+
+            assert!(
+                !parent_events.frozen() && !child_events.frozen(),
+                "Test hierarchy must not be frozen"
+            );
+
+            let second_membership = read_process_membership(pid);
+
+            assert_eq!(
+                first_membership, second_membership,
+                "Process membership changed during observation"
+            );
+
+            println!("PASS deterministic parent identity");
+
+            println!("PASS exact container child identity");
+
+            println!("PASS recursive parent population");
+
+            println!("PASS stable process membership");
+
+            println!("CGROUP_DRIVER={}", driver.as_str(),);
+
+            println!("KERNEL_PARENT={}", plan.kernel_parent().as_str(),);
+
+            println!("KERNEL_CONTAINER={}", second_membership.as_str(),);
+
+            println!("M05_LIVE_CGROUP_BINDING_OK");
         }
     }
 }
