@@ -20,7 +20,7 @@ use quantdesk_strategy_runner::runtime::docker_inspection::{VerificationRequest,
 use quantdesk_strategy_runner::runtime::docker_source::{
     SourceVolumePlan, TrustedStagingReceipt, verify_prepared_source,
 };
-
+use quantdesk_strategy_runner::runtime::docker_start::{StartError, start_reference};
 use quantdesk_strategy_runner::runtime::docker_transport::DockerTransport;
 
 use quantdesk_strategy_runner::runtime::sandbox_lifecycle::{
@@ -327,6 +327,95 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("VERIFIED_LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
 
     println!("M05_CONTAINER_POLICY_VERIFICATION_OK");
+
+    // Preserve the existing creation-only demonstration.
+    // Live execution requires explicit development opt-in.
+    if std::env::var("QUANTDESK_M05_RUN_REFERENCE").as_deref() != Ok("1") {
+        return Ok(());
+    }
+
+    println!("BEGIN reference execution");
+
+    let started = Instant::now();
+
+    let execution = start_reference(
+        &transport,
+        &mut lifecycle,
+        VerificationRequest {
+            creation: &creation,
+            specification: &specification,
+            approved_environment: &approved,
+            expected_base_reference: base_reference,
+            staging_receipt: &receipt,
+        },
+        started + Duration::from_secs(60),
+    )
+    .await;
+
+    let exit = match execution {
+        Ok(exit) => exit,
+
+        Err(error) => {
+            eprintln!("LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
+
+            eprintln!(
+                "RECONCILE_CONTAINER_ID={}",
+                creation.identity().runtime_id(),
+            );
+
+            return Err(error.into());
+        }
+    };
+
+    if lifecycle.phase() != SandboxPhase::ProcessExited
+        || lifecycle.sandbox() != Some(creation.identity())
+        || !lifecycle.launch_requested()
+        || !lifecycle.launch_observed()
+    {
+        return Err(io::Error::other("Unexpected post-execution lifecycle.").into());
+    }
+
+    println!("PASS verified launch intent");
+    println!("PASS authoritative launch observation");
+    println!("PASS authoritative process exit");
+
+    println!("EXIT_CODE={}", exit.exit_code);
+    println!("OOM_KILLED={}", exit.oom_killed);
+
+    println!("EXECUTION_OBSERVATION_MS={}", started.elapsed().as_millis(),);
+
+    if exit.exit_code != 0 || exit.oom_killed {
+        return Err(io::Error::other("Reference Python execution failed.").into());
+    }
+
+    // Attempting another launch using the same
+    // completed lifecycle must fail before Docker
+    // receives another start command.
+    let duplicate = start_reference(
+        &transport,
+        &mut lifecycle,
+        VerificationRequest {
+            creation: &creation,
+            specification: &specification,
+            approved_environment: &approved,
+            expected_base_reference: base_reference,
+            staging_receipt: &receipt,
+        },
+        Instant::now() + Duration::from_secs(10),
+    )
+    .await;
+
+    if !matches!(duplicate, Err(StartError::InvalidLifecycle))
+        || lifecycle.phase() != SandboxPhase::ProcessExited
+    {
+        return Err(io::Error::other("Duplicate launch was not safely rejected.").into());
+    }
+
+    println!("PASS duplicate launch rejected");
+
+    println!("FINAL_LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
+
+    println!("M05_REFERENCE_EXECUTION_OK");
 
     Ok(())
 }
