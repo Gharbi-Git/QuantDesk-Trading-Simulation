@@ -38,8 +38,7 @@ pub const SCRATCH_PATH: &str = "/scratch";
 
 pub const REQUIRED_CAPABILITIES: [&str; 3] =
     ["python-entrypoint", "process-output", "cancellation"];
-
-const FIXED_ENVIRONMENT: &[(&str, &str)] = &[
+pub(super) const FIXED_ENVIRONMENT: &[(&str, &str)] = &[
     ("PYTHONUNBUFFERED", "1"),
     ("PYTHONDONTWRITEBYTECODE", "1"),
     ("PYTHONNOUSERSITE", "1"),
@@ -542,7 +541,7 @@ fn verify_capabilities(capabilities: &[&str]) -> SpecificationResult<()> {
     }
 }
 
-fn is_canonical_sha256(value: &str) -> bool {
+pub(super) fn is_canonical_sha256(value: &str) -> bool {
     let Some(hex) = value.strip_prefix("sha256:") else {
         return false;
     };

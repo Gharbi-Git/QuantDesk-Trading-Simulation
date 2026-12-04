@@ -4,6 +4,7 @@
 //! users, projects or financial operations.
 
 pub mod docker_engine;
+pub mod docker_image;
 pub mod docker_transport;
 pub mod sandbox_lifecycle;
 pub mod sandbox_runtime;

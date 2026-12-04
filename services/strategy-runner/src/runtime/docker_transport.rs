@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use super::sandbox_specification::ApprovedEnvironment;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Child;
 use tokio::time::{timeout, timeout_at};
@@ -242,7 +243,45 @@ impl DockerTransport {
         Ok(())
     }
 
+    /// Inspects only an immutable image selected by
+    /// trusted environment configuration.
+    pub async fn inspect_image(
+        &self,
+        approved: &ApprovedEnvironment,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        run_command(
+            self.build_image_inspect_command(approved.image_id()),
+            deadline,
+            MAX_DOCKER_STDOUT_BYTES,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
     fn build_command(&self, query: DockerQuery) -> Command {
+        let mut command = self.base_command();
+
+        command.args(query.arguments());
+
+        command
+    }
+
+    fn build_image_inspect_command(&self, image_id: &str) -> Command {
+        let mut command = self.base_command();
+
+        command.args(["image", "inspect", "--format", JSON_FORMAT, image_id]);
+
+        command
+    }
+
+    fn base_command(&self) -> Command {
         let mut command = Command::new(&self.executable);
 
         command
@@ -251,8 +290,7 @@ impl DockerTransport {
             .arg("--host")
             .arg(LOCAL_DOCKER_HOST)
             .arg("--config")
-            .arg(&self.config_directory)
-            .args(query.arguments());
+            .arg(&self.config_directory);
 
         configure_platform_environment(&mut command);
 
@@ -301,9 +339,7 @@ async fn run_command(
         // This avoids waiting for process exit
         // while a full pipe blocks the client.
         tokio::try_join!(
-            async {
-                child.wait().await.map_err(|_| TransportError::IoFailure)
-            },
+            async { child.wait().await.map_err(|_| TransportError::IoFailure) },
             capture_stream(stdout, stdout_limit, OutputStream::Stdout,),
             capture_stream(stderr, stderr_limit, OutputStream::Stderr,),
         )
@@ -650,5 +686,33 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error, TransportError::DeadlineExceeded);
+    }
+    #[test]
+    fn image_inspection_uses_fixed_arguments() {
+        let transport = test_transport();
+
+        let image_id = format!("sha256:{}", "a".repeat(64),);
+
+        let command = transport.build_image_inspect_command(&image_id);
+
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+
+        assert_eq!(
+            arguments,
+            [
+                "--host",
+                LOCAL_DOCKER_HOST,
+                "--config",
+                transport.config_directory.to_str().unwrap(),
+                "image",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                image_id.as_str(),
+            ]
+        );
     }
 }
