@@ -454,6 +454,138 @@ mod tests {
         }
 
         #[test]
+        #[ignore = "requires live Docker attempt and host namespaces"]
+        fn observes_attempt_population_transition() {
+            use std::thread;
+            use std::time::{Duration, Instant};
+
+            let driver =
+                CgroupDriver::parse(&required_environment("QUANTDESK_TEST_CGROUP_DRIVER")).unwrap();
+
+            let source_token = required_environment("QUANTDESK_TEST_SOURCE_TOKEN");
+
+            let container_id = required_environment("QUANTDESK_TEST_CONTAINER_ID");
+
+            let pid = required_environment("QUANTDESK_TEST_CONTAINER_PID")
+                .parse::<u32>()
+                .expect("Invalid target PID");
+
+            let plan = AttemptCgroupPlan::derive(&source_token, driver).unwrap();
+
+            // Independently establish initial membership.
+            let membership = read_process_membership(pid);
+
+            plan.verify_membership_path(&container_id, &membership)
+                .expect("Initial process membership mismatch");
+
+            // Pin the attempt parent before the process exits.
+            let parent = CgroupObserver::open(plan.kernel_parent().clone())
+                .expect("Cannot pin attempt parent cgroup");
+
+            let child = CgroupObserver::open(plan.expected_container_path(&container_id).unwrap())
+                .expect("Cannot open container cgroup");
+
+            let initial_parent = parent.observe().expect("Cannot observe initial parent");
+
+            let initial_child = child.observe().expect("Cannot observe initial child");
+
+            assert!(
+                initial_parent.populated(),
+                "Attempt parent must initially be populated"
+            );
+
+            assert!(
+                initial_child.populated(),
+                "Container must initially be populated"
+            );
+
+            assert!(
+                !initial_parent.frozen() && !initial_child.frozen(),
+                "Initial hierarchy must not be frozen"
+            );
+
+            assert_eq!(
+                read_process_membership(pid),
+                membership,
+                "Initial membership changed"
+            );
+
+            println!("PASS initial container membership");
+            println!("PASS attempt parent pinned");
+            println!("INITIAL_POPULATED=1");
+
+            // Docker may remove its child cgroup when the
+            // container exits. We retain the parent observer.
+            drop(child);
+
+            let started = Instant::now();
+
+            let deadline = started + Duration::from_secs(60);
+
+            let interval = Duration::from_millis(100);
+
+            loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "Timed out waiting for empty hierarchy"
+                );
+
+                // A missing or replaced parent is a failure,
+                // never evidence of an empty hierarchy.
+                let events = parent
+                    .observe()
+                    .expect("Attempt parent disappeared or changed");
+
+                assert!(Instant::now() < deadline, "Observation deadline exceeded");
+
+                assert!(!events.frozen(), "Unexpected frozen attempt hierarchy");
+
+                if !events.populated() {
+                    break;
+                }
+
+                let remaining = deadline.saturating_duration_since(Instant::now());
+
+                thread::sleep(interval.min(remaining));
+            }
+
+            // Confirm the same pinned directory remains
+            // observable and empty.
+            thread::sleep(interval);
+
+            let final_events = parent
+                .observe()
+                .expect("Parent lost after population transition");
+
+            assert!(
+                Instant::now() < deadline,
+                "Final observation deadline exceeded"
+            );
+
+            assert!(
+                !final_events.populated(),
+                "Attempt hierarchy became populated again"
+            );
+
+            assert!(
+                !final_events.frozen(),
+                "Final hierarchy unexpectedly frozen"
+            );
+
+            println!("FINAL_POPULATED=0");
+
+            println!("PASS same parent directory retained");
+
+            println!("PASS recursive population transition");
+
+            println!("KERNEL_PARENT={}", parent.path().as_str(),);
+
+            println!("OBSERVATION_DURATION_MS={}", started.elapsed().as_millis(),);
+
+            println!("M05_CGROUP_POPULATION_TRANSITION_OK");
+        }
+
+        #[test]
         #[ignore = "requires trusted host PID and cgroup namespaces"]
         fn observes_live_attempt_binding() {
             let driver =
