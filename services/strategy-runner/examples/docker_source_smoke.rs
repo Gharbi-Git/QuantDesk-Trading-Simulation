@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use quantdesk_strategy_runner::runtime::docker_container::{
     CreationRequest, create_unstarted, expected_container_name,
 };
+use quantdesk_strategy_runner::runtime::docker_inspection::{VerificationRequest, verify_created};
 
 use quantdesk_strategy_runner::runtime::docker_source::{
     SourceVolumePlan, TrustedStagingReceipt, verify_prepared_source,
@@ -282,7 +283,50 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     println!("LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
 
-    println!("M05_CONTAINER_CREATION_RESPONSE_OK",);
+    println!("M05_CONTAINER_CREATION_RESPONSE_OK");
+
+    // Creation alone does not authorize startup.
+    // Independently inspect actual daemon metadata.
+    let verification = verify_created(
+        &transport,
+        &mut lifecycle,
+        VerificationRequest {
+            creation: &creation,
+            specification: &specification,
+            approved_environment: &approved,
+            expected_base_reference: base_reference,
+            staging_receipt: &receipt,
+        },
+        Instant::now() + Duration::from_secs(60),
+    )
+    .await;
+
+    if let Err(error) = verification {
+        eprintln!("LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
+
+        return Err(error.into());
+    }
+
+    if lifecycle.phase() != SandboxPhase::Created
+        || lifecycle.sandbox() != Some(creation.identity())
+        || lifecycle.launch_requested()
+        || lifecycle.launch_observed()
+    {
+        return Err(io::Error::other("Unexpected verified sandbox lifecycle.").into());
+    }
+
+    println!("PASS independent container identity");
+    println!("PASS container has never started");
+    println!("PASS exact Python process configuration");
+    println!("PASS approved image environment and labels");
+    println!("PASS resource and isolation configuration");
+    println!("PASS exact read-only source mount");
+    println!("PASS approved temporary filesystems");
+    println!("PASS no unexpected host access");
+
+    println!("VERIFIED_LIFECYCLE_PHASE={:?}", lifecycle.phase(),);
+
+    println!("M05_CONTAINER_POLICY_VERIFICATION_OK");
 
     Ok(())
 }

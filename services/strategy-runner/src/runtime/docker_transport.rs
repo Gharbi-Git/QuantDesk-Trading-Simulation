@@ -11,6 +11,7 @@
 //! Killing the local Docker client does not prove
 //! cancellation of a daemon-side operation.
 
+use super::docker_container::ContainerCreationReceipt;
 use super::docker_container::DockerContainerPlan;
 use super::docker_source::SourceVolumePlan;
 use std::error::Error;
@@ -355,6 +356,37 @@ impl DockerTransport {
         command.args(plan.arguments());
 
         run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+    }
+    /// Independently inspects the exact container
+    /// identified by a successful creation receipt.
+    pub(super) async fn inspect_created_container(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        let mut command = self.base_command();
+
+        command.args([
+            "container",
+            "inspect",
+            "--format",
+            JSON_FORMAT,
+            receipt.identity().runtime_id(),
+        ]);
+
+        run_command(
+            command,
+            deadline,
+            MAX_DOCKER_STDOUT_BYTES,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
     }
 }
 

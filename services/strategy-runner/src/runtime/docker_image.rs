@@ -101,6 +101,8 @@ pub struct VerifiedImage {
     python_version: String,
     architecture: EngineArchitecture,
     layer_count: usize,
+    environment_variables: Vec<String>,
+    image_labels: BTreeMap<String, String>,
 }
 
 impl VerifiedImage {
@@ -126,6 +128,13 @@ impl VerifiedImage {
 
     pub fn layer_count(&self) -> usize {
         self.layer_count
+    }
+    pub fn environment_variables(&self) -> &[String] {
+        &self.environment_variables
+    }
+
+    pub fn image_labels(&self) -> &BTreeMap<String, String> {
+        &self.image_labels
     }
 }
 
@@ -217,6 +226,8 @@ struct EnvironmentLabels {
 
     #[serde(rename = "io.quantdesk.base.reference")]
     base_reference: String,
+    #[serde(flatten)]
+    extra: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -300,6 +311,22 @@ pub fn verify_image_document(
     verify_optional_configuration(&document.config)?;
 
     verify_root_fs(&document.root_fs)?;
+    let mut image_labels = document.config.labels.extra.clone();
+
+    image_labels.insert(
+        "io.quantdesk.environment.id".to_owned(),
+        document.config.labels.environment_id.clone(),
+    );
+
+    image_labels.insert(
+        "io.quantdesk.environment.version".to_owned(),
+        document.config.labels.environment_version.clone(),
+    );
+
+    image_labels.insert(
+        "io.quantdesk.base.reference".to_owned(),
+        document.config.labels.base_reference.clone(),
+    );
 
     Ok(VerifiedImage {
         image_id: document.id,
@@ -313,6 +340,8 @@ pub fn verify_image_document(
         architecture,
 
         layer_count: document.root_fs.layers.len(),
+        environment_variables: document.config.environment,
+        image_labels,
     })
 }
 

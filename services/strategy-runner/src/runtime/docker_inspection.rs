@@ -1,0 +1,830 @@
+//! M05 independent Docker container policy inspection.
+//!
+//! Verifies an allocated, unstarted sandbox against
+//! its immutable creation plan and approved image.
+//!
+//! Docker metadata is not proof of effective Linux
+//! isolation. Runtime probes, durable ownership and
+//! independent watchdog enforcement remain required.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fmt;
+use std::time::Instant;
+
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Number, Value, json};
+
+use super::docker_container::{
+    ContainerCreationReceipt, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_SIZE_BYTES,
+};
+use super::docker_image::verify_image;
+use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt, verify_prepared_source};
+use super::docker_transport::{DockerTransport, MAX_DOCKER_STDOUT_BYTES};
+use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase};
+use super::sandbox_specification::{
+    ApprovedEnvironment, PYTHON_EXECUTABLE, STANDARD_SCRIPT_LIMITS, SandboxSpecification,
+    WORKSPACE_PATH,
+};
+
+const ZERO_TIMESTAMP: &str = "0001-01-01T00:00:00Z";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InspectionError {
+    InvalidLifecycle,
+    InvalidBinding,
+    InvalidResponse,
+    PolicyMismatch(&'static str),
+    ImageVerificationFailed,
+    SourceVerificationFailed,
+    TransportFailed,
+    LifecycleTransitionFailed,
+    DeadlineExceeded,
+}
+
+impl fmt::Display for InspectionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PolicyMismatch(field) => {
+                write!(formatter, "Container policy mismatch: {field}")
+            }
+
+            other => {
+                write!(formatter, "Container inspection failed: {other:?}")
+            }
+        }
+    }
+}
+
+impl Error for InspectionError {}
+
+pub type InspectionResult<T> = Result<T, InspectionError>;
+
+/// Trusted expectations for deterministic inspection.
+///
+/// The live verifier constructs these values from
+/// the original receipt and independently verified
+/// image metadata.
+pub struct InspectionExpectation<'a> {
+    pub plan: &'a DockerContainerPlan,
+    pub identity: &'a SandboxIdentity,
+    pub image_environment: &'a [String],
+    pub image_labels: &'a BTreeMap<String, String>,
+}
+
+/// Inputs retained by trusted infrastructure after
+/// a successful creation operation.
+pub struct VerificationRequest<'a> {
+    pub creation: &'a ContainerCreationReceipt,
+    pub specification: &'a SandboxSpecification,
+    pub approved_environment: &'a ApprovedEnvironment,
+    pub expected_base_reference: &'a str,
+    pub staging_receipt: &'a TrustedStagingReceipt,
+}
+
+/// Independently verifies the created container.
+///
+/// Any failure after creation intent requires
+/// reconciliation. No startup or removal occurs.
+pub async fn verify_created(
+    transport: &DockerTransport,
+    lifecycle: &mut SandboxLifecycle,
+    request: VerificationRequest<'_>,
+    deadline: Instant,
+) -> InspectionResult<()> {
+    if lifecycle.phase() != SandboxPhase::Creating {
+        return Err(InspectionError::InvalidLifecycle);
+    }
+
+    let result = verify_created_inner(transport, lifecycle, request, deadline).await;
+
+    if result.is_err() {
+        let _ = lifecycle.mark_uncertain();
+    }
+
+    result
+}
+
+async fn verify_created_inner(
+    transport: &DockerTransport,
+    lifecycle: &mut SandboxLifecycle,
+    request: VerificationRequest<'_>,
+    deadline: Instant,
+) -> InspectionResult<()> {
+    let specification = request.specification;
+    let creation = request.creation;
+
+    check_deadline(deadline)?;
+
+    require_binding(
+        lifecycle.attempt() == specification.attempt()
+            && creation.identity().attempt() == specification.attempt()
+            && !lifecycle.launch_requested()
+            && !lifecycle.launch_observed()
+            && lifecycle.stop_reason().is_none()
+            && request.approved_environment.identity() == specification.environment()
+            && request.approved_environment.image_id() == specification.image_id(),
+    )?;
+
+    let engine_id = creation
+        .plan()
+        .labels()
+        .get("io.quantdesk.engine")
+        .ok_or(InspectionError::InvalidBinding)?;
+
+    // Reverify image and engine rather than trusting
+    // the previous creation-time snapshot.
+    let image = verify_image(
+        transport,
+        engine_id,
+        request.approved_environment,
+        request.expected_base_reference,
+        deadline,
+    )
+    .await
+    .map_err(|_| InspectionError::ImageVerificationFailed)?;
+
+    // Independently reconstruct the source binding.
+    let source_plan = SourceVolumePlan::new(specification, engine_id)
+        .map_err(|_| InspectionError::InvalidBinding)?;
+
+    let source = verify_prepared_source(transport, source_plan, request.staging_receipt, deadline)
+        .await
+        .map_err(|_| InspectionError::SourceVerificationFailed)?;
+
+    let expected_plan = DockerContainerPlan::new(specification, &source)
+        .map_err(|_| InspectionError::InvalidBinding)?;
+
+    require_binding(
+        expected_plan.name() == creation.plan().name()
+            && expected_plan.image_id() == creation.plan().image_id()
+            && expected_plan.labels() == creation.plan().labels()
+            && expected_plan.arguments() == creation.plan().arguments()
+            && image.image_id() == expected_plan.image_id(),
+    )?;
+
+    let output = transport
+        .inspect_created_container(creation, deadline)
+        .await
+        .map_err(|_| InspectionError::TransportFailed)?;
+
+    if !output.stderr().is_empty() {
+        return Err(InspectionError::InvalidResponse);
+    }
+
+    verify_container_document(
+        output.stdout(),
+        InspectionExpectation {
+            plan: &expected_plan,
+            identity: creation.identity(),
+            image_environment: image.environment_variables(),
+            image_labels: image.image_labels(),
+        },
+    )?;
+
+    check_deadline(deadline)?;
+
+    lifecycle
+        .observe_created(creation.identity().clone())
+        .map_err(|_| InspectionError::LifecycleTransitionFailed)?;
+
+    Ok(())
+}
+
+/// Pure validation of a single Docker inspection
+/// document. Does not communicate with Docker.
+pub fn verify_container_document(
+    bytes: &[u8],
+    expected: InspectionExpectation<'_>,
+) -> InspectionResult<()> {
+    let document = parse_document(bytes)?;
+
+    verify_identity(&document, &expected)?;
+    verify_state(&document)?;
+    verify_process(&document, &expected)?;
+    verify_host_configuration(&document)?;
+    verify_mounts(&document, &expected)?;
+    verify_network(&document)?;
+
+    Ok(())
+}
+
+fn verify_identity(document: &Value, expected: &InspectionExpectation<'_>) -> InspectionResult<()> {
+    let plan = expected.plan;
+    let identity = expected.identity;
+    let runtime_id = identity.runtime_id();
+
+    require_binding(
+        runtime_id.len() == 64
+            && runtime_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
+    )?;
+
+    let attempt = identity.attempt();
+
+    for (key, value) in [
+        ("io.quantdesk.execution", attempt.execution_id()),
+        ("io.quantdesk.attempt", attempt.attempt_id()),
+        ("io.quantdesk.worker", attempt.worker_id()),
+    ] {
+        require_binding(plan.labels().get(key).map(String::as_str) == Some(value))?;
+    }
+
+    require_binding(
+        plan.labels()
+            .get("io.quantdesk.fence")
+            .is_some_and(|value| value == &attempt.fence_generation().to_string()),
+    )?;
+
+    exact(document, "/Id", json!(runtime_id))?;
+
+    exact(document, "/Name", json!(format!("/{}", plan.name())))?;
+
+    exact(document, "/Image", json!(plan.image_id()))?;
+
+    exact(document, "/Config/Image", json!(plan.image_id()))?;
+
+    // Docker inherits image labels and merges the
+    // explicitly supplied container labels.
+    let mut labels = expected.image_labels.clone();
+
+    labels.extend(plan.labels().clone());
+
+    exact(document, "/Config/Labels", json!(labels))
+}
+
+fn verify_state(document: &Value) -> InspectionResult<()> {
+    exact(document, "/State/Status", json!("created"))?;
+    exact(document, "/State/Pid", json!(0))?;
+    exact(document, "/State/ExitCode", json!(0))?;
+    exact(document, "/RestartCount", json!(0))?;
+
+    for path in [
+        "/State/Running",
+        "/State/Paused",
+        "/State/Restarting",
+        "/State/OOMKilled",
+        "/State/Dead",
+    ] {
+        exact(document, path, json!(false))?;
+    }
+
+    exact(document, "/State/Error", json!(""))?;
+
+    exact(document, "/State/StartedAt", json!(ZERO_TIMESTAMP))?;
+
+    exact(document, "/State/FinishedAt", json!(ZERO_TIMESTAMP))?;
+
+    optional_empty(document, "/State/Health")
+}
+
+fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> InspectionResult<()> {
+    let entry_path = expected
+        .plan
+        .labels()
+        .get("io.quantdesk.source.entry-path")
+        .ok_or(InspectionError::InvalidBinding)?;
+
+    let arguments = [
+        "-B".to_owned(),
+        "-u".to_owned(),
+        format!("{WORKSPACE_PATH}/{entry_path}"),
+    ];
+
+    exact(document, "/Path", json!(PYTHON_EXECUTABLE))?;
+
+    exact(document, "/Args", json!(arguments))?;
+
+    exact(document, "/Config/Entrypoint", json!([PYTHON_EXECUTABLE]))?;
+
+    exact(document, "/Config/Cmd", json!(arguments))?;
+
+    exact(document, "/Config/User", json!("65532:65532"))?;
+
+    exact(document, "/Config/WorkingDir", json!(WORKSPACE_PATH))?;
+
+    exact(document, "/Config/Hostname", json!("quantdesk-sandbox"))?;
+
+    exact(document, "/Config/StopSignal", json!("SIGTERM"))?;
+
+    exact(document, "/Config/StopTimeout", json!(2))?;
+
+    for path in [
+        "/Config/Tty",
+        "/Config/OpenStdin",
+        "/Config/StdinOnce",
+        "/Config/AttachStdin",
+    ] {
+        exact(document, path, json!(false))?;
+    }
+
+    exact(document, "/Config/Healthcheck/Test", json!(["NONE"]))?;
+
+    for path in [
+        "/Config/Volumes",
+        "/Config/ExposedPorts",
+        "/Config/OnBuild",
+        "/Config/Shell",
+    ] {
+        optional_empty(document, path)?;
+    }
+
+    let actual: Vec<String> = serde_json::from_value(
+        document
+            .pointer("/Config/Env")
+            .cloned()
+            .ok_or(InspectionError::InvalidResponse)?,
+    )
+    .map_err(|_| InspectionError::InvalidResponse)?;
+
+    let mut actual_environment = environment_map(&actual)?;
+
+    let expected_environment = environment_map(expected.image_environment)?;
+
+    // A Docker version may expose its generated
+    // hostname in Config.Env. Accept only the
+    // exact explicitly configured hostname.
+    if !expected_environment.contains_key("HOSTNAME")
+        && actual_environment.get("HOSTNAME") == Some(&"quantdesk-sandbox")
+    {
+        actual_environment.remove("HOSTNAME");
+    }
+
+    require(actual_environment == expected_environment, "/Config/Env")
+}
+
+fn verify_host_configuration(document: &Value) -> InspectionResult<()> {
+    let limits = STANDARD_SCRIPT_LIMITS;
+
+    let expected = [
+        ("/HostConfig/Runtime", json!("runc")),
+        ("/HostConfig/Privileged", json!(false)),
+        ("/HostConfig/ReadonlyRootfs", json!(true)),
+        ("/HostConfig/NetworkMode", json!("none")),
+        ("/HostConfig/IpcMode", json!("private")),
+        ("/HostConfig/CgroupnsMode", json!("private")),
+        (
+            "/HostConfig/NanoCpus",
+            json!(u64::from(limits.cpu_millicores) * 1_000_000),
+        ),
+        ("/HostConfig/Memory", json!(limits.memory_bytes)),
+        ("/HostConfig/MemorySwap", json!(limits.memory_bytes)),
+        ("/HostConfig/PidsLimit", json!(limits.max_processes)),
+        ("/HostConfig/ShmSize", json!(SHM_SIZE_BYTES)),
+        ("/HostConfig/CapDrop", json!(["ALL"])),
+        ("/HostConfig/RestartPolicy/Name", json!("no")),
+        ("/HostConfig/RestartPolicy/MaximumRetryCount", json!(0)),
+        ("/HostConfig/LogConfig/Type", json!("none")),
+        ("/HostConfig/AutoRemove", json!(false)),
+        ("/HostConfig/PublishAllPorts", json!(false)),
+    ];
+
+    for (path, value) in expected {
+        exact(document, path, value)?;
+    }
+
+    let security = document
+        .pointer("/HostConfig/SecurityOpt")
+        .and_then(Value::as_array)
+        .ok_or(InspectionError::PolicyMismatch("/HostConfig/SecurityOpt"))?;
+
+    require(
+        security.len() == 1
+            && matches!(
+                security[0].as_str(),
+                Some("no-new-privileges" | "no-new-privileges=true" | "no-new-privileges:true")
+            ),
+        "/HostConfig/SecurityOpt",
+    )?;
+
+    // Empty namespace modes retain private defaults.
+    // Host or container-sharing modes are rejected.
+    for path in [
+        "/HostConfig/PidMode",
+        "/HostConfig/UTSMode",
+        "/HostConfig/UsernsMode",
+        "/HostConfig/Cgroup",
+        "/HostConfig/CgroupParent",
+        "/HostConfig/VolumeDriver",
+    ] {
+        optional_default(document, path, &json!(""))?;
+    }
+
+    for path in ["/HostConfig/Init", "/HostConfig/OomKillDisable"] {
+        optional_default(document, path, &json!(false))?;
+    }
+
+    for path in [
+        "/HostConfig/CpuShares",
+        "/HostConfig/CpuPeriod",
+        "/HostConfig/CpuQuota",
+        "/HostConfig/MemoryReservation",
+    ] {
+        optional_default(document, path, &json!(0))?;
+    }
+
+    for path in [
+        "/HostConfig/Binds",
+        "/HostConfig/VolumesFrom",
+        "/HostConfig/Devices",
+        "/HostConfig/DeviceRequests",
+        "/HostConfig/DeviceCgroupRules",
+        "/HostConfig/CapAdd",
+        "/HostConfig/GroupAdd",
+        "/HostConfig/PortBindings",
+        "/HostConfig/Links",
+        "/HostConfig/ExtraHosts",
+        "/HostConfig/Sysctls",
+        "/HostConfig/Dns",
+        "/HostConfig/DnsOptions",
+        "/HostConfig/DnsSearch",
+        "/HostConfig/StorageOpt",
+        "/HostConfig/LogConfig/Config",
+    ] {
+        optional_empty(document, path)?;
+    }
+
+    // Require essential Docker default procfs/sysfs
+    // protections rather than silently accepting
+    // explicitly unmasked host-sensitive paths.
+    require_paths(
+        document,
+        "/HostConfig/MaskedPaths",
+        &[
+            "/proc/kcore",
+            "/proc/keys",
+            "/proc/timer_list",
+            "/sys/firmware",
+        ],
+    )?;
+
+    require_paths(
+        document,
+        "/HostConfig/ReadonlyPaths",
+        &["/proc/bus", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"],
+    )
+}
+
+fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> InspectionResult<()> {
+    let volume_name = expected
+        .plan
+        .labels()
+        .get("io.quantdesk.source.volume")
+        .ok_or(InspectionError::InvalidBinding)?;
+
+    let subpath = format!(
+        "attempt-{}/workspace",
+        expected.identity.attempt().attempt_id(),
+    );
+
+    // The requested mount configuration contains
+    // exactly one named source volume.
+    let mounts = document
+        .pointer("/HostConfig/Mounts")
+        .and_then(Value::as_array)
+        .ok_or(InspectionError::PolicyMismatch("/HostConfig/Mounts"))?;
+
+    require(mounts.len() == 1, "/HostConfig/Mounts")?;
+
+    let mount = &mounts[0];
+
+    exact(mount, "/Type", json!("volume"))?;
+    exact(mount, "/Source", json!(volume_name))?;
+    exact(mount, "/Target", json!(WORKSPACE_PATH))?;
+    exact(mount, "/ReadOnly", json!(true))?;
+
+    exact(mount, "/VolumeOptions/NoCopy", json!(true))?;
+
+    exact(mount, "/VolumeOptions/Subpath", json!(subpath))?;
+
+    for path in [
+        "/BindOptions",
+        "/TmpfsOptions",
+        "/ImageOptions",
+        "/ClusterOptions",
+        "/VolumeOptions/DriverConfig",
+        "/VolumeOptions/Labels",
+    ] {
+        optional_empty(mount, path)?;
+    }
+
+    // Compare exact sets of tmpfs options. Ordering
+    // is irrelevant; duplicate options are invalid.
+    let tmpfs = document
+        .pointer("/HostConfig/Tmpfs")
+        .and_then(Value::as_object)
+        .ok_or(InspectionError::PolicyMismatch("/HostConfig/Tmpfs"))?;
+
+    require(tmpfs.len() == 2, "/HostConfig/Tmpfs")?;
+
+    for definition in [OUTPUT_TMPFS, SCRATCH_TMPFS] {
+        let (target, options) = definition
+            .split_once(':')
+            .ok_or(InspectionError::InvalidBinding)?;
+
+        let actual = tmpfs
+            .get(target)
+            .and_then(Value::as_str)
+            .ok_or(InspectionError::PolicyMismatch("/HostConfig/Tmpfs"))?;
+
+        require(
+            option_set(actual)? == option_set(options)?,
+            "/HostConfig/Tmpfs",
+        )?;
+    }
+
+    // The daemon also reports its allocated mount
+    // points. Require the source volume to appear
+    // exactly once and reject unexpected mounts.
+    let observed = document
+        .pointer("/Mounts")
+        .and_then(Value::as_array)
+        .ok_or(InspectionError::PolicyMismatch("/Mounts"))?;
+
+    let mut destinations = BTreeSet::new();
+
+    for mount in observed {
+        let destination = mount
+            .get("Destination")
+            .and_then(Value::as_str)
+            .ok_or(InspectionError::InvalidResponse)?;
+
+        require(
+            destinations.insert(destination),
+            "/Mounts duplicate destination",
+        )?;
+
+        match destination {
+            WORKSPACE_PATH => {
+                exact(mount, "/Type", json!("volume"))?;
+
+                exact(mount, "/Name", json!(volume_name))?;
+
+                exact(mount, "/Driver", json!("local"))?;
+
+                exact(mount, "/RW", json!(false))?;
+            }
+
+            // Some Docker versions expose tmpfs
+            // mount entries here; others expose
+            // them only through HostConfig.Tmpfs.
+            "/outputs" | "/scratch" => {
+                exact(mount, "/Type", json!("tmpfs"))?;
+
+                exact(mount, "/RW", json!(true))?;
+            }
+
+            _ => {
+                return Err(InspectionError::PolicyMismatch(
+                    "/Mounts unexpected destination",
+                ));
+            }
+        }
+    }
+
+    require(
+        destinations.contains(WORKSPACE_PATH),
+        "/Mounts missing workspace",
+    )
+}
+
+fn verify_network(document: &Value) -> InspectionResult<()> {
+    let networks = document
+        .pointer("/NetworkSettings/Networks")
+        .and_then(Value::as_object)
+        .ok_or(InspectionError::PolicyMismatch("/NetworkSettings/Networks"))?;
+
+    // Before startup Docker may report an empty
+    // network map or the configured none endpoint.
+    require(
+        networks.keys().all(|key| key == "none"),
+        "/NetworkSettings/Networks",
+    )?;
+
+    optional_empty(document, "/NetworkSettings/Ports")
+}
+
+fn environment_map(variables: &[String]) -> InspectionResult<BTreeMap<&str, &str>> {
+    let mut result = BTreeMap::new();
+
+    for variable in variables {
+        let (key, value) = variable
+            .split_once('=')
+            .ok_or(InspectionError::InvalidResponse)?;
+
+        if key.is_empty()
+            || key.contains('\0')
+            || value.contains('\0')
+            || result.insert(key, value).is_some()
+        {
+            return Err(InspectionError::InvalidResponse);
+        }
+    }
+
+    Ok(result)
+}
+
+fn option_set(options: &str) -> InspectionResult<BTreeSet<&str>> {
+    let mut result = BTreeSet::new();
+
+    for option in options.split(',') {
+        if option.is_empty() || !result.insert(option) {
+            return Err(InspectionError::InvalidResponse);
+        }
+    }
+
+    Ok(result)
+}
+
+fn require_paths(document: &Value, path: &'static str, required: &[&str]) -> InspectionResult<()> {
+    let values = document
+        .pointer(path)
+        .and_then(Value::as_array)
+        .ok_or(InspectionError::PolicyMismatch(path))?;
+
+    require(
+        values.iter().all(Value::is_string)
+            && required
+                .iter()
+                .all(|required| values.iter().any(|value| value.as_str() == Some(*required))),
+        path,
+    )
+}
+
+fn exact(document: &Value, path: &'static str, expected: Value) -> InspectionResult<()> {
+    require(document.pointer(path) == Some(&expected), path)
+}
+
+fn optional_default(
+    document: &Value,
+    path: &'static str,
+    expected: &Value,
+) -> InspectionResult<()> {
+    require(
+        document
+            .pointer(path)
+            .is_none_or(|value| value.is_null() || value == expected),
+        path,
+    )
+}
+
+fn optional_empty(document: &Value, path: &'static str) -> InspectionResult<()> {
+    require(
+        document.pointer(path).is_none_or(|value| {
+            value.is_null()
+                || value.as_array().is_some_and(Vec::is_empty)
+                || value.as_object().is_some_and(Map::is_empty)
+        }),
+        path,
+    )
+}
+
+fn require(condition: bool, field: &'static str) -> InspectionResult<()> {
+    if condition {
+        Ok(())
+    } else {
+        Err(InspectionError::PolicyMismatch(field))
+    }
+}
+
+fn require_binding(condition: bool) -> InspectionResult<()> {
+    if condition {
+        Ok(())
+    } else {
+        Err(InspectionError::InvalidBinding)
+    }
+}
+
+fn check_deadline(deadline: Instant) -> InspectionResult<()> {
+    if Instant::now() < deadline {
+        Ok(())
+    } else {
+        Err(InspectionError::DeadlineExceeded)
+    }
+}
+
+/// Strict JSON wrapper rejecting duplicate keys
+/// at every nesting level, including keys inside
+/// arbitrary label and configuration objects.
+struct StrictValue(Value);
+
+impl<'de> Deserialize<'de> for StrictValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(StrictVisitor)
+    }
+}
+
+struct StrictVisitor;
+
+impl<'de> Visitor<'de> for StrictVisitor {
+    type Value = StrictValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("JSON without duplicate object properties")
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(Value::Bool(value)))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(json!(value)))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(json!(value)))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        let number = Number::from_f64(value).ok_or_else(|| E::custom("Invalid JSON number"))?;
+
+        Ok(StrictValue(Value::Number(number)))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(Value::String(value.to_owned())))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(Value::String(value)))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(Value::Null))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        Ok(StrictValue(Value::Null))
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut values = Vec::new();
+
+        while let Some(value) = sequence.next_element::<StrictValue>()? {
+            values.push(value.0);
+        }
+
+        Ok(StrictValue(Value::Array(values)))
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut values = Map::new();
+
+        while let Some((key, value)) = map.next_entry::<String, StrictValue>()? {
+            if values.insert(key, value.0).is_some() {
+                return Err(de::Error::custom("Duplicate JSON property"));
+            }
+        }
+
+        Ok(StrictValue(Value::Object(values)))
+    }
+}
+
+fn parse_document(bytes: &[u8]) -> InspectionResult<Value> {
+    if bytes.is_empty() || bytes.len() > MAX_DOCKER_STDOUT_BYTES {
+        return Err(InspectionError::InvalidResponse);
+    }
+
+    let document: StrictValue =
+        serde_json::from_slice(bytes).map_err(|_| InspectionError::InvalidResponse)?;
+
+    if !document.0.is_object() {
+        return Err(InspectionError::InvalidResponse);
+    }
+
+    Ok(document.0)
+}

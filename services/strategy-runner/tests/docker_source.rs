@@ -722,4 +722,565 @@ mod container_creation {
             assert!(labels.contains(&expected.as_str()));
         }
     }
+
+    mod container_inspection {
+        use super::*;
+
+        use std::collections::BTreeMap;
+
+        use quantdesk_strategy_runner::runtime::docker_container::DockerContainerPlan;
+
+        use quantdesk_strategy_runner::runtime::docker_inspection::{
+            InspectionError, InspectionExpectation, InspectionResult, verify_container_document,
+        };
+
+        use quantdesk_strategy_runner::runtime::sandbox_lifecycle::SandboxIdentity;
+
+        struct Fixture {
+            plan: DockerContainerPlan,
+            identity: SandboxIdentity,
+            image_environment: Vec<String>,
+            image_labels: BTreeMap<String, String>,
+        }
+
+        impl Fixture {
+            fn new() -> Self {
+                let source_plan = super::plan();
+
+                let binding = super::verify(&document_for(&source_plan)).unwrap();
+
+                let specification = specification();
+
+                let plan = DockerContainerPlan::new(&specification, &binding).unwrap();
+
+                let identity =
+                    SandboxIdentity::new(specification.attempt().clone(), &"d".repeat(64)).unwrap();
+
+                let mut image_environment: Vec<String> = specification
+                    .environment_variables()
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect();
+
+                image_environment.extend([
+                    "PATH=/usr/local/bin:/usr/bin:/bin".to_owned(),
+                    "LANG=C.UTF-8".to_owned(),
+                    "PYTHON_VERSION=3.12.0".to_owned(),
+                    format!("PYTHON_SHA256={}", "a".repeat(64),),
+                    "GPG_KEY=fixture".to_owned(),
+                ]);
+
+                let image_labels = BTreeMap::from([
+                    (
+                        "io.quantdesk.environment.id".to_owned(),
+                        "python-core".to_owned(),
+                    ),
+                    (
+                        "io.quantdesk.environment.version".to_owned(),
+                        "0.1.0".to_owned(),
+                    ),
+                    (
+                        "io.quantdesk.base.reference".to_owned(),
+                        format!("python@sha256:{}", "b".repeat(64),),
+                    ),
+                ]);
+
+                Self {
+                    plan,
+                    identity,
+                    image_environment,
+                    image_labels,
+                }
+            }
+
+            fn document(&self) -> Value {
+                let mut labels = self.image_labels.clone();
+
+                labels.extend(self.plan.labels().clone());
+
+                let volume = &self.plan.labels()["io.quantdesk.source.volume"];
+
+                let config = json!({
+                    "Image": self.plan.image_id(),
+                    "User": "65532:65532",
+                    "WorkingDir": "/workspace",
+                    "Hostname": "quantdesk-sandbox",
+
+                    "Entrypoint": [
+                        "/usr/local/bin/python3"
+                    ],
+
+                    "Cmd": [
+                        "-B",
+                        "-u",
+                        "/workspace/main.py"
+                    ],
+
+                    "Env": self.image_environment,
+                    "Labels": labels,
+
+                    "Tty": false,
+                    "OpenStdin": false,
+                    "StdinOnce": false,
+                    "AttachStdin": false,
+
+                    "StopSignal": "SIGTERM",
+                    "StopTimeout": 2,
+
+                    "Healthcheck": {
+                        "Test": ["NONE"]
+                    },
+
+                    "Volumes": null,
+                    "ExposedPorts": null
+                });
+
+                let host = json!({
+                    "Runtime": "runc",
+                    "Privileged": false,
+                    "ReadonlyRootfs": true,
+
+                    "NetworkMode": "none",
+                    "IpcMode": "private",
+                    "CgroupnsMode": "private",
+                    "PidMode": "",
+                    "UTSMode": "",
+                    "UsernsMode": "",
+
+                    "NanoCpus": 1000000000_u64,
+                    "Memory": 1073741824_u64,
+                    "MemorySwap": 1073741824_u64,
+                    "PidsLimit": 32,
+                    "ShmSize": 1048576,
+
+                    "CapDrop": ["ALL"],
+                    "CapAdd": null,
+
+                    "SecurityOpt": [
+                        "no-new-privileges=true"
+                    ],
+
+                    "RestartPolicy": {
+                        "Name": "no",
+                        "MaximumRetryCount": 0
+                    },
+
+                    "LogConfig": {
+                        "Type": "none",
+                        "Config": {}
+                    },
+
+                    "AutoRemove": false,
+                    "PublishAllPorts": false,
+                    "Init": false,
+
+                    "Binds": null,
+                    "Devices": [],
+                    "DeviceRequests": null,
+                    "PortBindings": {},
+
+                    "MaskedPaths": [
+                        "/proc/kcore",
+                        "/proc/keys",
+                        "/proc/timer_list",
+                        "/sys/firmware"
+                    ],
+
+                    "ReadonlyPaths": [
+                        "/proc/bus",
+                        "/proc/irq",
+                        "/proc/sys",
+                        "/proc/sysrq-trigger"
+                    ],
+
+                    "Mounts": [
+                        {
+                            "Type": "volume",
+                            "Source": volume,
+                            "Target": "/workspace",
+                            "ReadOnly": true,
+
+                            "VolumeOptions": {
+                                "NoCopy": true,
+                                "Subpath":
+                                    "attempt-attempt-001/workspace"
+                            }
+                        }
+                    ],
+
+                    "Tmpfs": {
+                        "/outputs":
+                            "rw,nosuid,nodev,noexec,size=64m,nr_inodes=256,uid=65532,gid=65532,mode=0700",
+
+                        "/scratch":
+                            "rw,nosuid,nodev,noexec,size=128m,nr_inodes=512,uid=65532,gid=65532,mode=0700"
+                    }
+                });
+
+                json!({
+                    "Id": self.identity.runtime_id(),
+
+                    "Name": format!(
+                        "/{}",
+                        self.plan.name(),
+                    ),
+
+                    "Image": self.plan.image_id(),
+                    "RestartCount": 0,
+
+                    "Path": "/usr/local/bin/python3",
+
+                    "Args": [
+                        "-B",
+                        "-u",
+                        "/workspace/main.py"
+                    ],
+
+                    "State": {
+                        "Status": "created",
+                        "Running": false,
+                        "Paused": false,
+                        "Restarting": false,
+                        "OOMKilled": false,
+                        "Dead": false,
+                        "Pid": 0,
+                        "ExitCode": 0,
+                        "Error": "",
+                        "StartedAt":
+                            "0001-01-01T00:00:00Z",
+                        "FinishedAt":
+                            "0001-01-01T00:00:00Z"
+                    },
+
+                    "Config": config,
+                    "HostConfig": host,
+
+                    "Mounts": [
+                        {
+                            "Type": "volume",
+                            "Name": volume,
+                            "Driver": "local",
+                            "Destination": "/workspace",
+                            "RW": false
+                        }
+                    ],
+
+                    "NetworkSettings": {
+                        "Ports": {},
+                        "Networks": {
+                            "none": {}
+                        }
+                    }
+                })
+            }
+
+            fn verify_bytes(&self, bytes: &[u8]) -> InspectionResult<()> {
+                verify_container_document(
+                    bytes,
+                    InspectionExpectation {
+                        plan: &self.plan,
+                        identity: &self.identity,
+                        image_environment: &self.image_environment,
+                        image_labels: &self.image_labels,
+                    },
+                )
+            }
+
+            fn verify(&self, document: &Value) -> InspectionResult<()> {
+                self.verify_bytes(&serde_json::to_vec(document).unwrap())
+            }
+
+            fn reject(&self, path: &str, replacement: Value) {
+                let mut document = self.document();
+
+                *document.pointer_mut(path).unwrap() = replacement;
+
+                assert!(
+                    self.verify(&document).is_err(),
+                    "Unexpected acceptance: {path}",
+                );
+            }
+        }
+
+        #[test]
+        fn accepts_expected_unstarted_container() {
+            let fixture = Fixture::new();
+
+            fixture.verify(&fixture.document()).unwrap();
+        }
+
+        #[test]
+        fn accepts_environment_and_tmpfs_order_changes() {
+            let fixture = Fixture::new();
+
+            let mut document = fixture.document();
+
+            document["Config"]["Env"].as_array_mut().unwrap().reverse();
+
+            document["HostConfig"]["Tmpfs"]["/outputs"] = json!(
+                "mode=0700,gid=65532,uid=65532,nr_inodes=256,size=64m,noexec,nodev,nosuid,rw"
+            );
+
+            fixture.verify(&document).unwrap();
+        }
+
+        #[test]
+        fn rejects_identity_and_fence_substitution() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/Id", json!("wrong")),
+                ("/Name", json!("/wrong")),
+                ("/Image", json!(format!("sha256:{}", "c".repeat(64)))),
+                ("/Config/Labels/io.quantdesk.fence", json!("2")),
+                (
+                    "/Config/Labels/io.quantdesk.worker",
+                    json!("another-worker"),
+                ),
+                ("/Config/Labels/io.quantdesk.source.digest", json!("wrong")),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_any_previous_or_current_launch() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/State/Status", json!("running")),
+                ("/State/Running", json!(true)),
+                ("/State/Paused", json!(true)),
+                ("/State/Restarting", json!(true)),
+                ("/State/OOMKilled", json!(true)),
+                ("/State/Dead", json!(true)),
+                ("/State/Pid", json!(42)),
+                ("/State/ExitCode", json!(1)),
+                ("/State/Error", json!("unexpected")),
+                ("/RestartCount", json!(1)),
+                ("/State/StartedAt", json!("2026-12-04T12:00:00Z")),
+                ("/State/FinishedAt", json!("2026-12-04T12:00:01Z")),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_process_configuration_changes() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/Path", json!("/bin/sh")),
+                ("/Args", json!(["-c", "unexpected"])),
+                ("/Config/User", json!("0:0")),
+                ("/Config/WorkingDir", json!("/tmp")),
+                ("/Config/Entrypoint", json!(["/bin/sh"])),
+                ("/Config/Cmd", json!(["/workspace/empty.py"])),
+                ("/Config/Tty", json!(true)),
+                ("/Config/OpenStdin", json!(true)),
+                ("/Config/Healthcheck/Test", json!(["CMD", "unexpected"])),
+                ("/Config/StopTimeout", json!(30)),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_extra_or_duplicate_environment() {
+            let fixture = Fixture::new();
+
+            for variable in [
+                "PYTHONPATH=/unexpected",
+                "LD_PRELOAD=/unexpected.so",
+                "HOME=/scratch",
+                "HOSTNAME=unexpected",
+            ] {
+                let mut document = fixture.document();
+
+                document["Config"]["Env"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(variable));
+
+                assert!(fixture.verify(&document).is_err());
+            }
+
+            let mut document = fixture.document();
+
+            document["Config"]["Env"].as_array_mut().unwrap().pop();
+
+            assert!(fixture.verify(&document).is_err());
+        }
+
+        #[test]
+        fn rejects_resource_limit_changes() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/HostConfig/NanoCpus", json!(2000000000_u64)),
+                ("/HostConfig/Memory", json!(2147483648_u64)),
+                ("/HostConfig/MemorySwap", json!(-1)),
+                ("/HostConfig/PidsLimit", json!(64)),
+                ("/HostConfig/ShmSize", json!(67108864)),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_privilege_and_isolation_changes() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/HostConfig/Privileged", json!(true)),
+                ("/HostConfig/ReadonlyRootfs", json!(false)),
+                ("/HostConfig/PidMode", json!("host")),
+                ("/HostConfig/IpcMode", json!("host")),
+                ("/HostConfig/CgroupnsMode", json!("host")),
+                ("/HostConfig/UsernsMode", json!("host")),
+                ("/HostConfig/CapDrop", json!([])),
+                ("/HostConfig/CapAdd", json!(["SYS_ADMIN"])),
+                (
+                    "/HostConfig/SecurityOpt",
+                    json!(["no-new-privileges=true", "seccomp=unconfined"]),
+                ),
+                ("/HostConfig/MaskedPaths", json!([])),
+                ("/HostConfig/ReadonlyPaths", json!([])),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_source_mount_substitution() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/HostConfig/Mounts/0/ReadOnly", json!(false)),
+                ("/HostConfig/Mounts/0/Source", json!("another-volume")),
+                (
+                    "/HostConfig/Mounts/0/VolumeOptions/Subpath",
+                    json!("another-workspace"),
+                ),
+                ("/HostConfig/Mounts/0/VolumeOptions/NoCopy", json!(false)),
+                ("/Mounts/0/RW", json!(true)),
+                ("/Mounts/0/Driver", json!("another-driver")),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_unapproved_tmpfs_and_extra_mounts() {
+            let fixture = Fixture::new();
+
+            let mut document = fixture.document();
+
+            document["HostConfig"]["Tmpfs"]["/tmp"] = json!("rw,size=1g");
+
+            assert!(fixture.verify(&document).is_err());
+
+            let mut document = fixture.document();
+
+            document["HostConfig"]["Tmpfs"]["/outputs"] = json!("rw,size=1g");
+
+            assert!(fixture.verify(&document).is_err());
+
+            let mut document = fixture.document();
+
+            document["Mounts"].as_array_mut().unwrap().push(json!({
+                "Type": "bind",
+                "Destination": "/unexpected",
+                "RW": true
+            }));
+
+            assert!(fixture.verify(&document).is_err());
+        }
+
+        #[test]
+        fn rejects_extra_host_access_and_networking() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/HostConfig/Binds", json!(["/unexpected:/unexpected"])),
+                (
+                    "/HostConfig/Devices",
+                    json!([{"PathOnHost": "/dev/example"}]),
+                ),
+                ("/HostConfig/DeviceRequests", json!([{"Count": -1}])),
+                ("/HostConfig/NetworkMode", json!("host")),
+                ("/HostConfig/PortBindings", json!({"8080/tcp": []})),
+                ("/NetworkSettings/Networks", json!({"bridge": {}})),
+                ("/HostConfig/RestartPolicy/Name", json!("always")),
+                ("/HostConfig/LogConfig/Type", json!("json-file")),
+                ("/HostConfig/AutoRemove", json!(true)),
+            ] {
+                fixture.reject(path, value);
+            }
+        }
+
+        #[test]
+        fn rejects_missing_or_malformed_required_fields() {
+            let fixture = Fixture::new();
+
+            let mut document = fixture.document();
+
+            document["HostConfig"]
+                .as_object_mut()
+                .unwrap()
+                .remove("Memory");
+
+            assert!(fixture.verify(&document).is_err());
+
+            fixture.reject("/HostConfig/Memory", json!("1073741824"));
+
+            for invalid in [
+                b"".as_slice(),
+                b"null".as_slice(),
+                b"[]".as_slice(),
+                b"{} {}".as_slice(),
+                b"\xff".as_slice(),
+            ] {
+                assert_eq!(
+                    fixture.verify_bytes(invalid).unwrap_err(),
+                    InspectionError::InvalidResponse,
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_duplicate_json_keys_at_any_depth() {
+            let fixture = Fixture::new();
+
+            let valid = serde_json::to_string(&fixture.document()).unwrap();
+
+            let duplicate = valid.replacen(
+                "\"HostConfig\":{",
+                "\"HostConfig\":{\"Memory\":1073741824,",
+                1,
+            );
+
+            assert_ne!(valid, duplicate);
+
+            assert_eq!(
+                fixture.verify_bytes(duplicate.as_bytes(),).unwrap_err(),
+                InspectionError::InvalidResponse,
+            );
+
+            let duplicate_label = valid.replacen(
+                "\"Labels\":{",
+                "\"Labels\":{\"io.quantdesk.fence\":\"1\",",
+                1,
+            );
+
+            assert_ne!(valid, duplicate_label);
+
+            assert_eq!(
+                fixture
+                    .verify_bytes(duplicate_label.as_bytes(),)
+                    .unwrap_err(),
+                InspectionError::InvalidResponse,
+            );
+        }
+    }
 }
