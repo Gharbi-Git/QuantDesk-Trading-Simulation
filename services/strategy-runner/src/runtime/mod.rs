@@ -22,5 +22,6 @@ pub mod validated_workspace;
 pub mod workspace_manifest;
 pub mod workspace_paths;
 
+pub mod attempt_cgroup;
 #[cfg(target_os = "linux")]
 pub mod workspace_materialization;
