@@ -388,6 +388,27 @@ impl DockerTransport {
         )
         .await
     }
+    /// Starts one previously verified container.
+    ///
+    /// This operation is deliberately detached.
+    /// It must never be retried automatically.
+    pub(super) async fn start_created_container(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        let mut command = self.base_command();
+
+        command.args(["container", "start", receipt.identity().runtime_id()]);
+
+        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+    }
 }
 
 fn configure_platform_environment(_command: &mut Command) {

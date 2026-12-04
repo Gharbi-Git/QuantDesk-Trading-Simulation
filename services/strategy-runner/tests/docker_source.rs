@@ -1282,5 +1282,213 @@ mod container_creation {
                 InspectionError::InvalidResponse,
             );
         }
+
+        use quantdesk_strategy_runner::runtime::docker_inspection::{
+            ProcessObservation, verify_container_observation,
+        };
+
+        fn observe_process(
+            fixture: &Fixture,
+            document: &Value,
+        ) -> InspectionResult<ProcessObservation> {
+            verify_container_observation(
+                &serde_json::to_vec(document).unwrap(),
+                InspectionExpectation {
+                    plan: &fixture.plan,
+                    identity: &fixture.identity,
+                    image_environment: &fixture.image_environment,
+                    image_labels: &fixture.image_labels,
+                },
+            )
+        }
+
+        fn running_document(fixture: &Fixture) -> Value {
+            let mut document = fixture.document();
+
+            document["State"]["Status"] = json!("running");
+
+            document["State"]["Running"] = json!(true);
+
+            document["State"]["Pid"] = json!(1234);
+
+            document["State"]["StartedAt"] = json!("2026-12-04T12:00:00.123456789Z");
+
+            document
+        }
+
+        fn exited_document(fixture: &Fixture, exit_code: i32, oom_killed: bool) -> Value {
+            let mut document = running_document(fixture);
+
+            document["State"]["Status"] = json!("exited");
+
+            document["State"]["Running"] = json!(false);
+
+            document["State"]["Pid"] = json!(0);
+
+            document["State"]["ExitCode"] = json!(exit_code);
+
+            document["State"]["OOMKilled"] = json!(oom_killed);
+
+            document["State"]["FinishedAt"] = json!("2026-12-04T12:00:01Z");
+
+            document
+        }
+
+        #[test]
+        fn observes_never_started_container() {
+            let fixture = Fixture::new();
+
+            assert_eq!(
+                observe_process(&fixture, &fixture.document(),).unwrap(),
+                ProcessObservation::NeverStarted,
+            );
+        }
+
+        #[test]
+        fn observes_running_process() {
+            let fixture = Fixture::new();
+
+            assert_eq!(
+                observe_process(&fixture, &running_document(&fixture),).unwrap(),
+                ProcessObservation::Running {
+                    pid: 1234,
+                    started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
+                },
+            );
+        }
+
+        #[test]
+        fn observes_immediate_exit_without_prior_running() {
+            let fixture = Fixture::new();
+
+            for code in [0, 1, 42, 143, 255] {
+                assert_eq!(
+                    observe_process(&fixture, &exited_document(&fixture, code, false,),).unwrap(),
+                    ProcessObservation::Exited {
+                        exit_code: code,
+                        oom_killed: false,
+                        started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
+                    },
+                );
+            }
+        }
+
+        #[test]
+        fn preserves_out_of_memory_exit_evidence() {
+            let fixture = Fixture::new();
+
+            assert_eq!(
+                observe_process(&fixture, &exited_document(&fixture, 137, true,),).unwrap(),
+                ProcessObservation::Exited {
+                    exit_code: 137,
+                    oom_killed: true,
+                    started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
+                },
+            );
+        }
+
+        #[test]
+        fn rejects_contradictory_running_state() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/State/Running", json!(false)),
+                ("/State/Pid", json!(0)),
+                ("/State/Pid", json!(-1)),
+                ("/State/Paused", json!(true)),
+                ("/State/Restarting", json!(true)),
+                ("/State/Dead", json!(true)),
+                ("/State/OOMKilled", json!(true)),
+                ("/State/ExitCode", json!(1)),
+                ("/RestartCount", json!(1)),
+                ("/State/FinishedAt", json!("2026-12-04T12:00:01Z")),
+                ("/State/Status", json!("paused")),
+                ("/State/Error", json!("runtime failure")),
+            ] {
+                let mut document = running_document(&fixture);
+
+                *document.pointer_mut(path).unwrap() = value;
+
+                assert!(
+                    observe_process(&fixture, &document,).is_err(),
+                    "Accepted contradictory state: {path}",
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_contradictory_exit_state() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/State/Running", json!(true)),
+                ("/State/Pid", json!(1234)),
+                ("/State/ExitCode", json!(-1)),
+                ("/State/ExitCode", json!(256)),
+                ("/State/ExitCode", json!("0")),
+                ("/State/FinishedAt", json!("0001-01-01T00:00:00Z")),
+                ("/State/StartedAt", json!("0001-01-01T00:00:00Z")),
+                ("/State/Status", json!("dead")),
+            ] {
+                let mut document = exited_document(&fixture, 0, false);
+
+                *document.pointer_mut(path).unwrap() = value;
+
+                assert!(
+                    observe_process(&fixture, &document,).is_err(),
+                    "Accepted contradictory exit: {path}",
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_invalid_launch_timestamps() {
+            let fixture = Fixture::new();
+
+            for timestamp in [
+                "",
+                "unknown",
+                "0001-01-01T00:00:00Z",
+                "2026-13-04T12:00:00Z",
+                "2026-02-30T12:00:00Z",
+                "2026-12-04T25:00:00Z",
+                "2026-12-04T12:60:00Z",
+                "2026-12-04T12:00:60Z",
+                "2026-12-04T12:00:00.Z",
+                "2026-12-04T12:00:00.1234567890Z",
+                "2026-12-04T12:00:00",
+            ] {
+                let mut document = running_document(&fixture);
+
+                document["State"]["StartedAt"] = json!(timestamp);
+
+                assert!(
+                    observe_process(&fixture, &document,).is_err(),
+                    "Accepted invalid timestamp: {timestamp}",
+                );
+            }
+        }
+
+        #[test]
+        fn rechecks_policy_during_process_observation() {
+            let fixture = Fixture::new();
+
+            for (path, value) in [
+                ("/Id", json!("substituted")),
+                ("/Config/Labels/io.quantdesk.fence", json!("99")),
+                ("/HostConfig/Memory", json!(2147483648_u64)),
+                ("/HostConfig/NetworkMode", json!("host")),
+                ("/HostConfig/Mounts/0/ReadOnly", json!(false)),
+            ] {
+                let mut document = running_document(&fixture);
+
+                *document.pointer_mut(path).unwrap() = value;
+
+                assert!(
+                    observe_process(&fixture, &document,).is_err(),
+                    "Accepted modified policy: {path}",
+                );
+            }
+        }
     }
 }

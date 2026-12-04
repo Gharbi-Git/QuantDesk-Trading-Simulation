@@ -18,7 +18,7 @@ use serde_json::{Map, Number, Value, json};
 use super::docker_container::{
     ContainerCreationReceipt, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_SIZE_BYTES,
 };
-use super::docker_image::verify_image;
+use super::docker_image::{VerifiedImage, verify_image};
 use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt, verify_prepared_source};
 use super::docker_transport::{DockerTransport, MAX_DOCKER_STDOUT_BYTES};
 use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase};
@@ -104,13 +104,26 @@ pub async fn verify_created(
 
     result
 }
-
 async fn verify_created_inner(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     request: VerificationRequest<'_>,
     deadline: Instant,
 ) -> InspectionResult<()> {
+    verify_unstarted_configuration(transport, lifecycle, &request, deadline).await?;
+
+    lifecycle
+        .observe_created(request.creation.identity().clone())
+        .map_err(|_| InspectionError::LifecycleTransitionFailed)?;
+
+    Ok(())
+}
+pub(super) async fn verify_unstarted_configuration(
+    transport: &DockerTransport,
+    lifecycle: &SandboxLifecycle,
+    request: &VerificationRequest<'_>,
+    deadline: Instant,
+) -> InspectionResult<VerifiedImage> {
     let specification = request.specification;
     let creation = request.creation;
 
@@ -184,11 +197,7 @@ async fn verify_created_inner(
 
     check_deadline(deadline)?;
 
-    lifecycle
-        .observe_created(creation.identity().clone())
-        .map_err(|_| InspectionError::LifecycleTransitionFailed)?;
-
-    Ok(())
+    Ok(image)
 }
 
 /// Pure validation of a single Docker inspection
@@ -827,4 +836,182 @@ fn parse_document(bytes: &[u8]) -> InspectionResult<Value> {
     }
 
     Ok(document.0)
+}
+
+// ---------------------------------------------------------------------
+// Phase 6.4E.1 — Independent process observation
+// ---------------------------------------------------------------------
+
+/// Observed process state, not proof of sandbox quiescence.
+///
+/// Timestamps are daemon-provided launch evidence.
+/// They are never used to enforce execution deadlines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessObservation {
+    NeverStarted,
+
+    Running {
+        pid: u32,
+        started_at: String,
+    },
+
+    Exited {
+        exit_code: i32,
+        oom_killed: bool,
+        started_at: String,
+    },
+}
+
+/// Independently validates container identity, policy and process state.
+///
+/// The same immutable configuration checks apply before,
+/// during and after the Python process executes.
+pub fn verify_container_observation(
+    bytes: &[u8],
+    expected: InspectionExpectation<'_>,
+) -> InspectionResult<ProcessObservation> {
+    let document = parse_document(bytes)?;
+
+    verify_identity(&document, &expected)?;
+    verify_process(&document, &expected)?;
+    verify_host_configuration(&document)?;
+    verify_mounts(&document, &expected)?;
+    verify_network(&document)?;
+
+    let status = document
+        .pointer("/State/Status")
+        .and_then(Value::as_str)
+        .ok_or(InspectionError::InvalidResponse)?;
+
+    if status == "created" {
+        verify_state(&document)?;
+
+        return Ok(ProcessObservation::NeverStarted);
+    }
+
+    exact(&document, "/RestartCount", json!(0))?;
+    exact(&document, "/State/Error", json!(""))?;
+
+    for path in ["/State/Paused", "/State/Restarting", "/State/Dead"] {
+        exact(&document, path, json!(false))?;
+    }
+
+    optional_empty(&document, "/State/Health")?;
+
+    let started_at = observed_timestamp(&document, "/State/StartedAt")?;
+
+    let oom_killed = document
+        .pointer("/State/OOMKilled")
+        .and_then(Value::as_bool)
+        .ok_or(InspectionError::InvalidResponse)?;
+
+    match status {
+        "running" => {
+            exact(&document, "/State/Running", json!(true))?;
+            exact(&document, "/State/ExitCode", json!(0))?;
+
+            exact(&document, "/State/FinishedAt", json!(ZERO_TIMESTAMP))?;
+
+            require(!oom_killed, "/State/OOMKilled")?;
+
+            let pid = document
+                .pointer("/State/Pid")
+                .and_then(Value::as_u64)
+                .filter(|pid| *pid > 0 && *pid <= i32::MAX as u64)
+                .ok_or(InspectionError::PolicyMismatch("/State/Pid"))?;
+
+            Ok(ProcessObservation::Running {
+                pid: pid as u32,
+                started_at,
+            })
+        }
+
+        "exited" => {
+            exact(&document, "/State/Running", json!(false))?;
+            exact(&document, "/State/Pid", json!(0))?;
+
+            observed_timestamp(&document, "/State/FinishedAt")?;
+
+            let exit_code = document
+                .pointer("/State/ExitCode")
+                .and_then(Value::as_i64)
+                .filter(|code| (0..=255).contains(code))
+                .ok_or(InspectionError::PolicyMismatch("/State/ExitCode"))?;
+
+            Ok(ProcessObservation::Exited {
+                exit_code: exit_code as i32,
+                oom_killed,
+                started_at,
+            })
+        }
+
+        _ => Err(InspectionError::PolicyMismatch("/State/Status")),
+    }
+}
+
+fn observed_timestamp(document: &Value, path: &'static str) -> InspectionResult<String> {
+    let value = document
+        .pointer(path)
+        .and_then(Value::as_str)
+        .ok_or(InspectionError::InvalidResponse)?;
+
+    require(value != ZERO_TIMESTAMP && valid_utc_timestamp(value), path)?;
+
+    Ok(value.to_owned())
+}
+
+/// Accepts Docker's UTC RFC3339-style representation,
+/// including optional nanosecond precision.
+fn valid_utc_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+
+    if !(20..=30).contains(&bytes.len()) || bytes.last() != Some(&b'Z') {
+        return false;
+    }
+
+    for (index, byte) in bytes[..19].iter().enumerate() {
+        let valid = match index {
+            4 | 7 => *byte == b'-',
+            10 => *byte == b'T',
+            13 | 16 => *byte == b':',
+            _ => byte.is_ascii_digit(),
+        };
+
+        if !valid {
+            return false;
+        }
+    }
+
+    if bytes.len() != 20
+        && (bytes.len() < 22
+            || bytes[19] != b'.'
+            || !bytes[20..bytes.len() - 1].iter().all(u8::is_ascii_digit))
+    {
+        return false;
+    }
+
+    let two_digits = |index: usize| (bytes[index] - b'0') * 10 + bytes[index + 1] - b'0';
+
+    let year = bytes[..4]
+        .iter()
+        .fold(0_u32, |year, byte| year * 10 + u32::from(*byte - b'0'));
+
+    let month = two_digits(5);
+    let day = two_digits(8);
+    let hour = two_digits(11);
+    let minute = two_digits(14);
+    let second = two_digits(17);
+
+    let leap_year =
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap_year => 29,
+        2 => 28,
+        _ => return false,
+    };
+
+    year > 0 && (1..=max_day).contains(&day) && hour <= 23 && minute <= 59 && second <= 59
 }
