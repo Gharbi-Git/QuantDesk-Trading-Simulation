@@ -1,13 +1,14 @@
-//! Phase 6.4E.1 — Controlled reference execution.
+//! Phase 6.4F.1 — Controlled reference execution
+//! and cooperative cancellation.
 //!
-//! This checkpoint launches only the trusted reference
-//! fixture. General researcher execution remains disabled.
+//! General researcher execution remains disabled.
 //!
 //! Process exit is not equivalent to verified sandbox
 //! quiescence, removal or successful finalization.
 
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::docker_engine::verify_engine;
@@ -19,7 +20,7 @@ use super::docker_inspection::{
 
 use super::docker_transport::{DockerTransport, TransportError};
 
-use super::sandbox_lifecycle::{LifecycleError, SandboxLifecycle, SandboxPhase};
+use super::sandbox_lifecycle::{LifecycleError, SandboxLifecycle, SandboxPhase, StopReason};
 
 const REFERENCE_SOURCE_DIGEST: &str =
     "sha256:cf16c7aaa90d0722350d38da60ecb9f9f539b580ab7d59449ea946d2ce931c45";
@@ -40,8 +41,11 @@ pub enum StartError {
     Lifecycle(LifecycleError),
     EngineVerificationFailed,
     InvalidStartResponse,
+    InvalidStopResponse,
     InvalidObservation,
     LaunchIdentityChanged,
+    CancelledBeforeLaunch,
+    StillRunningAfterStop,
     DeadlineExceeded,
 }
 
@@ -73,30 +77,58 @@ impl From<LifecycleError> for StartError {
 
 pub type StartResult<T> = Result<T, StartError>;
 
-/// An observed process exit.
-///
-/// This receipt deliberately does not assert that
-/// the container is quiescent or safe to remove.
+/// Observed process exit, without claiming
+/// whole-sandbox quiescence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenceExit {
     pub exit_code: i32,
     pub oom_killed: bool,
 }
 
-/// Starts a trusted development fixture once and
-/// observes the authoritative Docker process state.
-///
-/// Any uncertain outcome after admission requires
-/// reconciliation. No retry or automatic removal occurs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunningAction {
+    Continue,
+    RequestStop,
+    RejectAfterStop,
+}
+
+/// Original non-cancellable development interface.
 pub async fn start_reference(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     request: VerificationRequest<'_>,
     deadline: Instant,
 ) -> StartResult<ReferenceExit> {
+    start_reference_impl(transport, lifecycle, request, None, deadline).await
+}
+
+/// Reference execution with a monotonic cancellation flag.
+///
+/// The trusted caller may change the flag from false to
+/// true. It must never reset it during the attempt.
+///
+/// Cancellation is cooperative. An independent watchdog
+/// remains necessary for worker crashes and stalled
+/// infrastructure operations.
+pub async fn start_reference_cancellable(
+    transport: &DockerTransport,
+    lifecycle: &mut SandboxLifecycle,
+    request: VerificationRequest<'_>,
+    cancellation: &AtomicBool,
+    deadline: Instant,
+) -> StartResult<ReferenceExit> {
+    start_reference_impl(transport, lifecycle, request, Some(cancellation), deadline).await
+}
+
+async fn start_reference_impl(
+    transport: &DockerTransport,
+    lifecycle: &mut SandboxLifecycle,
+    request: VerificationRequest<'_>,
+    cancellation: Option<&AtomicBool>,
+    deadline: Instant,
+) -> StartResult<ReferenceExit> {
     let specification = request.specification;
 
-    // Reject researcher programs during this checkpoint.
     if !reference_matches(
         specification.source_digest(),
         specification.entry_point_file_id(),
@@ -105,8 +137,6 @@ pub async fn start_reference(
         return Err(StartError::ReferenceOnly);
     }
 
-    // A container can be started only from its
-    // independently verified Created lifecycle.
     if lifecycle.phase() != SandboxPhase::Created
         || lifecycle.sandbox() != Some(request.creation.identity())
         || lifecycle.attempt() != specification.attempt()
@@ -117,9 +147,15 @@ pub async fn start_reference(
         return Err(StartError::InvalidLifecycle);
     }
 
-    let result = start_reference_inner(transport, lifecycle, &request, deadline).await;
+    let result =
+        start_reference_inner(transport, lifecycle, &request, cancellation, deadline).await;
 
-    if result.is_err() {
+    // An intentional cancellation before launch is
+    // not an uncertain infrastructure outcome.
+    //
+    // The allocated container still requires safe
+    // finalization in a later lifecycle stage.
+    if result.is_err() && !matches!(&result, Err(StartError::CancelledBeforeLaunch)) {
         let _ = lifecycle.mark_uncertain();
     }
 
@@ -130,6 +166,7 @@ async fn start_reference_inner(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     request: &VerificationRequest<'_>,
+    cancellation: Option<&AtomicBool>,
     deadline: Instant,
 ) -> StartResult<ReferenceExit> {
     let creation = request.creation;
@@ -137,8 +174,10 @@ async fn start_reference_inner(
 
     check_deadline(deadline)?;
 
-    // Repeat the independent admission checks
-    // immediately before recording launch intent.
+    check_prelaunch_cancellation(lifecycle, cancellation)?;
+
+    // Preserve our independent pre-start
+    // configuration verification.
     let image = verify_unstarted_configuration(transport, lifecycle, request, deadline).await?;
 
     let engine_id = creation
@@ -149,9 +188,10 @@ async fn start_reference_inner(
 
     check_deadline(deadline)?;
 
-    // Record intent before performing the external
-    // operation. Never infer that a failed CLI call
-    // means Docker did not start the container.
+    // Recheck cancellation immediately before
+    // recording launch intent.
+    check_prelaunch_cancellation(lifecycle, cancellation)?;
+
     lifecycle.begin_start()?;
 
     let response = transport
@@ -159,7 +199,7 @@ async fn start_reference_inner(
         .await?;
 
     if !response.stderr().is_empty()
-        || !valid_start_response(response.stdout(), identity.runtime_id())
+        || !valid_identity_response(response.stdout(), identity.runtime_id())
     {
         return Err(StartError::InvalidStartResponse);
     }
@@ -167,11 +207,12 @@ async fn start_reference_inner(
     let mut observed_start: Option<String> = None;
     let mut observed_pid: Option<u32> = None;
 
+    // Never issue a second stop command automatically.
+    let mut stop_sent = false;
+
     loop {
         check_deadline(deadline)?;
 
-        // Ensure observations still belong to the
-        // expected Docker Engine.
         verify_engine(transport, engine_id, deadline)
             .await
             .map_err(|_| StartError::EngineVerificationFailed)?;
@@ -196,8 +237,6 @@ async fn start_reference_inner(
 
         check_deadline(deadline)?;
 
-        // A successful Docker CLI response alone
-        // is not sufficient launch evidence.
         let started_at = match &observation {
             ProcessObservation::NeverStarted => {
                 return Err(StartError::InvalidObservation);
@@ -207,9 +246,6 @@ async fn start_reference_inner(
             | ProcessObservation::Exited { started_at, .. } => started_at,
         };
 
-        // Detect a different startup timestamp
-        // between observations. A manual restart
-        // must not be accepted as the original run.
         if observed_start
             .as_deref()
             .is_some_and(|previous| previous != started_at.as_str())
@@ -230,6 +266,37 @@ async fn start_reference_inner(
                 }
 
                 observed_pid = Some(pid);
+
+                match running_action(cancellation_requested(cancellation), stop_sent) {
+                    RunningAction::Continue => {}
+
+                    RunningAction::RequestStop => {
+                        check_deadline(deadline)?;
+
+                        // Latch the stop reason before
+                        // mutating external state.
+                        lifecycle.request_stop(StopReason::UserCancelled)?;
+
+                        let stopped = transport.stop_created_container(creation, deadline).await?;
+
+                        if !stopped.stderr().is_empty()
+                            || !valid_identity_response(stopped.stdout(), identity.runtime_id())
+                        {
+                            return Err(StartError::InvalidStopResponse);
+                        }
+
+                        stop_sent = true;
+
+                        // Independently inspect again.
+                        // Do not infer exit from the
+                        // successful stop response.
+                        continue;
+                    }
+
+                    RunningAction::RejectAfterStop => {
+                        return Err(StartError::StillRunningAfterStop);
+                    }
+                }
             }
 
             ProcessObservation::Exited {
@@ -237,6 +304,9 @@ async fn start_reference_inner(
                 oom_killed,
                 ..
             } => {
+                // The process may finish normally before
+                // a cancellation request is observed.
+                // Preserve the real exit evidence.
                 lifecycle.observe_process_exit(identity, exit_code)?;
 
                 return Ok(ReferenceExit {
@@ -260,13 +330,40 @@ async fn start_reference_inner(
     }
 }
 
+fn cancellation_requested(cancellation: Option<&AtomicBool>) -> bool {
+    cancellation.is_some_and(|flag| flag.load(Ordering::Acquire))
+}
+
+fn check_prelaunch_cancellation(
+    lifecycle: &mut SandboxLifecycle,
+    cancellation: Option<&AtomicBool>,
+) -> StartResult<()> {
+    if cancellation_requested(cancellation) {
+        lifecycle.request_stop(StopReason::UserCancelled)?;
+
+        return Err(StartError::CancelledBeforeLaunch);
+    }
+
+    Ok(())
+}
+
+fn running_action(cancelled: bool, stop_sent: bool) -> RunningAction {
+    if stop_sent {
+        RunningAction::RejectAfterStop
+    } else if cancelled {
+        RunningAction::RequestStop
+    } else {
+        RunningAction::Continue
+    }
+}
+
 fn reference_matches(digest: &str, entry_id: &str, entry_path: &str) -> bool {
     digest == REFERENCE_SOURCE_DIGEST
         && entry_id == REFERENCE_ENTRY_ID
         && entry_path == REFERENCE_ENTRY_PATH
 }
 
-fn valid_start_response(bytes: &[u8], expected_id: &str) -> bool {
+fn valid_identity_response(bytes: &[u8], expected_id: &str) -> bool {
     let payload = bytes
         .strip_suffix(b"\r\n")
         .or_else(|| bytes.strip_suffix(b"\n"))
@@ -319,7 +416,7 @@ mod tests {
             format!("{identity}\n"),
             format!("{identity}\r\n"),
         ] {
-            assert!(valid_start_response(response.as_bytes(), &identity,));
+            assert!(valid_identity_response(response.as_bytes(), &identity,));
         }
     }
 
@@ -336,9 +433,33 @@ mod tests {
             format!("{identity}\n{identity}"),
             format!("warning\n{identity}"),
         ] {
-            assert!(!valid_start_response(response.as_bytes(), &identity,));
+            assert!(!valid_identity_response(response.as_bytes(), &identity,));
         }
 
-        assert!(!valid_start_response(&[0xff], &identity,));
+        assert!(!valid_identity_response(&[0xff], &identity,));
+    }
+
+    #[test]
+    fn observes_optional_cancellation_flag() {
+        let cancellation = AtomicBool::new(false);
+
+        assert!(!cancellation_requested(None));
+
+        assert!(!cancellation_requested(Some(&cancellation)));
+
+        cancellation.store(true, Ordering::Release);
+
+        assert!(cancellation_requested(Some(&cancellation)));
+    }
+
+    #[test]
+    fn termination_decision_never_retries_stop() {
+        assert_eq!(running_action(false, false), RunningAction::Continue,);
+
+        assert_eq!(running_action(true, false), RunningAction::RequestStop,);
+
+        assert_eq!(running_action(true, true), RunningAction::RejectAfterStop,);
+
+        assert_eq!(running_action(false, true), RunningAction::RejectAfterStop,);
     }
 }

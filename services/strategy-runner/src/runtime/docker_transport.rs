@@ -409,6 +409,37 @@ impl DockerTransport {
 
         run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
     }
+    /// Requests termination of exactly one allocated sandbox.
+    ///
+    /// Docker sends SIGTERM and escalates to SIGKILL after
+    /// the fixed grace period.
+    ///
+    /// A successful response is not proof of quiescence.
+    /// A failed client operation does not prove that the
+    /// daemon abandoned the termination request.
+    pub(super) async fn stop_created_container(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        let mut command = self.base_command();
+
+        command.args([
+            "container",
+            "stop",
+            "--signal=SIGTERM",
+            "--timeout=2",
+            receipt.identity().runtime_id(),
+        ]);
+
+        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+    }
 }
 
 fn configure_platform_environment(_command: &mut Command) {
