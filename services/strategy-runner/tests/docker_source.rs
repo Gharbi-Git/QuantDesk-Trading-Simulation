@@ -29,6 +29,10 @@ const PORTABLE_ARCHIVE: &[u8] =
 const PORTABLE_METADATA: &[u8] =
     include_bytes!("../../../tests/contracts/fixtures/source-archives/v1/portable.json");
 
+// ---------------------------------------------------------------------
+// Shared test fixtures
+// ---------------------------------------------------------------------
+
 fn attempt() -> AttemptIdentity {
     AttemptIdentity::new("execution-001", "attempt-001", "worker-001", 1).unwrap()
 }
@@ -45,16 +49,12 @@ fn specification_for(attempt: AttemptIdentity, file_id: &str, path: &str) -> San
     let approved = ApprovedEnvironment::new(
         EnvironmentIdentity {
             profile_id: ENVIRONMENT_PROFILE_ID.to_owned(),
-
             environment_id: ENVIRONMENT_ID.to_owned(),
-
             version: ENVIRONMENT_VERSION.to_owned(),
-
             digest: format!("sha256:{}", "a".repeat(64)),
-
             python_version: "3.12.0".to_owned(),
         },
-        &format!("sha256:{}", "b".repeat(64),),
+        &format!("sha256:{}", "b".repeat(64)),
     )
     .unwrap();
 
@@ -68,9 +68,7 @@ fn specification_for(attempt: AttemptIdentity, file_id: &str, path: &str) -> San
 
             source: SourceSelection {
                 archive_digest: workspace.digest(),
-
                 entry_point_file_id: file_id,
-
                 entry_point_path: path,
             },
 
@@ -138,21 +136,26 @@ fn document_for(plan: &SourceVolumePlan) -> Value {
 
 fn verify(document: &Value) -> SourceBindingResult<PreparedSourceBinding> {
     let plan = plan();
+
     let receipt = receipt_for(&plan);
 
     verify_source_volume_document(&serde_json::to_vec(document).unwrap(), plan, &receipt)
 }
+
+// ---------------------------------------------------------------------
+// Source volume identity tests
+// ---------------------------------------------------------------------
 
 #[test]
 fn derives_stable_volume_name() {
     let first = plan();
     let second = plan();
 
-    assert_eq!(first.name(), second.name());
+    assert_eq!(first.name(), second.name(),);
 
     let digest = first.name().strip_prefix("quantdesk-m05-source-").unwrap();
 
-    assert_eq!(digest.len(), 64);
+    assert_eq!(digest.len(), 64,);
 
     assert!(
         digest
@@ -160,7 +163,7 @@ fn derives_stable_volume_name() {
             .all(|byte| { byte.is_ascii_digit() || matches!(byte, b'a'..=b'f') })
     );
 
-    assert_eq!(first.subpath(), "attempt-attempt-001/workspace");
+    assert_eq!(first.subpath(), "attempt-attempt-001/workspace",);
 }
 
 #[test]
@@ -177,12 +180,12 @@ fn isolates_every_attempt_identity_component() {
 
         let different = SourceVolumePlan::new(&specification, ENGINE_ID).unwrap();
 
-        assert_ne!(original.name(), different.name());
+        assert_ne!(original.name(), different.name(),);
     }
 
     let different_engine = SourceVolumePlan::new(&specification(), "another-engine").unwrap();
 
-    assert_ne!(original.name(), different_engine.name());
+    assert_ne!(original.name(), different_engine.name(),);
 }
 
 #[test]
@@ -203,7 +206,7 @@ fn identity_hash_has_unambiguous_field_boundaries() {
 
     let second = SourceVolumePlan::new(&second, ENGINE_ID).unwrap();
 
-    assert_ne!(first.name(), second.name());
+    assert_ne!(first.name(), second.name(),);
 }
 
 #[test]
@@ -214,9 +217,9 @@ fn changed_entry_point_does_not_allocate_new_volume_name() {
 
     let changed = SourceVolumePlan::new(&nested, ENGINE_ID).unwrap();
 
-    assert_eq!(original.name(), changed.name());
+    assert_eq!(original.name(), changed.name(),);
 
-    assert_ne!(original.labels(), changed.labels());
+    assert_ne!(original.labels(), changed.labels(),);
 
     assert!(!original.matches_specification(&nested));
 }
@@ -234,25 +237,30 @@ fn rejects_invalid_engine_identity() {
     ] {
         assert_eq!(
             SourceVolumePlan::new(&specification, invalid,).unwrap_err(),
-            SourceBindingError::InvalidEngineIdentity
+            SourceBindingError::InvalidEngineIdentity,
         );
     }
 }
 
+// ---------------------------------------------------------------------
+// Source volume binding tests
+// ---------------------------------------------------------------------
+
 #[test]
 fn accepts_exact_metadata_and_staging_receipt() {
     let plan = plan();
+
     let document = document_for(&plan);
 
     let binding = verify(&document).unwrap();
 
-    assert_eq!(binding.plan().name(), plan.name());
+    assert_eq!(binding.plan().name(), plan.name(),);
 
     assert!(binding.matches_specification(&specification()));
 
     assert_eq!(
         binding.plan().archive_digest(),
-        specification().source_digest()
+        specification().source_digest(),
     );
 }
 
@@ -269,17 +277,19 @@ fn produces_only_fixed_read_only_workspace_mount() {
              volume-subpath=attempt-attempt-001/workspace,\
              readonly,volume-nocopy",
             plan.name(),
-        )
+        ),
     );
 }
 
 #[test]
 fn rejects_every_staging_receipt_substitution() {
     let original = plan();
+
     let bytes = serde_json::to_vec(&document_for(&original)).unwrap();
 
     for field in 0..7 {
         let plan = plan();
+
         let mut receipt = receipt_for(&plan);
 
         match field {
@@ -288,24 +298,36 @@ fn rejects_every_staging_receipt_substitution() {
                     AttemptIdentity::new("execution-001", "attempt-001", "worker-001", 2).unwrap();
             }
 
-            1 => receipt.engine_id = "different-engine".to_owned(),
+            1 => {
+                receipt.engine_id = "different-engine".to_owned();
+            }
 
-            2 => receipt.volume_name = "different-volume".to_owned(),
+            2 => {
+                receipt.volume_name = "different-volume".to_owned();
+            }
 
-            3 => receipt.workspace_subpath = "../unexpected".to_owned(),
+            3 => {
+                receipt.workspace_subpath = "../unexpected".to_owned();
+            }
 
-            4 => receipt.archive_digest = format!("sha256:{}", "c".repeat(64)),
+            4 => {
+                receipt.archive_digest = format!("sha256:{}", "c".repeat(64));
+            }
 
-            5 => receipt.entry_point_file_id = "analysis".to_owned(),
+            5 => {
+                receipt.entry_point_file_id = "analysis".to_owned();
+            }
 
-            6 => receipt.entry_point_path = "models/analyse_é.py".to_owned(),
+            6 => {
+                receipt.entry_point_path = "models/analyse_é.py".to_owned();
+            }
 
             _ => unreachable!(),
         }
 
         assert_eq!(
             verify_source_volume_document(&bytes, plan, &receipt,).unwrap_err(),
-            SourceBindingError::ReceiptMismatch
+            SourceBindingError::ReceiptMismatch,
         );
     }
 }
@@ -413,9 +435,10 @@ fn rejects_duplicate_unknown_and_malformed_labels() {
         1,
     );
 
-    assert_ne!(duplicate, bytes);
+    assert_ne!(duplicate, bytes,);
 
     let plan = plan();
+
     let receipt = receipt_for(&plan);
 
     assert!(matches!(
@@ -435,6 +458,7 @@ fn rejects_invalid_volume_documents() {
         b"\xff".as_slice(),
     ] {
         let plan = plan();
+
         let receipt = receipt_for(&plan);
 
         assert!(matches!(
@@ -472,8 +496,14 @@ fn binding_cannot_be_reused_for_another_specification() {
     assert!(!binding.matches_specification(&nested));
 }
 
+// ---------------------------------------------------------------------
+// Docker container creation tests
+// ---------------------------------------------------------------------
+
 mod container_creation {
     use super::*;
+
+    use quantdesk_strategy_runner::runtime::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver};
 
     use quantdesk_strategy_runner::runtime::docker_container::{
         CONTAINER_PURPOSE, CreationError, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS,
@@ -499,15 +529,16 @@ mod container_creation {
     #[test]
     fn derives_stable_fenced_container_name() {
         let first = container_plan();
+
         let second = container_plan();
 
-        assert_eq!(first.name(), second.name());
+        assert_eq!(first.name(), second.name(),);
 
-        assert_eq!(first.name(), expected_container_name(&plan()));
+        assert_eq!(first.name(), expected_container_name(&plan()),);
 
         let digest = first.name().strip_prefix("quantdesk-m05-sandbox-").unwrap();
 
-        assert_eq!(digest.len(), 64);
+        assert_eq!(digest.len(), 64,);
 
         assert!(
             digest
@@ -546,18 +577,18 @@ mod container_creation {
 
         let arguments = plan.arguments();
 
-        assert_eq!(arguments[0], "container");
+        assert_eq!(arguments[0], "container",);
 
-        assert_eq!(arguments[1], "create");
+        assert_eq!(arguments[1], "create",);
 
-        assert_eq!(option_values(arguments, "--name",), vec![plan.name()]);
+        assert_eq!(option_values(arguments, "--name",), vec![plan.name()],);
 
         assert_eq!(
             option_values(arguments, "--entrypoint",),
-            vec!["/usr/local/bin/python3"]
+            vec!["/usr/local/bin/python3"],
         );
 
-        assert_eq!(arguments[arguments.len() - 4], plan.image_id());
+        assert_eq!(arguments[arguments.len() - 4], plan.image_id(),);
 
         assert_eq!(
             &arguments[arguments.len() - 3..],
@@ -573,7 +604,7 @@ mod container_creation {
                 argument.as_str(),
                 "run" | "start" | "exec" | "--rm" | "--interactive" | "--tty"
             )
-        }),);
+        }));
     }
 
     #[test]
@@ -601,7 +632,7 @@ mod container_creation {
             "--hostname=quantdesk-sandbox",
         ] {
             assert!(
-                arguments.iter().any(|argument| { argument == required }),
+                arguments.iter().any(|argument| argument == required),
                 "Missing mandatory flag: {required}",
             );
         }
@@ -674,6 +705,7 @@ mod container_creation {
     #[test]
     fn preserves_exact_environment_and_ownership_metadata() {
         let plan = container_plan();
+
         let specification = specification();
 
         let environment = option_values(plan.arguments(), "--env");
@@ -689,32 +721,32 @@ mod container_creation {
             expected.iter().map(String::as_str).collect::<Vec<_>>(),
         );
 
-        assert_eq!(plan.labels().len(), 13);
+        assert_eq!(plan.labels().len(), 13,);
 
-        assert_eq!(plan.labels()["io.quantdesk.purpose"], CONTAINER_PURPOSE);
+        assert_eq!(plan.labels()["io.quantdesk.purpose"], CONTAINER_PURPOSE,);
 
-        assert_eq!(plan.labels()["io.quantdesk.engine"], ENGINE_ID);
+        assert_eq!(plan.labels()["io.quantdesk.engine"], ENGINE_ID,);
 
-        assert_eq!(plan.labels()["io.quantdesk.fence"], "1");
+        assert_eq!(plan.labels()["io.quantdesk.fence"], "1",);
 
         assert_eq!(
             plan.labels()["io.quantdesk.source.digest"],
-            specification.source_digest()
+            specification.source_digest(),
         );
 
         assert_eq!(
             plan.labels()["io.quantdesk.runtime.image"],
-            specification.image_id()
+            specification.image_id(),
         );
 
         assert_eq!(
             plan.labels()["io.quantdesk.environment.digest"],
-            specification.environment().digest
+            specification.environment().digest,
         );
 
         let labels = option_values(plan.arguments(), "--label");
 
-        assert_eq!(labels.len(), plan.labels().len());
+        assert_eq!(labels.len(), plan.labels().len(),);
 
         for (key, value) in plan.labels() {
             let expected = format!("{key}={value}");
@@ -722,6 +754,128 @@ mod container_creation {
             assert!(labels.contains(&expected.as_str()));
         }
     }
+
+    // -----------------------------------------------------------------
+    // Phase 6.4F.2C.1 — Attempt cgroup creation binding
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn binds_container_to_exact_attempt_cgroup() {
+        let plan = container_plan();
+
+        let source_plan = super::plan();
+
+        let expected = AttemptCgroupPlan::new(&source_plan, CgroupDriver::CgroupFs).unwrap();
+
+        assert_eq!(plan.cgroup_plan(), &expected,);
+
+        assert_eq!(plan.cgroup_plan().driver(), CgroupDriver::CgroupFs,);
+
+        assert_eq!(
+            option_values(plan.arguments(), "--cgroup-parent",),
+            vec![expected.docker_parent()],
+        );
+
+        assert_eq!(
+            plan.cgroup_plan().kernel_parent().as_str(),
+            plan.cgroup_plan().docker_parent(),
+        );
+
+        assert_eq!(
+            plan.labels()
+                .get("io.quantdesk.source.volume")
+                .unwrap()
+                .as_str(),
+            plan.cgroup_plan().source_volume(),
+        );
+
+        assert!(plan.cgroup_plan().matches_source(&source_plan));
+    }
+
+    #[test]
+    fn preserves_deterministic_cgroup_binding() {
+        let first = container_plan();
+
+        let second = container_plan();
+
+        assert_eq!(first.cgroup_plan(), second.cgroup_plan(),);
+
+        assert_eq!(first.cgroup_plan().attempt_digest().len(), 64,);
+
+        // A different fence must never reuse
+        // the original attempt cgroup.
+        let different_specification = specification_for(
+            AttemptIdentity::new("execution-001", "attempt-001", "worker-001", 2).unwrap(),
+            "main",
+            "main.py",
+        );
+
+        let different_source = SourceVolumePlan::new(&different_specification, ENGINE_ID).unwrap();
+
+        let different_receipt = receipt_for(&different_source);
+
+        let different_document = serde_json::to_vec(&document_for(&different_source)).unwrap();
+
+        let different_binding = verify_source_volume_document(
+            &different_document,
+            different_source,
+            &different_receipt,
+        )
+        .unwrap();
+
+        let different_plan =
+            DockerContainerPlan::new(&different_specification, &different_binding).unwrap();
+
+        assert_ne!(
+            first.cgroup_plan().attempt_digest(),
+            different_plan.cgroup_plan().attempt_digest(),
+        );
+
+        assert_ne!(
+            first.cgroup_plan().docker_parent(),
+            different_plan.cgroup_plan().docker_parent(),
+        );
+
+        assert_ne!(
+            first.cgroup_plan().kernel_parent(),
+            different_plan.cgroup_plan().kernel_parent(),
+        );
+    }
+
+    #[test]
+    fn places_cgroup_parent_before_runtime_image() {
+        let plan = container_plan();
+
+        let arguments = plan.arguments();
+
+        let parent_index = arguments
+            .iter()
+            .position(|value| value == "--cgroup-parent")
+            .unwrap();
+
+        let image_index = arguments.len() - 4;
+
+        assert!(parent_index + 1 < image_index);
+
+        assert_eq!(
+            arguments[parent_index + 1],
+            plan.cgroup_plan().docker_parent(),
+        );
+
+        assert_eq!(arguments[image_index], plan.image_id(),);
+
+        assert_eq!(option_values(arguments, "--cgroup-parent",).len(), 1,);
+
+        assert!(
+            arguments[..image_index]
+                .iter()
+                .all(|argument| { !argument.starts_with("--cgroup-parent=") })
+        );
+    }
+
+    // -----------------------------------------------------------------
+    // Independent Docker container inspection
+    // -----------------------------------------------------------------
 
     mod container_inspection {
         use super::*;
@@ -731,15 +885,19 @@ mod container_creation {
         use quantdesk_strategy_runner::runtime::docker_container::DockerContainerPlan;
 
         use quantdesk_strategy_runner::runtime::docker_inspection::{
-            InspectionError, InspectionExpectation, InspectionResult, verify_container_document,
+            InspectionError, InspectionExpectation, InspectionResult, ProcessObservation,
+            verify_container_document, verify_container_observation,
         };
 
         use quantdesk_strategy_runner::runtime::sandbox_lifecycle::SandboxIdentity;
 
         struct Fixture {
             plan: DockerContainerPlan,
+
             identity: SandboxIdentity,
+
             image_environment: Vec<String>,
+
             image_labels: BTreeMap<String, String>,
         }
 
@@ -802,8 +960,11 @@ mod container_creation {
 
                 let config = json!({
                     "Image": self.plan.image_id(),
+
                     "User": "65532:65532",
+
                     "WorkingDir": "/workspace",
+
                     "Hostname": "quantdesk-sandbox",
 
                     "Entrypoint": [
@@ -817,14 +978,19 @@ mod container_creation {
                     ],
 
                     "Env": self.image_environment,
+
                     "Labels": labels,
 
                     "Tty": false,
+
                     "OpenStdin": false,
+
                     "StdinOnce": false,
+
                     "AttachStdin": false,
 
                     "StopSignal": "SIGTERM",
+
                     "StopTimeout": 2,
 
                     "Healthcheck": {
@@ -832,28 +998,45 @@ mod container_creation {
                     },
 
                     "Volumes": null,
+
                     "ExposedPorts": null
                 });
 
                 let host = json!({
                     "Runtime": "runc",
+
                     "Privileged": false,
+
                     "ReadonlyRootfs": true,
 
                     "NetworkMode": "none",
+
                     "IpcMode": "private",
+
                     "CgroupnsMode": "private",
+
+                    // Mandatory deterministic cgroup parent.
+                    "CgroupParent":
+                        self.plan.cgroup_plan().docker_parent(),
+
                     "PidMode": "",
+
                     "UTSMode": "",
+
                     "UsernsMode": "",
 
                     "NanoCpus": 1000000000_u64,
+
                     "Memory": 1073741824_u64,
+
                     "MemorySwap": 1073741824_u64,
+
                     "PidsLimit": 32,
+
                     "ShmSize": 1048576,
 
                     "CapDrop": ["ALL"],
+
                     "CapAdd": null,
 
                     "SecurityOpt": [
@@ -871,12 +1054,17 @@ mod container_creation {
                     },
 
                     "AutoRemove": false,
+
                     "PublishAllPorts": false,
+
                     "Init": false,
 
                     "Binds": null,
+
                     "Devices": [],
+
                     "DeviceRequests": null,
+
                     "PortBindings": {},
 
                     "MaskedPaths": [
@@ -896,12 +1084,16 @@ mod container_creation {
                     "Mounts": [
                         {
                             "Type": "volume",
+
                             "Source": volume,
+
                             "Target": "/workspace",
+
                             "ReadOnly": true,
 
                             "VolumeOptions": {
                                 "NoCopy": true,
+
                                 "Subpath":
                                     "attempt-attempt-001/workspace"
                             }
@@ -918,17 +1110,22 @@ mod container_creation {
                 });
 
                 json!({
-                    "Id": self.identity.runtime_id(),
+                    "Id":
+                        self.identity.runtime_id(),
 
-                    "Name": format!(
-                        "/{}",
-                        self.plan.name(),
-                    ),
+                    "Name":
+                        format!(
+                            "/{}",
+                            self.plan.name(),
+                        ),
 
-                    "Image": self.plan.image_id(),
+                    "Image":
+                        self.plan.image_id(),
+
                     "RestartCount": 0,
 
-                    "Path": "/usr/local/bin/python3",
+                    "Path":
+                        "/usr/local/bin/python3",
 
                     "Args": [
                         "-B",
@@ -938,35 +1135,51 @@ mod container_creation {
 
                     "State": {
                         "Status": "created",
+
                         "Running": false,
+
                         "Paused": false,
+
                         "Restarting": false,
+
                         "OOMKilled": false,
+
                         "Dead": false,
+
                         "Pid": 0,
+
                         "ExitCode": 0,
+
                         "Error": "",
+
                         "StartedAt":
                             "0001-01-01T00:00:00Z",
+
                         "FinishedAt":
                             "0001-01-01T00:00:00Z"
                     },
 
                     "Config": config,
+
                     "HostConfig": host,
 
                     "Mounts": [
                         {
                             "Type": "volume",
+
                             "Name": volume,
+
                             "Driver": "local",
+
                             "Destination": "/workspace",
+
                             "RW": false
                         }
                     ],
 
                     "NetworkSettings": {
                         "Ports": {},
+
                         "Networks": {
                             "none": {}
                         }
@@ -979,8 +1192,11 @@ mod container_creation {
                     bytes,
                     InspectionExpectation {
                         plan: &self.plan,
+
                         identity: &self.identity,
+
                         image_environment: &self.image_environment,
+
                         image_labels: &self.image_labels,
                     },
                 )
@@ -1002,11 +1218,24 @@ mod container_creation {
             }
         }
 
+        // -------------------------------------------------------------
+        // Created-container acceptance
+        // -------------------------------------------------------------
+
         #[test]
         fn accepts_expected_unstarted_container() {
             let fixture = Fixture::new();
 
-            fixture.verify(&fixture.document()).unwrap();
+            let document = fixture.document();
+
+            assert_eq!(
+                document
+                    .pointer("/HostConfig/CgroupParent")
+                    .and_then(Value::as_str),
+                Some(fixture.plan.cgroup_plan().docker_parent()),
+            );
+
+            fixture.verify(&document).unwrap();
         }
 
         #[test]
@@ -1112,6 +1341,10 @@ mod container_creation {
             assert!(fixture.verify(&document).is_err());
         }
 
+        // -------------------------------------------------------------
+        // Resource and isolation policy
+        // -------------------------------------------------------------
+
         #[test]
         fn rejects_resource_limit_changes() {
             let fixture = Fixture::new();
@@ -1146,9 +1379,52 @@ mod container_creation {
                 ),
                 ("/HostConfig/MaskedPaths", json!([])),
                 ("/HostConfig/ReadonlyPaths", json!([])),
+                // Phase 6.4F.2C.1:
+                // The configured parent must match
+                // the original attempt exactly.
+                ("/HostConfig/CgroupParent", json!("")),
+                ("/HostConfig/CgroupParent", json!("/")),
+                ("/HostConfig/CgroupParent", json!("/docker")),
+                (
+                    "/HostConfig/CgroupParent",
+                    json!("/quantdesk/m05/unrelated"),
+                ),
+                ("/HostConfig/CgroupParent", json!(null)),
+                ("/HostConfig/CgroupParent", json!(123)),
             ] {
                 fixture.reject(path, value);
             }
+
+            let original_parent = fixture.plan.cgroup_plan().docker_parent();
+
+            fixture.reject(
+                "/HostConfig/CgroupParent",
+                json!(format!("{original_parent}/child")),
+            );
+
+            fixture.reject(
+                "/HostConfig/CgroupParent",
+                json!(format!("{original_parent}/")),
+            );
+
+            // A different fenced attempt must never
+            // be accepted as the current parent.
+            let different_specification = specification_for(
+                AttemptIdentity::new("execution-001", "attempt-001", "worker-001", 2).unwrap(),
+                "main",
+                "main.py",
+            );
+
+            let different_source =
+                SourceVolumePlan::new(&different_specification, ENGINE_ID).unwrap();
+
+            let different_cgroup =
+                AttemptCgroupPlan::new(&different_source, CgroupDriver::CgroupFs).unwrap();
+
+            fixture.reject(
+                "/HostConfig/CgroupParent",
+                json!(different_cgroup.docker_parent()),
+            );
         }
 
         #[test]
@@ -1190,7 +1466,9 @@ mod container_creation {
 
             document["Mounts"].as_array_mut().unwrap().push(json!({
                 "Type": "bind",
+
                 "Destination": "/unexpected",
+
                 "RW": true
             }));
 
@@ -1205,12 +1483,33 @@ mod container_creation {
                 ("/HostConfig/Binds", json!(["/unexpected:/unexpected"])),
                 (
                     "/HostConfig/Devices",
-                    json!([{"PathOnHost": "/dev/example"}]),
+                    json!([
+                        {
+                            "PathOnHost": "/dev/example"
+                        }
+                    ]),
                 ),
-                ("/HostConfig/DeviceRequests", json!([{"Count": -1}])),
+                (
+                    "/HostConfig/DeviceRequests",
+                    json!([
+                        {
+                            "Count": -1
+                        }
+                    ]),
+                ),
                 ("/HostConfig/NetworkMode", json!("host")),
-                ("/HostConfig/PortBindings", json!({"8080/tcp": []})),
-                ("/NetworkSettings/Networks", json!({"bridge": {}})),
+                (
+                    "/HostConfig/PortBindings",
+                    json!({
+                        "8080/tcp": []
+                    }),
+                ),
+                (
+                    "/NetworkSettings/Networks",
+                    json!({
+                        "bridge": {}
+                    }),
+                ),
                 ("/HostConfig/RestartPolicy/Name", json!("always")),
                 ("/HostConfig/LogConfig/Type", json!("json-file")),
                 ("/HostConfig/AutoRemove", json!(true)),
@@ -1218,6 +1517,10 @@ mod container_creation {
                 fixture.reject(path, value);
             }
         }
+
+        // -------------------------------------------------------------
+        // Strict inspection document validation
+        // -------------------------------------------------------------
 
         #[test]
         fn rejects_missing_or_malformed_required_fields() {
@@ -1233,6 +1536,19 @@ mod container_creation {
             assert!(fixture.verify(&document).is_err());
 
             fixture.reject("/HostConfig/Memory", json!("1073741824"));
+
+            // CgroupParent is now mandatory.
+            let mut document = fixture.document();
+
+            document["HostConfig"]
+                .as_object_mut()
+                .unwrap()
+                .remove("CgroupParent");
+
+            assert_eq!(
+                fixture.verify(&document),
+                Err(InspectionError::PolicyMismatch("HostConfig.CgroupParent")),
+            );
 
             for invalid in [
                 b"".as_slice(),
@@ -1260,10 +1576,10 @@ mod container_creation {
                 1,
             );
 
-            assert_ne!(valid, duplicate);
+            assert_ne!(valid, duplicate,);
 
             assert_eq!(
-                fixture.verify_bytes(duplicate.as_bytes(),).unwrap_err(),
+                fixture.verify_bytes(duplicate.as_bytes()).unwrap_err(),
                 InspectionError::InvalidResponse,
             );
 
@@ -1273,19 +1589,37 @@ mod container_creation {
                 1,
             );
 
-            assert_ne!(valid, duplicate_label);
+            assert_ne!(valid, duplicate_label,);
 
             assert_eq!(
                 fixture
-                    .verify_bytes(duplicate_label.as_bytes(),)
+                    .verify_bytes(duplicate_label.as_bytes())
+                    .unwrap_err(),
+                InspectionError::InvalidResponse,
+            );
+
+            // Even if the last duplicate property
+            // contains the correct parent, the entire
+            // document must be rejected.
+            let duplicate_parent = valid.replacen(
+                "\"HostConfig\":{",
+                "\"HostConfig\":{\"CgroupParent\":\"/unrelated\",",
+                1,
+            );
+
+            assert_ne!(valid, duplicate_parent,);
+
+            assert_eq!(
+                fixture
+                    .verify_bytes(duplicate_parent.as_bytes())
                     .unwrap_err(),
                 InspectionError::InvalidResponse,
             );
         }
 
-        use quantdesk_strategy_runner::runtime::docker_inspection::{
-            ProcessObservation, verify_container_observation,
-        };
+        // -------------------------------------------------------------
+        // Phase 6.4E — Process observation fixtures
+        // -------------------------------------------------------------
 
         fn observe_process(
             fixture: &Fixture,
@@ -1295,8 +1629,11 @@ mod container_creation {
                 &serde_json::to_vec(document).unwrap(),
                 InspectionExpectation {
                     plan: &fixture.plan,
+
                     identity: &fixture.identity,
+
                     image_environment: &fixture.image_environment,
+
                     image_labels: &fixture.image_labels,
                 },
             )
@@ -1334,6 +1671,10 @@ mod container_creation {
             document
         }
 
+        // -------------------------------------------------------------
+        // Independent process observation
+        // -------------------------------------------------------------
+
         #[test]
         fn observes_never_started_container() {
             let fixture = Fixture::new();
@@ -1352,6 +1693,7 @@ mod container_creation {
                 observe_process(&fixture, &running_document(&fixture),).unwrap(),
                 ProcessObservation::Running {
                     pid: 1234,
+
                     started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
                 },
             );
@@ -1366,7 +1708,9 @@ mod container_creation {
                     observe_process(&fixture, &exited_document(&fixture, code, false,),).unwrap(),
                     ProcessObservation::Exited {
                         exit_code: code,
+
                         oom_killed: false,
+
                         started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
                     },
                 );
@@ -1381,7 +1725,9 @@ mod container_creation {
                 observe_process(&fixture, &exited_document(&fixture, 137, true,),).unwrap(),
                 ProcessObservation::Exited {
                     exit_code: 137,
+
                     oom_killed: true,
+
                     started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
                 },
             );
@@ -1469,6 +1815,10 @@ mod container_creation {
             }
         }
 
+        // -------------------------------------------------------------
+        // Phase 6.4F.2C.1 — Continuous cgroup policy verification
+        // -------------------------------------------------------------
+
         #[test]
         fn rechecks_policy_during_process_observation() {
             let fixture = Fixture::new();
@@ -1479,14 +1829,49 @@ mod container_creation {
                 ("/HostConfig/Memory", json!(2147483648_u64)),
                 ("/HostConfig/NetworkMode", json!("host")),
                 ("/HostConfig/Mounts/0/ReadOnly", json!(false)),
+                ("/HostConfig/CgroupnsMode", json!("host")),
+                ("/HostConfig/CgroupParent", json!("/unrelated")),
+                ("/HostConfig/CgroupParent", json!("")),
+                ("/HostConfig/CgroupParent", json!(null)),
             ] {
+                // Policy must remain valid while
+                // the execution is running.
                 let mut document = running_document(&fixture);
+
+                *document.pointer_mut(path).unwrap() = value.clone();
+
+                assert!(
+                    observe_process(&fixture, &document,).is_err(),
+                    "Accepted modified running policy: {path}",
+                );
+
+                // Process exit does not permit the
+                // immutable policy to be weakened.
+                let mut document = exited_document(&fixture, 0, false);
 
                 *document.pointer_mut(path).unwrap() = value;
 
                 assert!(
                     observe_process(&fixture, &document,).is_err(),
-                    "Accepted modified policy: {path}",
+                    "Accepted modified exited policy: {path}",
+                );
+            }
+
+            // Verify that missing parent evidence is
+            // rejected in every supported process state.
+            for mut document in [
+                fixture.document(),
+                running_document(&fixture),
+                exited_document(&fixture, 0, false),
+            ] {
+                document["HostConfig"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("CgroupParent");
+
+                assert_eq!(
+                    observe_process(&fixture, &document,),
+                    Err(InspectionError::PolicyMismatch("HostConfig.CgroupParent")),
                 );
             }
         }

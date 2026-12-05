@@ -1,14 +1,14 @@
 //! M05 controlled Docker container creation.
 //!
-//! Creates an execution container without starting it.
-//! Only trusted infrastructure may invoke this module.
+//! Creates an unstarted sandbox from a validated
+//! execution specification and verified source binding.
 //!
-//! A successful creation response is not independent
-//! proof of actual container configuration or isolation.
+//! Phase 6.4F.2C.1 binds the container configuration
+//! to a deterministic attempt-specific cgroup parent.
 //!
-//! Production provisioning, exclusive ownership,
-//! durable creation records and watchdog recovery
-//! remain separate infrastructure responsibilities.
+//! Container creation is not authorization to launch.
+//! Independent inspection and lifecycle verification
+//! remain mandatory before execution.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -16,6 +16,10 @@ use std::fmt;
 use std::time::Instant;
 
 use sha2::{Digest, Sha256};
+
+use super::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver};
+
+use super::docker_engine::verify_engine;
 
 use super::docker_image::{ImageError, verify_image};
 
@@ -30,6 +34,8 @@ use super::sandbox_lifecycle::{LifecycleError, SandboxIdentity, SandboxLifecycle
 
 use super::sandbox_specification::{ApprovedEnvironment, SandboxSpecification};
 
+const NAME_DOMAIN: &[u8] = b"QuantDesk/M05/container/v1\0";
+
 pub const CONTAINER_PURPOSE: &str = "m05-execution-sandbox";
 
 pub const OUTPUT_TMPFS: &str =
@@ -40,7 +46,9 @@ pub const SCRATCH_TMPFS: &str =
 
 pub const SHM_SIZE_BYTES: u64 = 1_048_576;
 
-const NAME_DOMAIN: &[u8] = b"QuantDesk/M05/container/v1\0";
+// ---------------------------------------------------------------------
+// Container creation errors
+// ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CreationError {
@@ -48,6 +56,7 @@ pub enum CreationError {
     Source(SourceBindingError),
     Transport(TransportError),
     Lifecycle(LifecycleError),
+
     InvalidBinding,
     InvalidLifecycle,
     InvalidResponse,
@@ -74,7 +83,7 @@ impl fmt::Display for CreationError {
             }
 
             Self::InvalidBinding => {
-                formatter.write_str("Container source or environment binding is invalid.")
+                formatter.write_str("Container source, environment or cgroup binding is invalid.")
             }
 
             Self::InvalidLifecycle => {
@@ -118,11 +127,12 @@ impl From<LifecycleError> for CreationError {
 
 pub type CreationResult<T> = Result<T, CreationError>;
 
+// ---------------------------------------------------------------------
+// Deterministic container naming
+// ---------------------------------------------------------------------
+
 /// Derives a deterministic container name from
 /// the already fenced source volume identity.
-///
-/// The source volume name includes the engine,
-/// execution, attempt, worker and fence.
 ///
 /// Source or environment changes must not create
 /// another container name for the same identity.
@@ -130,24 +140,28 @@ pub fn expected_container_name(source: &SourceVolumePlan) -> String {
     let mut hasher = Sha256::new();
 
     hasher.update(NAME_DOMAIN);
+
     hasher.update(source.name().as_bytes());
 
     format!("quantdesk-m05-sandbox-{:x}", hasher.finalize())
 }
 
+// ---------------------------------------------------------------------
+// Immutable Docker creation plan
+// ---------------------------------------------------------------------
+
 /// Immutable Docker-specific creation configuration.
 ///
-/// This is a plan, not authorization to create or
-/// start an operating-system process.
-///
-/// The creation function independently verifies the
-/// approved image and prepared source before use.
+/// This plan includes the deterministic attempt
+/// cgroup binding. It does not establish exclusive
+/// kernel parent ownership or runtime membership.
 #[derive(Debug)]
 pub struct DockerContainerPlan {
     name: String,
     image_id: String,
     labels: BTreeMap<String, String>,
     arguments: Vec<String>,
+    cgroup_plan: AttemptCgroupPlan,
 }
 
 impl DockerContainerPlan {
@@ -160,6 +174,13 @@ impl DockerContainerPlan {
         }
 
         let source_plan = source.plan();
+
+        // Initial execution backend supports cgroupfs.
+        //
+        // The actual engine driver is independently
+        // checked before creation and startup.
+        let cgroup_plan = AttemptCgroupPlan::new(source_plan, CgroupDriver::CgroupFs)
+            .map_err(|_| CreationError::InvalidBinding)?;
 
         let name = expected_container_name(source_plan);
 
@@ -195,16 +216,20 @@ impl DockerContainerPlan {
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
 
-        let arguments = build_arguments(&name, specification, source, &labels);
+        let arguments = build_arguments(
+            &name,
+            specification,
+            source,
+            &labels,
+            cgroup_plan.docker_parent(),
+        );
 
         Ok(Self {
             name,
-
             image_id: specification.image_id().to_owned(),
-
             labels,
-
             arguments,
+            cgroup_plan,
         })
     }
 
@@ -220,22 +245,29 @@ impl DockerContainerPlan {
         &self.labels
     }
 
-    /// Read-only argument vector for the trusted
-    /// Docker transport and deterministic tests.
-    ///
-    /// Never interpret this as a shell command.
     pub fn arguments(&self) -> &[String] {
         &self.arguments
     }
+
+    /// Returns the immutable attempt cgroup plan.
+    pub fn cgroup_plan(&self) -> &AttemptCgroupPlan {
+        &self.cgroup_plan
+    }
 }
+
+// ---------------------------------------------------------------------
+// Fixed Docker command construction
+// ---------------------------------------------------------------------
 
 fn build_arguments(
     name: &str,
     specification: &SandboxSpecification,
     source: &PreparedSourceBinding,
     labels: &BTreeMap<String, String>,
+    cgroup_parent: &str,
 ) -> Vec<String> {
     let limits = specification.limits();
+
     let isolation = specification.isolation();
 
     let mut arguments: Vec<String> = [
@@ -264,6 +296,12 @@ fn build_arguments(
 
     push_option(&mut arguments, "--name", name);
 
+    // Mandatory deterministic attempt parent.
+    //
+    // This option is derived exclusively from the
+    // validated fenced source identity.
+    push_option(&mut arguments, "--cgroup-parent", cgroup_parent);
+
     push_option(
         &mut arguments,
         "--user",
@@ -276,8 +314,6 @@ fn build_arguments(
         specification.working_directory(),
     );
 
-    // Convert integer millicores to an exact decimal
-    // CPU value without floating-point conversion.
     let cpus = format!(
         "{}.{:03}",
         limits.cpu_millicores / 1000,
@@ -304,14 +340,17 @@ fn build_arguments(
 
     push_option(&mut arguments, "--shm-size", SHM_SIZE_BYTES.to_string());
 
+    // Exactly one authorized read-only source volume.
     push_option(&mut arguments, "--mount", source.mount_argument());
 
+    // Bounded writable execution filesystems.
     push_option(&mut arguments, "--tmpfs", OUTPUT_TMPFS);
 
     push_option(&mut arguments, "--tmpfs", SCRATCH_TMPFS);
 
     // The image defaults were separately verified.
     // Explicitly repeat the fixed QuantDesk values.
+    //
     // No user-provided or host environment is merged.
     for &(key, value) in specification.environment_variables() {
         push_option(&mut arguments, "--env", format!("{key}={value}"));
@@ -339,28 +378,32 @@ fn build_arguments(
 
 fn push_option(arguments: &mut Vec<String>, option: &str, value: impl Into<String>) {
     arguments.push(option.to_owned());
+
     arguments.push(value.into());
 }
 
-/// Inputs from trusted execution infrastructure.
-///
-/// The source plan and receipt must originate from
-/// the authorized preparation operation.
+// ---------------------------------------------------------------------
+// Trusted creation request and receipt
+// ---------------------------------------------------------------------
+
+/// Trusted inputs for one container allocation.
 pub struct CreationRequest<'a> {
     pub specification: &'a SandboxSpecification,
+
     pub approved_environment: &'a ApprovedEnvironment,
+
     pub expected_base_reference: &'a str,
+
     pub source_plan: SourceVolumePlan,
+
     pub staging_receipt: &'a TrustedStagingReceipt,
 }
 
-/// Successful Docker creation response.
+/// Evidence returned after Docker reports a
+/// successful container creation operation.
 ///
-/// The lifecycle deliberately remains Creating until
-/// an independent container inspection verifies the
-/// actual identity, configuration and unstarted state.
-///
-/// This response is not permission to start.
+/// This receipt does not authorize container startup.
+/// Independent inspection remains mandatory.
 #[derive(Debug)]
 pub struct ContainerCreationReceipt {
     identity: SandboxIdentity,
@@ -377,13 +420,19 @@ impl ContainerCreationReceipt {
     }
 }
 
-/// Creates one container without launching it.
+// ---------------------------------------------------------------------
+// Controlled unstarted container allocation
+// ---------------------------------------------------------------------
+
+/// Allocates an unstarted Docker container.
 ///
-/// Read-only preflight checks precede creation intent.
-/// After intent is recorded, any error or ambiguous
-/// response requires reconciliation.
+/// All image, source and engine checks occur before
+/// creation intent is recorded.
 ///
-/// No automatic retry, start or removal is performed.
+/// Any failure after creation intent is recorded
+/// requires reconciliation.
+///
+/// No automatic retry, startup or removal occurs.
 pub async fn create_unstarted(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
@@ -406,9 +455,23 @@ pub async fn create_unstarted(
 
     check_deadline(deadline)?;
 
-    // Reverify the approved image on the same
-    // configured engine as the prepared source.
-    verify_image(
+    // Independently verify the current engine and
+    // its cgroup driver before allocating resources.
+    let engine = verify_engine(transport, request.source_plan.engine_id(), deadline)
+        .await
+        .map_err(|_| CreationError::InvalidBinding)?;
+
+    // Systemd planning exists, but its native
+    // provisioning backend is not yet supported.
+    if engine.cgroup_driver() != "cgroupfs" {
+        return Err(CreationError::InvalidBinding);
+    }
+
+    check_deadline(deadline)?;
+
+    // Independently verify the approved immutable
+    // Python runtime image.
+    let image = verify_image(
         transport,
         request.source_plan.engine_id(),
         request.approved_environment,
@@ -417,6 +480,12 @@ pub async fn create_unstarted(
     )
     .await?;
 
+    if image.image_id() != specification.image_id() {
+        return Err(CreationError::InvalidBinding);
+    }
+
+    // Independently verify the prepared source
+    // volume and trusted staging receipt.
     let source = verify_prepared_source(
         transport,
         request.source_plan,
@@ -427,11 +496,16 @@ pub async fn create_unstarted(
 
     let plan = DockerContainerPlan::new(specification, &source)?;
 
+    // Ensure the immutable plan agrees with the
+    // independently observed engine configuration.
+    if plan.cgroup_plan().driver().as_str() != engine.cgroup_driver() {
+        return Err(CreationError::InvalidBinding);
+    }
+
     check_deadline(deadline)?;
 
-    // Record intent before the first mutating
-    // Docker operation. This is an in-memory record;
-    // future production code must persist it.
+    // Record creation intent before communicating
+    // the mutating operation to Docker.
     lifecycle.begin_create()?;
 
     let result = async {
@@ -449,25 +523,30 @@ pub async fn create_unstarted(
 
         check_deadline(deadline)?;
 
+        // The lifecycle remains Creating until
+        // independent container inspection succeeds.
         Ok(ContainerCreationReceipt { identity, plan })
     }
     .await;
 
     if result.is_err() {
-        // A failed CLI response cannot establish
-        // that daemon-side creation did not occur.
         let _ = lifecycle.mark_uncertain();
     }
 
     result
 }
 
+// ---------------------------------------------------------------------
+// Strict Docker creation response parsing
+// ---------------------------------------------------------------------
+
 fn parse_container_id(bytes: &[u8]) -> CreationResult<&str> {
     let output = std::str::from_utf8(bytes).map_err(|_| CreationError::InvalidResponse)?;
 
     // Accept a bare ID or exactly one line ending.
-    // Do not trim arbitrary whitespace or accept
-    // extra output lines.
+    //
+    // Never trim arbitrary whitespace or accept
+    // several lines of daemon output.
     let identity = output
         .strip_suffix("\r\n")
         .or_else(|| output.strip_suffix('\n'))
@@ -492,13 +571,17 @@ fn check_deadline(deadline: Instant) -> CreationResult<()> {
     }
 }
 
+// ---------------------------------------------------------------------
+// Container creation response regression tests
+// ---------------------------------------------------------------------
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn accepts_exact_container_identity() {
-        let identity = "a".repeat(64);
+        let identity = "0123456789abcdef".repeat(4);
 
         for output in [
             identity.clone(),
@@ -518,14 +601,16 @@ mod tests {
 
         for output in [
             String::new(),
-            "abc123".to_owned(),
+            "a".repeat(12),
+            "a".repeat(63),
+            "a".repeat(65),
             "A".repeat(64),
             "g".repeat(64),
-            format!("sha256:{identity}"),
             format!(" {identity}"),
             format!("{identity} "),
+            format!("{identity}\r"),
             format!("{identity}\n\n"),
-            format!("{identity}\nwarning"),
+            format!("warning\n{identity}"),
             format!("{identity}\n{identity}"),
         ] {
             assert_eq!(

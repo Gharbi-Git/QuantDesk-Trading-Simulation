@@ -1,7 +1,7 @@
 //! M05 independent Docker container policy inspection.
 //!
-//! Verifies an allocated, unstarted sandbox against
-//! its immutable creation plan and approved image.
+//! Verifies an allocated sandbox against its immutable
+//! creation plan, approved image and attempt cgroup.
 //!
 //! Docker metadata is not proof of effective Linux
 //! isolation. Runtime probes, durable ownership and
@@ -13,21 +13,33 @@ use std::fmt;
 use std::time::Instant;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+
 use serde_json::{Map, Number, Value, json};
 
 use super::docker_container::{
     ContainerCreationReceipt, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_SIZE_BYTES,
 };
+
+use super::docker_engine::verify_engine;
+
 use super::docker_image::{VerifiedImage, verify_image};
+
 use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt, verify_prepared_source};
+
 use super::docker_transport::{DockerTransport, MAX_DOCKER_STDOUT_BYTES};
+
 use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase};
+
 use super::sandbox_specification::{
     ApprovedEnvironment, PYTHON_EXECUTABLE, STANDARD_SCRIPT_LIMITS, SandboxSpecification,
     WORKSPACE_PATH,
 };
 
 const ZERO_TIMESTAMP: &str = "0001-01-01T00:00:00Z";
+
+// ---------------------------------------------------------------------
+// Inspection errors
+// ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InspectionError {
@@ -60,6 +72,10 @@ impl Error for InspectionError {}
 
 pub type InspectionResult<T> = Result<T, InspectionError>;
 
+// ---------------------------------------------------------------------
+// Trusted inspection inputs
+// ---------------------------------------------------------------------
+
 /// Trusted expectations for deterministic inspection.
 ///
 /// The live verifier constructs these values from
@@ -81,6 +97,10 @@ pub struct VerificationRequest<'a> {
     pub expected_base_reference: &'a str,
     pub staging_receipt: &'a TrustedStagingReceipt,
 }
+
+// ---------------------------------------------------------------------
+// Independent created-container verification
+// ---------------------------------------------------------------------
 
 /// Independently verifies the created container.
 ///
@@ -104,6 +124,7 @@ pub async fn verify_created(
 
     result
 }
+
 async fn verify_created_inner(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
@@ -118,6 +139,11 @@ async fn verify_created_inner(
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------
+// Independent verification before startup
+// ---------------------------------------------------------------------
+
 pub(super) async fn verify_unstarted_configuration(
     transport: &DockerTransport,
     lifecycle: &SandboxLifecycle,
@@ -145,6 +171,19 @@ pub(super) async fn verify_unstarted_configuration(
         .get("io.quantdesk.engine")
         .ok_or(InspectionError::InvalidBinding)?;
 
+    // Independently verify that the current Docker
+    // engine still uses the expected cgroup driver.
+    let engine = verify_engine(transport, engine_id, deadline)
+        .await
+        .map_err(|_| InspectionError::PolicyMismatch("CgroupDriver"))?;
+
+    require(
+        engine.cgroup_driver() == creation.plan().cgroup_plan().driver().as_str(),
+        "CgroupDriver",
+    )?;
+
+    check_deadline(deadline)?;
+
     // Reverify image and engine rather than trusting
     // the previous creation-time snapshot.
     let image = verify_image(
@@ -165,6 +204,8 @@ pub(super) async fn verify_unstarted_configuration(
         .await
         .map_err(|_| InspectionError::SourceVerificationFailed)?;
 
+    // Reconstruct the complete creation plan,
+    // including its deterministic cgroup parent.
     let expected_plan = DockerContainerPlan::new(specification, &source)
         .map_err(|_| InspectionError::InvalidBinding)?;
 
@@ -173,6 +214,7 @@ pub(super) async fn verify_unstarted_configuration(
             && expected_plan.image_id() == creation.plan().image_id()
             && expected_plan.labels() == creation.plan().labels()
             && expected_plan.arguments() == creation.plan().arguments()
+            && expected_plan.cgroup_plan() == creation.plan().cgroup_plan()
             && image.image_id() == expected_plan.image_id(),
     )?;
 
@@ -200,6 +242,10 @@ pub(super) async fn verify_unstarted_configuration(
     Ok(image)
 }
 
+// ---------------------------------------------------------------------
+// Pure container policy verification
+// ---------------------------------------------------------------------
+
 /// Pure validation of a single Docker inspection
 /// document. Does not communicate with Docker.
 pub fn verify_container_document(
@@ -209,14 +255,23 @@ pub fn verify_container_document(
     let document = parse_document(bytes)?;
 
     verify_identity(&document, &expected)?;
+
     verify_state(&document)?;
+
     verify_process(&document, &expected)?;
-    verify_host_configuration(&document)?;
+
+    verify_host_configuration(&document, expected.plan.cgroup_plan().docker_parent())?;
+
     verify_mounts(&document, &expected)?;
+
     verify_network(&document)?;
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------
+// Container identity verification
+// ---------------------------------------------------------------------
 
 fn verify_identity(document: &Value, expected: &InspectionExpectation<'_>) -> InspectionResult<()> {
     let plan = expected.plan;
@@ -246,6 +301,15 @@ fn verify_identity(document: &Value, expected: &InspectionExpectation<'_>) -> In
             .is_some_and(|value| value == &attempt.fence_generation().to_string()),
     )?;
 
+    // The cgroup plan must remain associated with
+    // the same fenced source volume identity.
+    require_binding(
+        plan.labels()
+            .get("io.quantdesk.source.volume")
+            .map(String::as_str)
+            == Some(plan.cgroup_plan().source_volume()),
+    )?;
+
     exact(document, "/Id", json!(runtime_id))?;
 
     exact(document, "/Name", json!(format!("/{}", plan.name())))?;
@@ -263,10 +327,17 @@ fn verify_identity(document: &Value, expected: &InspectionExpectation<'_>) -> In
     exact(document, "/Config/Labels", json!(labels))
 }
 
+// ---------------------------------------------------------------------
+// Never-started state verification
+// ---------------------------------------------------------------------
+
 fn verify_state(document: &Value) -> InspectionResult<()> {
     exact(document, "/State/Status", json!("created"))?;
+
     exact(document, "/State/Pid", json!(0))?;
+
     exact(document, "/State/ExitCode", json!(0))?;
+
     exact(document, "/RestartCount", json!(0))?;
 
     for path in [
@@ -287,6 +358,10 @@ fn verify_state(document: &Value) -> InspectionResult<()> {
 
     optional_empty(document, "/State/Health")
 }
+
+// ---------------------------------------------------------------------
+// Python process configuration verification
+// ---------------------------------------------------------------------
 
 fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> InspectionResult<()> {
     let entry_path = expected
@@ -363,7 +438,14 @@ fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> Ins
     require(actual_environment == expected_environment, "/Config/Env")
 }
 
-fn verify_host_configuration(document: &Value) -> InspectionResult<()> {
+// ---------------------------------------------------------------------
+// Docker host configuration verification
+// ---------------------------------------------------------------------
+
+fn verify_host_configuration(
+    document: &Value,
+    expected_cgroup_parent: &str,
+) -> InspectionResult<()> {
     let limits = STANDARD_SCRIPT_LIMITS;
 
     let expected = [
@@ -393,6 +475,13 @@ fn verify_host_configuration(document: &Value) -> InspectionResult<()> {
         exact(document, path, value)?;
     }
 
+    // Phase 6.4F.2C.1:
+    //
+    // Require the exact immutable attempt parent.
+    // Missing, null, empty or substituted parents
+    // are rejected.
+    verify_expected_cgroup_parent(document, expected_cgroup_parent)?;
+
     let security = document
         .pointer("/HostConfig/SecurityOpt")
         .and_then(Value::as_array)
@@ -409,12 +498,15 @@ fn verify_host_configuration(document: &Value) -> InspectionResult<()> {
 
     // Empty namespace modes retain private defaults.
     // Host or container-sharing modes are rejected.
+    //
+    // CgroupParent is intentionally excluded from
+    // this list because it is now mandatory and
+    // independently verified above.
     for path in [
         "/HostConfig/PidMode",
         "/HostConfig/UTSMode",
         "/HostConfig/UsernsMode",
         "/HostConfig/Cgroup",
-        "/HostConfig/CgroupParent",
         "/HostConfig/VolumeDriver",
     ] {
         optional_default(document, path, &json!(""))?;
@@ -475,6 +567,36 @@ fn verify_host_configuration(document: &Value) -> InspectionResult<()> {
     )
 }
 
+// ---------------------------------------------------------------------
+// Deterministic cgroup parent verification
+// ---------------------------------------------------------------------
+
+/// Independently validates the configured cgroup parent.
+///
+/// Operates on a document already validated by the
+/// bounded strict JSON parser.
+///
+/// A matching configured parent does not prove
+/// effective kernel membership, exclusive ownership
+/// or sandbox quiescence.
+fn verify_expected_cgroup_parent(document: &Value, expected_parent: &str) -> InspectionResult<()> {
+    require_binding(!expected_parent.is_empty())?;
+
+    let observed_parent = document
+        .pointer("/HostConfig/CgroupParent")
+        .and_then(Value::as_str)
+        .ok_or(InspectionError::PolicyMismatch("HostConfig.CgroupParent"))?;
+
+    require(
+        observed_parent == expected_parent,
+        "HostConfig.CgroupParent",
+    )
+}
+
+// ---------------------------------------------------------------------
+// Filesystem and mount verification
+// ---------------------------------------------------------------------
+
 fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> InspectionResult<()> {
     let volume_name = expected
         .plan
@@ -499,8 +621,11 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
     let mount = &mounts[0];
 
     exact(mount, "/Type", json!("volume"))?;
+
     exact(mount, "/Source", json!(volume_name))?;
+
     exact(mount, "/Target", json!(WORKSPACE_PATH))?;
+
     exact(mount, "/ReadOnly", json!(true))?;
 
     exact(mount, "/VolumeOptions/NoCopy", json!(true))?;
@@ -598,6 +723,10 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
     )
 }
 
+// ---------------------------------------------------------------------
+// Network isolation verification
+// ---------------------------------------------------------------------
+
 fn verify_network(document: &Value) -> InspectionResult<()> {
     let networks = document
         .pointer("/NetworkSettings/Networks")
@@ -613,6 +742,10 @@ fn verify_network(document: &Value) -> InspectionResult<()> {
 
     optional_empty(document, "/NetworkSettings/Ports")
 }
+
+// ---------------------------------------------------------------------
+// Environment and option validation
+// ---------------------------------------------------------------------
 
 fn environment_map(variables: &[String]) -> InspectionResult<BTreeMap<&str, &str>> {
     let mut result = BTreeMap::new();
@@ -645,6 +778,10 @@ fn option_set(options: &str) -> InspectionResult<BTreeSet<&str>> {
 
     Ok(result)
 }
+
+// ---------------------------------------------------------------------
+// Generic policy validation helpers
+// ---------------------------------------------------------------------
 
 fn require_paths(document: &Value, path: &'static str, required: &[&str]) -> InspectionResult<()> {
     let values = document
@@ -712,6 +849,10 @@ fn check_deadline(deadline: Instant) -> InspectionResult<()> {
         Err(InspectionError::DeadlineExceeded)
     }
 }
+
+// ---------------------------------------------------------------------
+// Strict bounded JSON parsing
+// ---------------------------------------------------------------------
 
 /// Strict JSON wrapper rejecting duplicate keys
 /// at every nesting level, including keys inside
@@ -862,10 +1003,15 @@ pub enum ProcessObservation {
     },
 }
 
-/// Independently validates container identity, policy and process state.
+/// Independently validates container identity,
+/// policy and process state.
 ///
-/// The same immutable configuration checks apply before,
-/// during and after the Python process executes.
+/// The same immutable configuration checks apply
+/// before, during and after the Python process
+/// executes.
+///
+/// The attempt cgroup parent is verified on every
+/// observation.
 pub fn verify_container_observation(
     bytes: &[u8],
     expected: InspectionExpectation<'_>,
@@ -873,9 +1019,13 @@ pub fn verify_container_observation(
     let document = parse_document(bytes)?;
 
     verify_identity(&document, &expected)?;
+
     verify_process(&document, &expected)?;
-    verify_host_configuration(&document)?;
+
+    verify_host_configuration(&document, expected.plan.cgroup_plan().docker_parent())?;
+
     verify_mounts(&document, &expected)?;
+
     verify_network(&document)?;
 
     let status = document
@@ -890,6 +1040,7 @@ pub fn verify_container_observation(
     }
 
     exact(&document, "/RestartCount", json!(0))?;
+
     exact(&document, "/State/Error", json!(""))?;
 
     for path in ["/State/Paused", "/State/Restarting", "/State/Dead"] {
@@ -908,6 +1059,7 @@ pub fn verify_container_observation(
     match status {
         "running" => {
             exact(&document, "/State/Running", json!(true))?;
+
             exact(&document, "/State/ExitCode", json!(0))?;
 
             exact(&document, "/State/FinishedAt", json!(ZERO_TIMESTAMP))?;
@@ -928,6 +1080,7 @@ pub fn verify_container_observation(
 
         "exited" => {
             exact(&document, "/State/Running", json!(false))?;
+
             exact(&document, "/State/Pid", json!(0))?;
 
             observed_timestamp(&document, "/State/FinishedAt")?;
@@ -948,6 +1101,10 @@ pub fn verify_container_observation(
         _ => Err(InspectionError::PolicyMismatch("/State/Status")),
     }
 }
+
+// ---------------------------------------------------------------------
+// Timestamp validation
+// ---------------------------------------------------------------------
 
 fn observed_timestamp(document: &Value, path: &'static str) -> InspectionResult<String> {
     let value = document
@@ -1014,4 +1171,166 @@ fn valid_utc_timestamp(value: &str) -> bool {
     };
 
     year > 0 && (1..=max_day).contains(&day) && hour <= 23 && minute <= 59 && second <= 59
+}
+
+// ---------------------------------------------------------------------
+// Phase 6.4F.2C.1 — Cgroup parent regression tests
+// ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod cgroup_parent_tests {
+    use super::*;
+
+    const PARENT: &str =
+        "/quantdesk/m05/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn verify_parent_document(bytes: &[u8], expected_parent: &str) -> InspectionResult<()> {
+        let document = parse_document(bytes)?;
+
+        verify_expected_cgroup_parent(&document, expected_parent)
+    }
+
+    #[test]
+    fn accepts_exact_parent_configuration() {
+        let document = json!({
+            "HostConfig": {
+                "CgroupParent": PARENT
+            }
+        });
+
+        let bytes = serde_json::to_vec(&document).unwrap();
+
+        assert_eq!(verify_parent_document(&bytes, PARENT,), Ok(()),);
+    }
+
+    #[test]
+    fn rejects_parent_substitution() {
+        let wrong_child = format!("{PARENT}/child");
+
+        let trailing_slash = format!("{PARENT}/");
+
+        for incorrect in [
+            "",
+            "/",
+            "/docker",
+            "/quantdesk/m05/other",
+            wrong_child.as_str(),
+            trailing_slash.as_str(),
+        ] {
+            let document = json!({
+                "HostConfig": {
+                    "CgroupParent": incorrect
+                }
+            });
+
+            let bytes = serde_json::to_vec(&document).unwrap();
+
+            assert_eq!(
+                verify_parent_document(&bytes, PARENT,),
+                Err(InspectionError::PolicyMismatch("HostConfig.CgroupParent")),
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_missing_and_invalid_parent_properties() {
+        for document in [
+            json!({}),
+            json!({
+                "HostConfig": {}
+            }),
+            json!({
+                "HostConfig": {
+                    "CgroupParent": null
+                }
+            }),
+            json!({
+                "HostConfig": {
+                    "CgroupParent": 123
+                }
+            }),
+            json!({
+                "HostConfig": {
+                    "CgroupParent": [PARENT]
+                }
+            }),
+            json!({
+                "HostConfig": {
+                    "CgroupParent": true
+                }
+            }),
+            json!({
+                "HostConfig": {
+                    "CgroupParent": {}
+                }
+            }),
+        ] {
+            let bytes = serde_json::to_vec(&document).unwrap();
+
+            assert_eq!(
+                verify_parent_document(&bytes, PARENT,),
+                Err(InspectionError::PolicyMismatch("HostConfig.CgroupParent")),
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_parent_document() {
+        assert_eq!(
+            verify_parent_document(b"{invalid", PARENT,),
+            Err(InspectionError::InvalidResponse),
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_parent_properties() {
+        let document = format!(
+            r#"{{
+                "HostConfig": {{
+                    "CgroupParent": "/unrelated",
+                    "CgroupParent": "{PARENT}"
+                }}
+            }}"#
+        );
+
+        assert_eq!(
+            verify_parent_document(document.as_bytes(), PARENT,),
+            Err(InspectionError::InvalidResponse),
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_host_configuration() {
+        let document = format!(
+            r#"{{
+                "HostConfig": {{
+                    "CgroupParent": "/unrelated"
+                }},
+                "HostConfig": {{
+                    "CgroupParent": "{PARENT}"
+                }}
+            }}"#
+        );
+
+        assert_eq!(
+            verify_parent_document(document.as_bytes(), PARENT,),
+            Err(InspectionError::InvalidResponse),
+        );
+    }
+
+    #[test]
+    fn rejects_empty_expected_parent() {
+        let document = json!({
+            "HostConfig": {
+                "CgroupParent": ""
+            }
+        });
+
+        let bytes = serde_json::to_vec(&document).unwrap();
+
+        assert_eq!(
+            verify_parent_document(&bytes, "",),
+            Err(InspectionError::InvalidBinding),
+        );
+    }
 }

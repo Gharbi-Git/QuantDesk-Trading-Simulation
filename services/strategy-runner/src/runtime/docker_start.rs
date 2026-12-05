@@ -213,9 +213,13 @@ async fn start_reference_inner(
     loop {
         check_deadline(deadline)?;
 
-        verify_engine(transport, engine_id, deadline)
+        let engine = verify_engine(transport, engine_id, deadline)
             .await
             .map_err(|_| StartError::EngineVerificationFailed)?;
+
+        if engine.cgroup_driver() != creation.plan().cgroup_plan().driver().as_str() {
+            return Err(StartError::EngineVerificationFailed);
+        }
 
         let output = transport
             .inspect_created_container(creation, deadline)
