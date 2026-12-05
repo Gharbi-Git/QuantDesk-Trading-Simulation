@@ -3,6 +3,7 @@
 //! Runtime components do not independently authorize
 //! users, projects or financial operations.
 
+pub mod attempt_cgroup;
 pub mod cgroup_events;
 pub mod cgroup_observer;
 pub mod docker_container;
@@ -12,6 +13,7 @@ pub mod docker_inspection;
 pub mod docker_source;
 pub mod docker_start;
 pub mod docker_transport;
+pub mod reference_gate;
 pub mod sandbox_lifecycle;
 pub mod sandbox_runtime;
 pub mod sandbox_specification;
@@ -22,10 +24,11 @@ pub mod validated_workspace;
 pub mod workspace_manifest;
 pub mod workspace_paths;
 
-pub mod attempt_cgroup;
 #[cfg(target_os = "linux")]
 pub mod owned_reference_attempt;
+
 #[cfg(target_os = "linux")]
 pub mod reference_binding;
+
 #[cfg(target_os = "linux")]
 pub mod workspace_materialization;
