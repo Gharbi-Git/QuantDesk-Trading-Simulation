@@ -1,8 +1,9 @@
 //! M05 — Owned native reference execution attempt.
 //!
 //! Binds the lifecycle, deterministic cgroup plan,
-//! exclusively provisioned parent and Docker creation
-//! receipt to one trusted execution owner.
+//! exclusively provisioned parent, Docker creation
+//! receipt and independently verified runtime membership
+//! to one trusted execution owner.
 //!
 //! Requires an administrator-provisioned Linux host
 //! with exclusive infrastructure control of the
@@ -10,7 +11,7 @@
 //!
 //! An empty parent after process exit is necessary
 //! evidence for quiescence, but does not independently
-//! establish runtime placement or closed admission.
+//! establish continuous placement or closed admission.
 //!
 //! This module therefore does not authorize removal.
 
@@ -35,7 +36,9 @@ use super::docker_inspection::{InspectionError, VerificationRequest, verify_crea
 
 use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt};
 
-use super::docker_start::{ReferenceExit, StartError, start_reference_cancellable};
+use super::docker_start::{ReferenceExit, StartError};
+
+use super::reference_binding::{RuntimeBinding, RuntimeBindingError, execute_bound_reference};
 
 use super::docker_transport::DockerTransport;
 
@@ -70,6 +73,8 @@ pub enum OwnedAttemptError {
     Inspection(InspectionError),
 
     Startup(StartError),
+
+    RuntimeBinding(RuntimeBindingError),
 }
 
 impl fmt::Display for OwnedAttemptError {
@@ -107,6 +112,12 @@ impl From<InspectionError> for OwnedAttemptError {
 impl From<StartError> for OwnedAttemptError {
     fn from(error: StartError) -> Self {
         Self::Startup(error)
+    }
+}
+
+impl From<RuntimeBindingError> for OwnedAttemptError {
+    fn from(error: RuntimeBindingError) -> Self {
+        Self::RuntimeBinding(error)
     }
 }
 
@@ -178,6 +189,8 @@ pub struct ReferenceRunRequest<'a> {
 ///
 /// - The worker and Docker engine operate on the
 ///   same trusted Linux host.
+/// - The worker has the appropriate trusted host
+///   PID and cgroup namespace visibility.
 /// - The administrator has configured the writable
 ///   QuantDesk cgroup subtree.
 /// - All Docker and cgroup mutations are exclusively
@@ -195,6 +208,8 @@ pub struct OwnedReferenceAttempt {
     parent: Option<AttemptParent>,
 
     creation: Option<ContainerCreationReceipt>,
+
+    runtime_binding: Option<RuntimeBinding>,
 
     preparation_requested: bool,
 
@@ -229,6 +244,7 @@ impl OwnedReferenceAttempt {
             cgroup_plan,
             parent: None,
             creation: None,
+            runtime_binding: None,
             preparation_requested: false,
             launch_requested: false,
         })
@@ -242,12 +258,23 @@ impl OwnedReferenceAttempt {
         &self.lifecycle
     }
 
+    /// Returns the immutable attempt cgroup plan.
     pub fn cgroup_plan(&self) -> &AttemptCgroupPlan {
         &self.cgroup_plan
     }
 
+    /// Returns the retained Docker creation receipt.
     pub fn creation(&self) -> Option<&ContainerCreationReceipt> {
         self.creation.as_ref()
+    }
+
+    /// Returns independently verified runtime
+    /// membership evidence, when available.
+    ///
+    /// This evidence does not independently
+    /// authorize quiescence or resource removal.
+    pub fn runtime_binding(&self) -> Option<&RuntimeBinding> {
+        self.runtime_binding.as_ref()
     }
 
     // -----------------------------------------------------------------
@@ -371,9 +398,13 @@ impl OwnedReferenceAttempt {
             &mut self.lifecycle,
             VerificationRequest {
                 creation,
+
                 specification,
+
                 approved_environment,
+
                 expected_base_reference,
+
                 staging_receipt,
             },
             deadline,
@@ -397,13 +428,17 @@ impl OwnedReferenceAttempt {
     // Controlled reference execution
     // -----------------------------------------------------------------
 
-    /// Starts the existing approved reference script.
+    /// Starts the existing approved reference script
+    /// and independently verifies native membership.
     ///
     /// No arbitrary researcher source is enabled.
     ///
     /// The existing reference-only restriction and
     /// cooperative cancellation implementation remain
     /// authoritative.
+    ///
+    /// A process that exits before native membership
+    /// has been established requires reconciliation.
     pub async fn execute_reference(
         &mut self,
         transport: &DockerTransport,
@@ -440,7 +475,18 @@ impl OwnedReferenceAttempt {
             .as_ref()
             .ok_or(OwnedAttemptError::CreationUnavailable)?;
 
-        if creation.plan().cgroup_plan() != &self.cgroup_plan {
+        let parent = self
+            .parent
+            .as_ref()
+            .ok_or(OwnedAttemptError::ParentUnavailable)?;
+
+        // Ensure the original native parent,
+        // immutable creation plan and execution
+        // attempt remain associated.
+        if creation.plan().cgroup_plan() != &self.cgroup_plan
+            || creation.identity().attempt() != self.lifecycle.attempt()
+            || parent.path() != self.cgroup_plan.kernel_parent()
+        {
             let _ = self.lifecycle.mark_uncertain();
 
             return Err(OwnedAttemptError::InvalidBinding);
@@ -450,22 +496,60 @@ impl OwnedReferenceAttempt {
         // invocation of the launch operation.
         self.launch_requested = true;
 
-        let result = start_reference_cancellable(
+        // Execute the approved reference script while
+        // independently observing native process
+        // membership in the original parent hierarchy.
+        let result = execute_bound_reference(
             transport,
             &mut self.lifecycle,
             VerificationRequest {
                 creation,
+
                 specification: request.specification,
+
                 approved_environment: request.approved_environment,
+
                 expected_base_reference: request.expected_base_reference,
+
                 staging_receipt: request.staging_receipt,
             },
+            parent,
             cancellation,
             deadline,
         )
-        .await?;
+        .await;
 
-        // The existing start implementation must
+        let (exit, binding) = match result {
+            Ok(result) => result,
+
+            Err(error) => {
+                // Once launch intent exists, failed
+                // runtime binding must not be treated
+                // as a successfully finalized attempt.
+                //
+                // Pre-launch cancellation does not
+                // establish that execution occurred.
+                if self.lifecycle.launch_requested() {
+                    let _ = self.lifecycle.mark_uncertain();
+                }
+
+                return Err(OwnedAttemptError::RuntimeBinding(error));
+            }
+        };
+
+        // Defensively verify that the returned runtime
+        // evidence belongs to this exact creation
+        // receipt and original attempt hierarchy.
+        if !binding.matches(creation) {
+            let _ = self.lifecycle.mark_uncertain();
+
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        // Retain verified membership evidence.
+        self.runtime_binding = Some(binding);
+
+        // The existing startup implementation must
         // establish process exit before returning
         // a successful ReferenceExit.
         if self.lifecycle.phase() != SandboxPhase::ProcessExited {
@@ -474,7 +558,7 @@ impl OwnedReferenceAttempt {
             return Err(OwnedAttemptError::InvalidLifecycle);
         }
 
-        Ok(result)
+        Ok(exit)
     }
 
     // -----------------------------------------------------------------
@@ -482,7 +566,8 @@ impl OwnedReferenceAttempt {
     // -----------------------------------------------------------------
 
     /// Observes the original attempt parent only
-    /// after verified process exit.
+    /// after verified process exit and independently
+    /// established runtime membership.
     ///
     /// A populated parent is not automatically an
     /// infrastructure failure: descendants may
@@ -490,6 +575,9 @@ impl OwnedReferenceAttempt {
     ///
     /// Missing, replaced, frozen or unreadable
     /// parents require reconciliation.
+    ///
+    /// Missing runtime membership evidence also
+    /// requires reconciliation.
     ///
     /// Empty is deliberately not converted into
     /// QuiescenceEvidence at this checkpoint.
@@ -521,18 +609,35 @@ impl OwnedReferenceAttempt {
             .as_ref()
             .ok_or(OwnedAttemptError::CreationUnavailable)?;
 
+        // A terminal parent observation is only
+        // accepted when the running process was
+        // previously bound to the original attempt.
+        let binding = self
+            .runtime_binding
+            .as_ref()
+            .ok_or(OwnedAttemptError::RuntimeBinding(
+                RuntimeBindingError::MissingRunningObservation,
+            ))?;
+
+        // Independently verify all retained bindings.
         if creation.identity().attempt() != self.lifecycle.attempt()
             || creation.plan().cgroup_plan() != &self.cgroup_plan
+            || !binding.matches(creation)
+            || binding.parent() != self.cgroup_plan.kernel_parent()
         {
             return Err(OwnedAttemptError::InvalidBinding);
         }
 
+        // Read current kernel evidence from the
+        // original pinned parent, not a replacement.
         let events = self.observe_original_parent()?;
 
         let population = classify_parent(events)?;
 
         check_deadline(deadline)?;
 
+        // This result does not transition the
+        // sandbox lifecycle to Quiescent.
         Ok(population)
     }
 

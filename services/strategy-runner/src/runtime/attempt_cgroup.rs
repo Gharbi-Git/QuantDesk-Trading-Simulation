@@ -193,6 +193,37 @@ fn valid_container_id(value: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+pub const MAX_MEMBERSHIP_BYTES: usize = 4096;
+
+/// Parses the unified cgroup v2 membership document.
+///
+/// Expected format:
+/// 0::/authorized/cgroup/path\n
+///
+/// Does not establish the process identity or origin
+/// of the supplied document.
+pub fn parse_unified_membership(bytes: &[u8]) -> PlanResult<CgroupPath> {
+    if bytes.is_empty() || bytes.len() > MAX_MEMBERSHIP_BYTES {
+        return Err(CgroupPlanError::InvalidMembershipDocument);
+    }
+
+    let document =
+        std::str::from_utf8(bytes).map_err(|_| CgroupPlanError::InvalidMembershipDocument)?;
+
+    let record = document
+        .strip_suffix('\n')
+        .ok_or(CgroupPlanError::InvalidMembershipDocument)?;
+
+    let path = record
+        .strip_prefix("0::")
+        .ok_or(CgroupPlanError::InvalidMembershipDocument)?;
+
+    if path.contains('\n') || path.contains('\r') {
+        return Err(CgroupPlanError::InvalidMembershipDocument);
+    }
+
+    Ok(CgroupPath::new(path)?)
+}
 
 #[cfg(test)]
 mod tests {
@@ -340,38 +371,6 @@ mod tests {
     // ---------------------------------------------------------------------
     // Phase 6.4F.2B.3 — Unified process membership
     // ---------------------------------------------------------------------
-
-    pub const MAX_MEMBERSHIP_BYTES: usize = 4096;
-
-    /// Parses the unified cgroup v2 membership document.
-    ///
-    /// Expected format:
-    /// 0::/authorized/cgroup/path\n
-    ///
-    /// Does not establish the process identity or origin
-    /// of the supplied document.
-    pub fn parse_unified_membership(bytes: &[u8]) -> PlanResult<CgroupPath> {
-        if bytes.is_empty() || bytes.len() > MAX_MEMBERSHIP_BYTES {
-            return Err(CgroupPlanError::InvalidMembershipDocument);
-        }
-
-        let document =
-            std::str::from_utf8(bytes).map_err(|_| CgroupPlanError::InvalidMembershipDocument)?;
-
-        let record = document
-            .strip_suffix('\n')
-            .ok_or(CgroupPlanError::InvalidMembershipDocument)?;
-
-        let path = record
-            .strip_prefix("0::")
-            .ok_or(CgroupPlanError::InvalidMembershipDocument)?;
-
-        if path.contains('\n') || path.contains('\r') {
-            return Err(CgroupPlanError::InvalidMembershipDocument);
-        }
-
-        Ok(CgroupPath::new(path)?)
-    }
 
     #[cfg(test)]
     mod membership_tests {
