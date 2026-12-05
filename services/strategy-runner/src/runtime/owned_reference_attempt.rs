@@ -1,0 +1,631 @@
+//! M05 — Owned native reference execution attempt.
+//!
+//! Binds the lifecycle, deterministic cgroup plan,
+//! exclusively provisioned parent and Docker creation
+//! receipt to one trusted execution owner.
+//!
+//! Requires an administrator-provisioned Linux host
+//! with exclusive infrastructure control of the
+//! QuantDesk cgroup subtree and Docker engine.
+//!
+//! An empty parent after process exit is necessary
+//! evidence for quiescence, but does not independently
+//! establish runtime placement or closed admission.
+//!
+//! This module therefore does not authorize removal.
+
+use std::error::Error;
+use std::fmt;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+
+use super::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver, CgroupPlanError};
+
+use super::cgroup_events::CgroupEvents;
+
+use super::cgroup_observer::{AttemptParent, ParentError};
+
+use super::docker_container::{
+    ContainerCreationReceipt, CreationError, CreationRequest, create_unstarted,
+};
+
+use super::docker_engine::verify_engine;
+
+use super::docker_inspection::{InspectionError, VerificationRequest, verify_created};
+
+use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt};
+
+use super::docker_start::{ReferenceExit, StartError, start_reference_cancellable};
+
+use super::docker_transport::DockerTransport;
+
+use super::sandbox_lifecycle::{SandboxLifecycle, SandboxPhase};
+
+use super::sandbox_specification::{ApprovedEnvironment, SandboxSpecification};
+
+// ---------------------------------------------------------------------
+// Owned execution errors
+// ---------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum OwnedAttemptError {
+    InvalidLifecycle,
+    InvalidBinding,
+    AlreadyPrepared,
+    AlreadyLaunched,
+    ParentUnavailable,
+    CreationUnavailable,
+    ParentPopulated,
+    ParentFrozen,
+    EngineVerificationFailed,
+    UnsupportedDriver,
+    DeadlineExceeded,
+
+    Planning(CgroupPlanError),
+
+    Parent(ParentError),
+
+    Creation(CreationError),
+
+    Inspection(InspectionError),
+
+    Startup(StartError),
+}
+
+impl fmt::Display for OwnedAttemptError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Owned reference attempt failed: {self:?}")
+    }
+}
+
+impl Error for OwnedAttemptError {}
+
+impl From<CgroupPlanError> for OwnedAttemptError {
+    fn from(error: CgroupPlanError) -> Self {
+        Self::Planning(error)
+    }
+}
+
+impl From<ParentError> for OwnedAttemptError {
+    fn from(error: ParentError) -> Self {
+        Self::Parent(error)
+    }
+}
+
+impl From<CreationError> for OwnedAttemptError {
+    fn from(error: CreationError) -> Self {
+        Self::Creation(error)
+    }
+}
+
+impl From<InspectionError> for OwnedAttemptError {
+    fn from(error: InspectionError) -> Self {
+        Self::Inspection(error)
+    }
+}
+
+impl From<StartError> for OwnedAttemptError {
+    fn from(error: StartError) -> Self {
+        Self::Startup(error)
+    }
+}
+
+pub type OwnedAttemptResult<T> = Result<T, OwnedAttemptError>;
+
+// ---------------------------------------------------------------------
+// Parent observation classification
+// ---------------------------------------------------------------------
+
+/// Native parent population status.
+///
+/// Empty is not equivalent to authorization to
+/// remove the execution container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentPopulation {
+    Populated,
+    Empty,
+}
+
+fn classify_parent(events: CgroupEvents) -> OwnedAttemptResult<ParentPopulation> {
+    if events.frozen() {
+        return Err(OwnedAttemptError::ParentFrozen);
+    }
+
+    if events.populated() {
+        Ok(ParentPopulation::Populated)
+    } else {
+        Ok(ParentPopulation::Empty)
+    }
+}
+
+fn require_empty_parent(events: CgroupEvents) -> OwnedAttemptResult<()> {
+    match classify_parent(events)? {
+        ParentPopulation::Empty => Ok(()),
+
+        ParentPopulation::Populated => Err(OwnedAttemptError::ParentPopulated),
+    }
+}
+
+fn check_deadline(deadline: Instant) -> OwnedAttemptResult<()> {
+    if Instant::now() >= deadline {
+        Err(OwnedAttemptError::DeadlineExceeded)
+    } else {
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------
+// Trusted reference execution inputs
+// ---------------------------------------------------------------------
+
+pub struct ReferenceRunRequest<'a> {
+    pub specification: &'a SandboxSpecification,
+
+    pub approved_environment: &'a ApprovedEnvironment,
+
+    pub expected_base_reference: &'a str,
+
+    pub staging_receipt: &'a TrustedStagingReceipt,
+}
+
+// ---------------------------------------------------------------------
+// Owned reference execution attempt
+// ---------------------------------------------------------------------
+
+/// Owns the native resources for exactly one attempt.
+///
+/// Preconditions:
+///
+/// - The worker and Docker engine operate on the
+///   same trusted Linux host.
+/// - The administrator has configured the writable
+///   QuantDesk cgroup subtree.
+/// - All Docker and cgroup mutations are exclusively
+///   controlled by trusted infrastructure.
+/// - Researcher code has no infrastructure authority.
+///
+/// This object never removes resources implicitly
+/// when dropped. Uncertain allocations must be
+/// preserved for later reconciliation.
+pub struct OwnedReferenceAttempt {
+    lifecycle: SandboxLifecycle,
+
+    cgroup_plan: AttemptCgroupPlan,
+
+    parent: Option<AttemptParent>,
+
+    creation: Option<ContainerCreationReceipt>,
+
+    preparation_requested: bool,
+
+    launch_requested: bool,
+}
+
+impl OwnedReferenceAttempt {
+    /// Consumes an unused execution reservation.
+    ///
+    /// No filesystem or Docker operations occur
+    /// during construction.
+    pub fn new(
+        lifecycle: SandboxLifecycle,
+        source_plan: &SourceVolumePlan,
+    ) -> OwnedAttemptResult<Self> {
+        if lifecycle.phase() != SandboxPhase::Reserved
+            || lifecycle.stop_reason().is_some()
+            || lifecycle.launch_requested()
+            || lifecycle.launch_observed()
+        {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        if lifecycle.attempt() != source_plan.attempt() {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        let cgroup_plan = AttemptCgroupPlan::new(source_plan, CgroupDriver::CgroupFs)?;
+
+        Ok(Self {
+            lifecycle,
+            cgroup_plan,
+            parent: None,
+            creation: None,
+            preparation_requested: false,
+            launch_requested: false,
+        })
+    }
+
+    /// Read-only access to lifecycle state.
+    ///
+    /// External callers cannot directly transition
+    /// the lifecycle owned by this object.
+    pub fn lifecycle(&self) -> &SandboxLifecycle {
+        &self.lifecycle
+    }
+
+    pub fn cgroup_plan(&self) -> &AttemptCgroupPlan {
+        &self.cgroup_plan
+    }
+
+    pub fn creation(&self) -> Option<&ContainerCreationReceipt> {
+        self.creation.as_ref()
+    }
+
+    // -----------------------------------------------------------------
+    // Native preparation and Docker creation
+    // -----------------------------------------------------------------
+
+    /// Provisions the original parent before
+    /// allocating the execution container.
+    ///
+    /// Once preparation intent has been recorded,
+    /// this object never automatically retries.
+    pub async fn prepare(
+        &mut self,
+        transport: &DockerTransport,
+        request: CreationRequest<'_>,
+        owner_uid: u32,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<()> {
+        if self.preparation_requested {
+            return Err(OwnedAttemptError::AlreadyPrepared);
+        }
+
+        if self.lifecycle.phase() != SandboxPhase::Reserved
+            || self.lifecycle.stop_reason().is_some()
+        {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        if self.lifecycle.attempt() != request.specification.attempt()
+            || !request
+                .source_plan
+                .matches_specification(request.specification)
+            || !self.cgroup_plan.matches_source(&request.source_plan)
+            || request.approved_environment.identity() != request.specification.environment()
+            || request.approved_environment.image_id() != request.specification.image_id()
+        {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        check_deadline(deadline)?;
+
+        // Verify the expected Docker engine and
+        // driver before mutating native resources.
+        let engine = verify_engine(transport, request.source_plan.engine_id(), deadline)
+            .await
+            .map_err(|_| OwnedAttemptError::EngineVerificationFailed)?;
+
+        if engine.cgroup_driver() != self.cgroup_plan.driver().as_str() {
+            return Err(OwnedAttemptError::UnsupportedDriver);
+        }
+
+        check_deadline(deadline)?;
+
+        // From here onward, preparation may leave
+        // native resources requiring reconciliation.
+        self.preparation_requested = true;
+
+        let result = self
+            .prepare_inner(transport, request, owner_uid, deadline)
+            .await;
+
+        if result.is_err() {
+            let _ = self.lifecycle.mark_uncertain();
+        }
+
+        result
+    }
+
+    async fn prepare_inner(
+        &mut self,
+        transport: &DockerTransport,
+        request: CreationRequest<'_>,
+        owner_uid: u32,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<()> {
+        let specification = request.specification;
+
+        let approved_environment = request.approved_environment;
+
+        let expected_base_reference = request.expected_base_reference;
+
+        let staging_receipt = request.staging_receipt;
+
+        check_deadline(deadline)?;
+
+        // Exclusively allocate and pin the native
+        // parent before any container is created.
+        let parent = AttemptParent::provision(&self.cgroup_plan, owner_uid)?;
+
+        self.parent = Some(parent);
+
+        self.require_original_empty_parent()?;
+
+        check_deadline(deadline)?;
+
+        // The existing Docker creation implementation
+        // independently verifies the approved image,
+        // prepared source and engine configuration.
+        let creation = create_unstarted(transport, &mut self.lifecycle, request, deadline).await?;
+
+        // Retain the creation receipt immediately.
+        // Any subsequent verification failure must
+        // preserve the exact allocated identity.
+        self.creation = Some(creation);
+
+        let creation = self
+            .creation
+            .as_ref()
+            .ok_or(OwnedAttemptError::CreationUnavailable)?;
+
+        if creation.plan().cgroup_plan() != &self.cgroup_plan
+            || creation.identity().attempt() != self.lifecycle.attempt()
+        {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        // Independently verify the complete
+        // unstarted Docker container configuration.
+        verify_created(
+            transport,
+            &mut self.lifecycle,
+            VerificationRequest {
+                creation,
+                specification,
+                approved_environment,
+                expected_base_reference,
+                staging_receipt,
+            },
+            deadline,
+        )
+        .await?;
+
+        if self.lifecycle.phase() != SandboxPhase::Created {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        // Container creation alone must not populate
+        // the original attempt hierarchy.
+        self.require_original_empty_parent()?;
+
+        check_deadline(deadline)?;
+
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // Controlled reference execution
+    // -----------------------------------------------------------------
+
+    /// Starts the existing approved reference script.
+    ///
+    /// No arbitrary researcher source is enabled.
+    ///
+    /// The existing reference-only restriction and
+    /// cooperative cancellation implementation remain
+    /// authoritative.
+    pub async fn execute_reference(
+        &mut self,
+        transport: &DockerTransport,
+        request: ReferenceRunRequest<'_>,
+        cancellation: &AtomicBool,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<ReferenceExit> {
+        if self.launch_requested {
+            return Err(OwnedAttemptError::AlreadyLaunched);
+        }
+
+        if self.lifecycle.phase() != SandboxPhase::Created {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        if self.lifecycle.attempt() != request.specification.attempt() {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        check_deadline(deadline)?;
+
+        // Verify that the original pinned hierarchy
+        // still exists and remains empty.
+        if let Err(error) = self.require_original_empty_parent() {
+            let _ = self.lifecycle.mark_uncertain();
+
+            return Err(error);
+        }
+
+        check_deadline(deadline)?;
+
+        let creation = self
+            .creation
+            .as_ref()
+            .ok_or(OwnedAttemptError::CreationUnavailable)?;
+
+        if creation.plan().cgroup_plan() != &self.cgroup_plan {
+            let _ = self.lifecycle.mark_uncertain();
+
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        // The execution owner permits only one
+        // invocation of the launch operation.
+        self.launch_requested = true;
+
+        let result = start_reference_cancellable(
+            transport,
+            &mut self.lifecycle,
+            VerificationRequest {
+                creation,
+                specification: request.specification,
+                approved_environment: request.approved_environment,
+                expected_base_reference: request.expected_base_reference,
+                staging_receipt: request.staging_receipt,
+            },
+            cancellation,
+            deadline,
+        )
+        .await?;
+
+        // The existing start implementation must
+        // establish process exit before returning
+        // a successful ReferenceExit.
+        if self.lifecycle.phase() != SandboxPhase::ProcessExited {
+            let _ = self.lifecycle.mark_uncertain();
+
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        Ok(result)
+    }
+
+    // -----------------------------------------------------------------
+    // Independent terminal parent observation
+    // -----------------------------------------------------------------
+
+    /// Observes the original attempt parent only
+    /// after verified process exit.
+    ///
+    /// A populated parent is not automatically an
+    /// infrastructure failure: descendants may
+    /// still be terminating.
+    ///
+    /// Missing, replaced, frozen or unreadable
+    /// parents require reconciliation.
+    ///
+    /// Empty is deliberately not converted into
+    /// QuiescenceEvidence at this checkpoint.
+    pub fn observe_terminal_parent(
+        &mut self,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<ParentPopulation> {
+        if self.lifecycle.phase() != SandboxPhase::ProcessExited {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        let result = self.observe_terminal_parent_inner(deadline);
+
+        if result.is_err() {
+            let _ = self.lifecycle.mark_uncertain();
+        }
+
+        result
+    }
+
+    fn observe_terminal_parent_inner(
+        &self,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<ParentPopulation> {
+        check_deadline(deadline)?;
+
+        let creation = self
+            .creation
+            .as_ref()
+            .ok_or(OwnedAttemptError::CreationUnavailable)?;
+
+        if creation.identity().attempt() != self.lifecycle.attempt()
+            || creation.plan().cgroup_plan() != &self.cgroup_plan
+        {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        let events = self.observe_original_parent()?;
+
+        let population = classify_parent(events)?;
+
+        check_deadline(deadline)?;
+
+        Ok(population)
+    }
+
+    // -----------------------------------------------------------------
+    // Internal native observation helpers
+    // -----------------------------------------------------------------
+
+    fn observe_original_parent(&self) -> OwnedAttemptResult<CgroupEvents> {
+        let parent = self
+            .parent
+            .as_ref()
+            .ok_or(OwnedAttemptError::ParentUnavailable)?;
+
+        if parent.path() != self.cgroup_plan.kernel_parent() {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        // AttemptParent independently checks the
+        // pinned identity and infrastructure owner.
+        Ok(parent.observe()?)
+    }
+
+    fn require_original_empty_parent(&self) -> OwnedAttemptResult<()> {
+        require_empty_parent(self.observe_original_parent()?)
+    }
+}
+
+// ---------------------------------------------------------------------
+// Regression tests
+// ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::runtime::cgroup_events::parse_cgroup_events;
+
+    fn events(populated: bool, frozen: bool) -> CgroupEvents {
+        let document = format!(
+            "populated {}\nfrozen {}\n",
+            u8::from(populated),
+            u8::from(frozen),
+        );
+
+        parse_cgroup_events(document.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn accepts_empty_unfrozen_parent() {
+        let evidence = events(false, false);
+
+        assert_eq!(classify_parent(evidence).unwrap(), ParentPopulation::Empty,);
+
+        assert!(require_empty_parent(evidence).is_ok());
+    }
+
+    #[test]
+    fn distinguishes_populated_parent_from_empty() {
+        let evidence = events(true, false);
+
+        assert_eq!(
+            classify_parent(evidence).unwrap(),
+            ParentPopulation::Populated,
+        );
+
+        assert!(matches!(
+            require_empty_parent(evidence),
+            Err(OwnedAttemptError::ParentPopulated)
+        ));
+    }
+
+    #[test]
+    fn rejects_frozen_parent_even_when_empty() {
+        for populated in [false, true] {
+            let evidence = events(populated, true);
+
+            assert!(matches!(
+                classify_parent(evidence),
+                Err(OwnedAttemptError::ParentFrozen)
+            ));
+
+            assert!(matches!(
+                require_empty_parent(evidence),
+                Err(OwnedAttemptError::ParentFrozen)
+            ));
+        }
+    }
+
+    #[test]
+    fn rejects_expired_observation_deadline() {
+        assert!(matches!(
+            check_deadline(Instant::now()),
+            Err(OwnedAttemptError::DeadlineExceeded)
+        ));
+    }
+}
