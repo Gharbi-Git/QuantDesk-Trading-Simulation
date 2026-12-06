@@ -455,10 +455,12 @@ impl SandboxLifecycle {
         )?;
 
         let compatible = match evidence {
-            QuiescenceEvidence::NeverStarted => !self.launch_observed && self.exit_code.is_none(),
+            QuiescenceEvidence::NeverStarted => {
+                !self.launch_requested && !self.launch_observed && self.exit_code.is_none()
+            }
 
             QuiescenceEvidence::AllProcessesStopped => {
-                self.launch_observed && self.exit_code.is_some()
+                self.launch_requested && self.launch_observed && self.exit_code.is_some()
             }
         };
 
@@ -553,5 +555,75 @@ impl SandboxLifecycle {
         }
 
         error
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn created_lifecycle() -> (SandboxLifecycle, SandboxIdentity) {
+        let attempt = AttemptIdentity::new("execution-1", "attempt-1", "worker-1", 1).unwrap();
+
+        let mut lifecycle = SandboxLifecycle::new(attempt.clone());
+
+        lifecycle.begin_create().unwrap();
+
+        let identity = SandboxIdentity::new(attempt, "runtime-1").unwrap();
+
+        lifecycle.observe_created(identity.clone()).unwrap();
+
+        (lifecycle, identity)
+    }
+
+    #[test]
+    fn never_started_requires_no_launch_intent() {
+        let (mut lifecycle, identity) = created_lifecycle();
+
+        lifecycle.begin_start().unwrap();
+
+        assert!(matches!(
+            lifecycle.observe_quiescence(&identity, QuiescenceEvidence::NeverStarted,),
+            Err(LifecycleError::ConflictingEvidence)
+        ));
+
+        assert_eq!(lifecycle.phase(), SandboxPhase::ReconciliationRequired);
+    }
+
+    #[test]
+    fn accepts_never_started_without_launch_intent() {
+        let (mut lifecycle, identity) = created_lifecycle();
+
+        lifecycle
+            .observe_quiescence(&identity, QuiescenceEvidence::NeverStarted)
+            .unwrap();
+
+        assert_eq!(lifecycle.phase(), SandboxPhase::Quiescent);
+
+        assert_eq!(
+            lifecycle.quiescence(),
+            Some(QuiescenceEvidence::NeverStarted)
+        );
+    }
+
+    #[test]
+    fn accepts_all_processes_stopped_after_verified_exit() {
+        let (mut lifecycle, identity) = created_lifecycle();
+
+        lifecycle.begin_start().unwrap();
+
+        lifecycle.observe_started(&identity).unwrap();
+
+        lifecycle.observe_process_exit(&identity, 0).unwrap();
+
+        lifecycle
+            .observe_quiescence(&identity, QuiescenceEvidence::AllProcessesStopped)
+            .unwrap();
+
+        assert_eq!(lifecycle.phase(), SandboxPhase::Quiescent);
+
+        assert_eq!(
+            lifecycle.quiescence(),
+            Some(QuiescenceEvidence::AllProcessesStopped)
+        );
     }
 }

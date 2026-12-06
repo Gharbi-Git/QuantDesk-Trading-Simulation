@@ -1,24 +1,7 @@
-//! M05 — Owned native reference execution attempt.
-//!
-//! Binds the lifecycle, deterministic cgroup plan,
-//! exclusively provisioned parent, Docker creation
-//! receipt and independently verified runtime membership
-//! to one trusted execution owner.
-//!
-//! Requires an administrator-provisioned Linux host
-//! with exclusive infrastructure control of the
-//! QuantDesk cgroup subtree and Docker engine.
-//!
-//! An empty parent after process exit is necessary
-//! evidence for quiescence, but does not independently
-//! establish continuous placement or closed admission.
-//!
-//! This module therefore does not authorize removal.
-
 use std::error::Error;
 use std::fmt;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver, CgroupPlanError};
 
@@ -27,12 +10,17 @@ use super::cgroup_events::CgroupEvents;
 use super::cgroup_observer::{AttemptParent, ParentError};
 
 use super::docker_container::{
-    ContainerCreationReceipt, CreationError, CreationRequest, create_gated_reference_unstarted,
+    ContainerCreationReceipt, ContainerLaunchMode, CreationError, CreationRequest,
+    create_gated_reference_unstarted,
 };
 
 use super::docker_engine::verify_engine;
 
-use super::docker_inspection::{InspectionError, VerificationRequest, verify_created};
+use super::docker_image::verify_image;
+
+use super::docker_inspection::{
+    InspectionError, ProcessObservation, VerificationRequest, verify_created,
+};
 
 use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt};
 
@@ -42,9 +30,11 @@ use super::reference_binding::{RuntimeBinding, RuntimeBindingError, execute_boun
 
 use super::docker_transport::DockerTransport;
 
-use super::sandbox_lifecycle::{SandboxLifecycle, SandboxPhase};
+use super::sandbox_lifecycle::{QuiescenceEvidence, SandboxLifecycle, SandboxPhase};
 
 use super::sandbox_specification::{ApprovedEnvironment, SandboxSpecification};
+
+const QUIESCENCE_CONFIRMATION_DELAY: Duration = Duration::from_millis(50);
 
 // ---------------------------------------------------------------------
 // Owned execution errors
@@ -63,6 +53,8 @@ pub enum OwnedAttemptError {
     EngineVerificationFailed,
     UnsupportedDriver,
     DeadlineExceeded,
+    ImageVerificationFailed,
+    TerminalObservationMismatch,
 
     Planning(CgroupPlanError),
 
@@ -154,6 +146,21 @@ fn require_empty_parent(events: CgroupEvents) -> OwnedAttemptResult<()> {
         ParentPopulation::Empty => Ok(()),
 
         ParentPopulation::Populated => Err(OwnedAttemptError::ParentPopulated),
+    }
+}
+fn require_matching_terminal_observation(
+    observation: &ProcessObservation,
+    expected_started_at: &str,
+    expected_exit_code: i32,
+) -> OwnedAttemptResult<()> {
+    match observation {
+        ProcessObservation::Exited {
+            exit_code,
+            started_at,
+            ..
+        } if *exit_code == expected_exit_code && started_at == expected_started_at => Ok(()),
+
+        _ => Err(OwnedAttemptError::TerminalObservationMismatch),
     }
 }
 
@@ -643,6 +650,181 @@ impl OwnedReferenceAttempt {
         Ok(population)
     }
 
+    /// Establishes trusted whole-sandbox quiescence.
+    ///
+    /// Requires:
+    /// - The original execution has reached ProcessExited.
+    /// - The original runtime binding is retained.
+    /// - The exact Docker container remains inspectable.
+    /// - The Docker process remains terminal across two observations.
+    /// - The original pinned cgroup parent is empty and unfrozen
+    ///   across two observations.
+    ///
+    /// A populated parent is retryable because descendants
+    /// may still be terminating.
+    ///
+    /// No resource removal occurs here.
+    pub async fn establish_quiescence(
+        &mut self,
+        transport: &DockerTransport,
+        request: ReferenceRunRequest<'_>,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<QuiescenceEvidence> {
+        if self.lifecycle.phase() != SandboxPhase::ProcessExited
+            || !self.launch_requested
+            || !self.lifecycle.launch_requested()
+            || !self.lifecycle.launch_observed()
+            || self.lifecycle.exit_code().is_none()
+            || self.lifecycle.quiescence().is_some()
+        {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        let result = self
+            .establish_quiescence_inner(transport, request, deadline)
+            .await;
+
+        match result {
+            Ok(evidence) => Ok(evidence),
+
+            // Descendants may still be terminating.
+            // Preserve ProcessExited so observation
+            // can be retried safely.
+            Err(error @ OwnedAttemptError::ParentPopulated) => Err(error),
+
+            // Any contradictory or uncertain evidence
+            // requires reconciliation.
+            Err(error) => {
+                let _ = self.lifecycle.mark_uncertain();
+
+                Err(error)
+            }
+        }
+    }
+
+    async fn establish_quiescence_inner(
+        &mut self,
+        transport: &DockerTransport,
+        request: ReferenceRunRequest<'_>,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<QuiescenceEvidence> {
+        check_deadline(deadline)?;
+
+        let creation = self
+            .creation
+            .as_ref()
+            .ok_or(OwnedAttemptError::CreationUnavailable)?;
+
+        let binding = self
+            .runtime_binding
+            .as_ref()
+            .ok_or(OwnedAttemptError::InvalidBinding)?;
+
+        let parent = self
+            .parent
+            .as_ref()
+            .ok_or(OwnedAttemptError::ParentUnavailable)?;
+
+        if creation.identity().attempt() != self.lifecycle.attempt()
+            || creation.plan().launch_mode() != ContainerLaunchMode::GatedReference
+            || creation.plan().cgroup_plan() != &self.cgroup_plan
+            || !binding.matches(creation)
+            || binding.parent() != self.cgroup_plan.kernel_parent()
+            || parent.path() != self.cgroup_plan.kernel_parent()
+            || request.specification.attempt() != self.lifecycle.attempt()
+            || request.approved_environment.identity() != request.specification.environment()
+            || request.approved_environment.image_id() != request.specification.image_id()
+        {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        let expected_exit_code = self
+            .lifecycle
+            .exit_code()
+            .ok_or(OwnedAttemptError::InvalidLifecycle)?;
+
+        let engine_id = creation
+            .plan()
+            .labels()
+            .get("io.quantdesk.engine")
+            .ok_or(OwnedAttemptError::InvalidBinding)?;
+
+        // Reverify the approved immutable runtime image.
+        let image = verify_image(
+            transport,
+            engine_id,
+            request.approved_environment,
+            request.expected_base_reference,
+            deadline,
+        )
+        .await
+        .map_err(|_| OwnedAttemptError::ImageVerificationFailed)?;
+
+        if image.image_id() != creation.plan().image_id() {
+            return Err(OwnedAttemptError::InvalidBinding);
+        }
+
+        let mut confirmed_exit: Option<ProcessObservation> = None;
+
+        // Require two independently verified terminal
+        // observations separated by a short interval.
+        for observation_index in 0..2 {
+            check_deadline(deadline)?;
+
+            // Reuses the exact Docker identity,
+            // configuration and engine verification.
+            let observation =
+                super::reference_binding::inspect_process(transport, creation, &image, deadline)
+                    .await?;
+
+            require_matching_terminal_observation(
+                &observation,
+                binding.started_at(),
+                expected_exit_code,
+            )?;
+
+            if let Some(previous) = &confirmed_exit {
+                if previous != &observation {
+                    return Err(OwnedAttemptError::TerminalObservationMismatch);
+                }
+            } else {
+                confirmed_exit = Some(observation);
+            }
+
+            // Reads the original pinned parent.
+            // populated=0 includes its descendant hierarchy.
+            // frozen=0 is mandatory.
+            self.require_original_empty_parent()?;
+
+            check_deadline(deadline)?;
+
+            if observation_index == 0 {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+
+                let delay = QUIESCENCE_CONFIRMATION_DELAY.min(remaining);
+
+                if delay.is_zero() {
+                    return Err(OwnedAttemptError::DeadlineExceeded);
+                }
+
+                tokio::time::sleep(delay).await;
+
+                check_deadline(deadline)?;
+            }
+        }
+
+        // The exact container remained exited and
+        // the same original parent remained empty.
+        //
+        // Only now can lifecycle record whole-sandbox
+        // quiescence.
+        self.lifecycle
+            .observe_quiescence(creation.identity(), QuiescenceEvidence::AllProcessesStopped)
+            .map_err(|_| OwnedAttemptError::InvalidLifecycle)?;
+
+        Ok(QuiescenceEvidence::AllProcessesStopped)
+    }
+
     // -----------------------------------------------------------------
     // Internal native observation helpers
     // -----------------------------------------------------------------
@@ -734,5 +916,62 @@ mod tests {
             check_deadline(Instant::now()),
             Err(OwnedAttemptError::DeadlineExceeded)
         ));
+    }
+    #[test]
+    fn accepts_exact_terminal_docker_observation() {
+        let observation = ProcessObservation::Exited {
+            exit_code: 42,
+            oom_killed: false,
+            started_at: "2026-12-06T12:00:00Z".to_owned(),
+        };
+
+        assert!(
+            require_matching_terminal_observation(&observation, "2026-12-06T12:00:00Z", 42,)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn rejects_terminal_exit_code_substitution() {
+        let observation = ProcessObservation::Exited {
+            exit_code: 1,
+            oom_killed: false,
+            started_at: "2026-12-06T12:00:00Z".to_owned(),
+        };
+
+        assert!(matches!(
+            require_matching_terminal_observation(&observation, "2026-12-06T12:00:00Z", 42,),
+            Err(OwnedAttemptError::TerminalObservationMismatch)
+        ));
+    }
+
+    #[test]
+    fn rejects_terminal_launch_timestamp_substitution() {
+        let observation = ProcessObservation::Exited {
+            exit_code: 42,
+            oom_killed: false,
+            started_at: "2026-12-06T12:00:01Z".to_owned(),
+        };
+
+        assert!(matches!(
+            require_matching_terminal_observation(&observation, "2026-12-06T12:00:00Z", 42,),
+            Err(OwnedAttemptError::TerminalObservationMismatch)
+        ));
+    }
+
+    #[test]
+    fn rejects_running_or_never_started_observation() {
+        for observation in [
+            ProcessObservation::NeverStarted,
+            ProcessObservation::Running {
+                pid: 1234,
+                started_at: "2026-12-06T12:00:00Z".to_owned(),
+            },
+        ] {
+            assert!(matches!(
+                require_matching_terminal_observation(&observation, "2026-12-06T12:00:00Z", 42,),
+                Err(OwnedAttemptError::TerminalObservationMismatch)
+            ));
+        }
     }
 }

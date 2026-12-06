@@ -409,7 +409,7 @@ fn verify_mutation_response(
 // Independent engine and Docker observation
 // ---------------------------------------------------------------------
 
-async fn inspect_process(
+pub(super) async fn inspect_process(
     transport: &DockerTransport,
     creation: &ContainerCreationReceipt,
     image: &VerifiedImage,
