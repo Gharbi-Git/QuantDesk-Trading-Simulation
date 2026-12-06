@@ -27,7 +27,7 @@ use super::cgroup_events::CgroupEvents;
 use super::cgroup_observer::{AttemptParent, ParentError};
 
 use super::docker_container::{
-    ContainerCreationReceipt, CreationError, CreationRequest, create_unstarted,
+    ContainerCreationReceipt, CreationError, CreationRequest, create_gated_reference_unstarted,
 };
 
 use super::docker_engine::verify_engine;
@@ -373,7 +373,9 @@ impl OwnedReferenceAttempt {
         // The existing Docker creation implementation
         // independently verifies the approved image,
         // prepared source and engine configuration.
-        let creation = create_unstarted(transport, &mut self.lifecycle, request, deadline).await?;
+        let creation =
+            create_gated_reference_unstarted(transport, &mut self.lifecycle, request, deadline)
+                .await?;
 
         // Retain the creation receipt immediately.
         // Any subsequent verification failure must

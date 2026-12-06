@@ -440,6 +440,34 @@ impl DockerTransport {
 
         run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
     }
+    #[cfg(target_os = "linux")]
+    pub(super) async fn release_created_container(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+        if receipt.plan().launch_mode()
+            != super::docker_container::ContainerLaunchMode::GatedReference
+        {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        let mut command = self.base_command();
+
+        command.args([
+            "container",
+            "kill",
+            "--signal=SIGUSR1",
+            receipt.identity().runtime_id(),
+        ]);
+
+        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+    }
 }
 
 fn configure_platform_environment(_command: &mut Command) {
