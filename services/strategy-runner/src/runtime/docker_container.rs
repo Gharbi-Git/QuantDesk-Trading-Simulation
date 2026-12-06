@@ -1,14 +1,10 @@
 //! M05 controlled Docker container creation.
 //!
-//! Creates an unstarted sandbox from a validated
-//! execution specification and verified source binding.
+//! Supports direct script plans and trusted gated
+//! reference execution plans.
 //!
-//! Phase 6.4F.2C.1 binds the container configuration
-//! to a deterministic attempt-specific cgroup parent.
-//!
-//! Container creation is not authorization to launch.
-//! Independent inspection and lifecycle verification
-//! remain mandatory before execution.
+//! Container creation does not authorize startup,
+//! gate release, quiescence or resource removal.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -18,20 +14,15 @@ use std::time::Instant;
 use sha2::{Digest, Sha256};
 
 use super::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver};
-
 use super::docker_engine::verify_engine;
-
 use super::docker_image::{ImageError, verify_image};
-
 use super::docker_source::{
     PreparedSourceBinding, SourceBindingError, SourceVolumePlan, TrustedStagingReceipt,
     verify_prepared_source,
 };
-
 use super::docker_transport::{DockerTransport, TransportError};
-
+use super::reference_gate::{GATE_ENTRY_POINT, GATE_EXECUTABLE, gate_arguments};
 use super::sandbox_lifecycle::{LifecycleError, SandboxIdentity, SandboxLifecycle, SandboxPhase};
-
 use super::sandbox_specification::{ApprovedEnvironment, SandboxSpecification};
 
 const NAME_DOMAIN: &[u8] = b"QuantDesk/M05/container/v1\0";
@@ -46,8 +37,49 @@ pub const SCRATCH_TMPFS: &str =
 
 pub const SHM_SIZE_BYTES: u64 = 1_048_576;
 
+const REFERENCE_SOURCE_DIGEST: &str =
+    "sha256:cf16c7aaa90d0722350d38da60ecb9f9f539b580ab7d59449ea946d2ce931c45";
+
+const REFERENCE_ENTRY_ID: &str = "main";
+
+const REFERENCE_ENTRY_PATH: &str = "main.py";
+
 // ---------------------------------------------------------------------
-// Container creation errors
+// Execution configuration
+// ---------------------------------------------------------------------
+
+/// Trusted infrastructure launch selection.
+///
+/// This is not a researcher-selectable execution mode.
+/// SCRIPT remains the external execution contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerLaunchMode {
+    DirectScript,
+    GatedReference,
+}
+
+impl ContainerLaunchMode {
+    fn validate(self, specification: &SandboxSpecification) -> CreationResult<()> {
+        match self {
+            Self::DirectScript => Ok(()),
+
+            Self::GatedReference => {
+                if specification.source_digest() != REFERENCE_SOURCE_DIGEST
+                    || specification.entry_point_file_id() != REFERENCE_ENTRY_ID
+                    || specification.entry_point_path() != REFERENCE_ENTRY_PATH
+                    || specification.absolute_entry_point() != GATE_ENTRY_POINT
+                {
+                    return Err(CreationError::InvalidBinding);
+                }
+
+                Ok(())
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Creation errors
 // ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,9 +98,7 @@ pub enum CreationError {
 impl fmt::Display for CreationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Image(error) => {
-                write!(formatter, "Runtime image verification failed: {error}")
-            }
+            Self::Image(error) => write!(formatter, "Runtime image verification failed: {error}"),
 
             Self::Source(error) => {
                 write!(formatter, "Prepared source verification failed: {error}")
@@ -78,13 +108,10 @@ impl fmt::Display for CreationError {
                 write!(formatter, "Container creation transport failed: {error}")
             }
 
-            Self::Lifecycle(error) => {
-                write!(formatter, "Sandbox lifecycle failed: {error}")
-            }
+            Self::Lifecycle(error) => write!(formatter, "Sandbox lifecycle failed: {error}"),
 
-            Self::InvalidBinding => {
-                formatter.write_str("Container source, environment or cgroup binding is invalid.")
-            }
+            Self::InvalidBinding => formatter
+                .write_str("Container source, environment, launch or cgroup binding is invalid."),
 
             Self::InvalidLifecycle => {
                 formatter.write_str("Container creation requires an unused reservation.")
@@ -131,30 +158,21 @@ pub type CreationResult<T> = Result<T, CreationError>;
 // Deterministic container naming
 // ---------------------------------------------------------------------
 
-/// Derives a deterministic container name from
-/// the already fenced source volume identity.
-///
-/// Source or environment changes must not create
-/// another container name for the same identity.
+/// The launch mode must not create another resource
+/// identity for the same fenced execution attempt.
 pub fn expected_container_name(source: &SourceVolumePlan) -> String {
     let mut hasher = Sha256::new();
 
     hasher.update(NAME_DOMAIN);
-
     hasher.update(source.name().as_bytes());
 
     format!("quantdesk-m05-sandbox-{:x}", hasher.finalize())
 }
 
 // ---------------------------------------------------------------------
-// Immutable Docker creation plan
+// Immutable container plan
 // ---------------------------------------------------------------------
 
-/// Immutable Docker-specific creation configuration.
-///
-/// This plan includes the deterministic attempt
-/// cgroup binding. It does not establish exclusive
-/// kernel parent ownership or runtime membership.
 #[derive(Debug)]
 pub struct DockerContainerPlan {
     name: String,
@@ -162,30 +180,45 @@ pub struct DockerContainerPlan {
     labels: BTreeMap<String, String>,
     arguments: Vec<String>,
     cgroup_plan: AttemptCgroupPlan,
+    launch_mode: ContainerLaunchMode,
 }
 
 impl DockerContainerPlan {
+    /// Preserves the existing direct script plan.
     pub fn new(
         specification: &SandboxSpecification,
         source: &PreparedSourceBinding,
+    ) -> CreationResult<Self> {
+        Self::new_with_mode(specification, source, ContainerLaunchMode::DirectScript)
+    }
+
+    /// Constructs the gated plan for the exact
+    /// approved reference source archive.
+    pub fn new_gated_reference(
+        specification: &SandboxSpecification,
+        source: &PreparedSourceBinding,
+    ) -> CreationResult<Self> {
+        Self::new_with_mode(specification, source, ContainerLaunchMode::GatedReference)
+    }
+
+    pub(super) fn new_with_mode(
+        specification: &SandboxSpecification,
+        source: &PreparedSourceBinding,
+        launch_mode: ContainerLaunchMode,
     ) -> CreationResult<Self> {
         if !source.matches_specification(specification) {
             return Err(CreationError::InvalidBinding);
         }
 
+        launch_mode.validate(specification)?;
+
         let source_plan = source.plan();
 
-        // Initial execution backend supports cgroupfs.
-        //
-        // The actual engine driver is independently
-        // checked before creation and startup.
         let cgroup_plan = AttemptCgroupPlan::new(source_plan, CgroupDriver::CgroupFs)
             .map_err(|_| CreationError::InvalidBinding)?;
 
         let name = expected_container_name(source_plan);
-
         let attempt = specification.attempt();
-
         let fence = attempt.fence_generation().to_string();
 
         let labels: BTreeMap<String, String> = [
@@ -222,6 +255,7 @@ impl DockerContainerPlan {
             source,
             &labels,
             cgroup_plan.docker_parent(),
+            launch_mode,
         );
 
         Ok(Self {
@@ -230,6 +264,7 @@ impl DockerContainerPlan {
             labels,
             arguments,
             cgroup_plan,
+            launch_mode,
         })
     }
 
@@ -249,14 +284,17 @@ impl DockerContainerPlan {
         &self.arguments
     }
 
-    /// Returns the immutable attempt cgroup plan.
     pub fn cgroup_plan(&self) -> &AttemptCgroupPlan {
         &self.cgroup_plan
+    }
+
+    pub fn launch_mode(&self) -> ContainerLaunchMode {
+        self.launch_mode
     }
 }
 
 // ---------------------------------------------------------------------
-// Fixed Docker command construction
+// Fixed Docker argument construction
 // ---------------------------------------------------------------------
 
 fn build_arguments(
@@ -265,9 +303,9 @@ fn build_arguments(
     source: &PreparedSourceBinding,
     labels: &BTreeMap<String, String>,
     cgroup_parent: &str,
+    launch_mode: ContainerLaunchMode,
 ) -> Vec<String> {
     let limits = specification.limits();
-
     let isolation = specification.isolation();
 
     let mut arguments: Vec<String> = [
@@ -296,16 +334,12 @@ fn build_arguments(
 
     push_option(&mut arguments, "--name", name);
 
-    // Mandatory deterministic attempt parent.
-    //
-    // This option is derived exclusively from the
-    // validated fenced source identity.
     push_option(&mut arguments, "--cgroup-parent", cgroup_parent);
 
     push_option(
         &mut arguments,
         "--user",
-        format!("{}:{}", isolation.uid, isolation.gid,),
+        format!("{}:{}", isolation.uid, isolation.gid),
     );
 
     push_option(
@@ -324,8 +358,6 @@ fn build_arguments(
 
     push_option(&mut arguments, "--memory", limits.memory_bytes.to_string());
 
-    // Equal memory and memory-swap limits prohibit
-    // additional swap allocation.
     push_option(
         &mut arguments,
         "--memory-swap",
@@ -340,18 +372,11 @@ fn build_arguments(
 
     push_option(&mut arguments, "--shm-size", SHM_SIZE_BYTES.to_string());
 
-    // Exactly one authorized read-only source volume.
     push_option(&mut arguments, "--mount", source.mount_argument());
 
-    // Bounded writable execution filesystems.
     push_option(&mut arguments, "--tmpfs", OUTPUT_TMPFS);
-
     push_option(&mut arguments, "--tmpfs", SCRATCH_TMPFS);
 
-    // The image defaults were separately verified.
-    // Explicitly repeat the fixed QuantDesk values.
-    //
-    // No user-provided or host environment is merged.
     for &(key, value) in specification.environment_variables() {
         push_option(&mut arguments, "--env", format!("{key}={value}"));
     }
@@ -360,50 +385,51 @@ fn build_arguments(
         push_option(&mut arguments, "--label", format!("{key}={value}"));
     }
 
-    let argv = specification.argv();
+    // Launch configuration is selected exclusively
+    // by trusted infrastructure.
+    match launch_mode {
+        ContainerLaunchMode::DirectScript => {
+            let argv = specification.argv();
 
-    // Override only the interpreter executable.
-    // The remaining three elements become the
-    // container command arguments.
-    push_option(&mut arguments, "--entrypoint", argv[0]);
+            push_option(&mut arguments, "--entrypoint", argv[0]);
 
-    // All Docker options precede the immutable
-    // image ID. No shell or arbitrary host command.
-    arguments.push(specification.image_id().to_owned());
+            arguments.push(specification.image_id().to_owned());
 
-    arguments.extend(argv[1..].iter().map(|value| (*value).to_owned()));
+            arguments.extend(argv[1..].iter().map(|value| (*value).to_owned()));
+        }
+
+        ContainerLaunchMode::GatedReference => {
+            push_option(&mut arguments, "--entrypoint", GATE_EXECUTABLE);
+
+            arguments.push(specification.image_id().to_owned());
+
+            // Exact embedded trusted launcher.
+            // No shell and no researcher-supplied code
+            // are interpolated into this argument.
+            arguments.extend(gate_arguments());
+        }
+    }
 
     arguments
 }
 
 fn push_option(arguments: &mut Vec<String>, option: &str, value: impl Into<String>) {
     arguments.push(option.to_owned());
-
     arguments.push(value.into());
 }
 
 // ---------------------------------------------------------------------
-// Trusted creation request and receipt
+// Creation request and receipt
 // ---------------------------------------------------------------------
 
-/// Trusted inputs for one container allocation.
 pub struct CreationRequest<'a> {
     pub specification: &'a SandboxSpecification,
-
     pub approved_environment: &'a ApprovedEnvironment,
-
     pub expected_base_reference: &'a str,
-
     pub source_plan: SourceVolumePlan,
-
     pub staging_receipt: &'a TrustedStagingReceipt,
 }
 
-/// Evidence returned after Docker reports a
-/// successful container creation operation.
-///
-/// This receipt does not authorize container startup.
-/// Independent inspection remains mandatory.
 #[derive(Debug)]
 pub struct ContainerCreationReceipt {
     identity: SandboxIdentity,
@@ -421,22 +447,53 @@ impl ContainerCreationReceipt {
 }
 
 // ---------------------------------------------------------------------
-// Controlled unstarted container allocation
+// Controlled container creation
 // ---------------------------------------------------------------------
 
-/// Allocates an unstarted Docker container.
+/// Existing direct creation path.
 ///
-/// All image, source and engine checks occur before
-/// creation intent is recorded.
-///
-/// Any failure after creation intent is recorded
-/// requires reconciliation.
-///
-/// No automatic retry, startup or removal occurs.
+/// Preserved for the validated reference smoke tests.
 pub async fn create_unstarted(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     request: CreationRequest<'_>,
+    deadline: Instant,
+) -> CreationResult<ContainerCreationReceipt> {
+    create_unstarted_with_mode(
+        transport,
+        lifecycle,
+        request,
+        ContainerLaunchMode::DirectScript,
+        deadline,
+    )
+    .await
+}
+
+/// Allocates an unstarted, signal-gated reference
+/// container.
+///
+/// Does not authorize startup or release.
+pub async fn create_gated_reference_unstarted(
+    transport: &DockerTransport,
+    lifecycle: &mut SandboxLifecycle,
+    request: CreationRequest<'_>,
+    deadline: Instant,
+) -> CreationResult<ContainerCreationReceipt> {
+    create_unstarted_with_mode(
+        transport,
+        lifecycle,
+        request,
+        ContainerLaunchMode::GatedReference,
+        deadline,
+    )
+    .await
+}
+
+async fn create_unstarted_with_mode(
+    transport: &DockerTransport,
+    lifecycle: &mut SandboxLifecycle,
+    request: CreationRequest<'_>,
+    launch_mode: ContainerLaunchMode,
     deadline: Instant,
 ) -> CreationResult<ContainerCreationReceipt> {
     let specification = request.specification;
@@ -453,24 +510,22 @@ pub async fn create_unstarted(
         return Err(CreationError::InvalidBinding);
     }
 
+    // Reject an unsupported gated source before
+    // contacting Docker or allocating resources.
+    launch_mode.validate(specification)?;
+
     check_deadline(deadline)?;
 
-    // Independently verify the current engine and
-    // its cgroup driver before allocating resources.
     let engine = verify_engine(transport, request.source_plan.engine_id(), deadline)
         .await
         .map_err(|_| CreationError::InvalidBinding)?;
 
-    // Systemd planning exists, but its native
-    // provisioning backend is not yet supported.
     if engine.cgroup_driver() != "cgroupfs" {
         return Err(CreationError::InvalidBinding);
     }
 
     check_deadline(deadline)?;
 
-    // Independently verify the approved immutable
-    // Python runtime image.
     let image = verify_image(
         transport,
         request.source_plan.engine_id(),
@@ -484,8 +539,6 @@ pub async fn create_unstarted(
         return Err(CreationError::InvalidBinding);
     }
 
-    // Independently verify the prepared source
-    // volume and trusted staging receipt.
     let source = verify_prepared_source(
         transport,
         request.source_plan,
@@ -494,25 +547,19 @@ pub async fn create_unstarted(
     )
     .await?;
 
-    let plan = DockerContainerPlan::new(specification, &source)?;
+    let plan = DockerContainerPlan::new_with_mode(specification, &source, launch_mode)?;
 
-    // Ensure the immutable plan agrees with the
-    // independently observed engine configuration.
     if plan.cgroup_plan().driver().as_str() != engine.cgroup_driver() {
         return Err(CreationError::InvalidBinding);
     }
 
     check_deadline(deadline)?;
 
-    // Record creation intent before communicating
-    // the mutating operation to Docker.
     lifecycle.begin_create()?;
 
     let result = async {
         let output = transport.create_container(&plan, deadline).await?;
 
-        // Treat warnings and unexpected diagnostics
-        // conservatively during this checkpoint.
         if !output.stderr().is_empty() {
             return Err(CreationError::InvalidResponse);
         }
@@ -523,8 +570,8 @@ pub async fn create_unstarted(
 
         check_deadline(deadline)?;
 
-        // The lifecycle remains Creating until
-        // independent container inspection succeeds.
+        // Remains Creating until independently
+        // inspected by the trusted verifier.
         Ok(ContainerCreationReceipt { identity, plan })
     }
     .await;
@@ -537,16 +584,12 @@ pub async fn create_unstarted(
 }
 
 // ---------------------------------------------------------------------
-// Strict Docker creation response parsing
+// Strict Docker response parsing
 // ---------------------------------------------------------------------
 
 fn parse_container_id(bytes: &[u8]) -> CreationResult<&str> {
     let output = std::str::from_utf8(bytes).map_err(|_| CreationError::InvalidResponse)?;
 
-    // Accept a bare ID or exactly one line ending.
-    //
-    // Never trim arbitrary whitespace or accept
-    // several lines of daemon output.
     let identity = output
         .strip_suffix("\r\n")
         .or_else(|| output.strip_suffix('\n'))
@@ -572,7 +615,7 @@ fn check_deadline(deadline: Instant) -> CreationResult<()> {
 }
 
 // ---------------------------------------------------------------------
-// Container creation response regression tests
+// Regression tests
 // ---------------------------------------------------------------------
 
 #[cfg(test)]

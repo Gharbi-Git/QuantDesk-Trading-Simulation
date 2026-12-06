@@ -30,10 +30,13 @@ use super::docker_transport::{DockerTransport, MAX_DOCKER_STDOUT_BYTES};
 
 use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase};
 
+use super::docker_container::ContainerLaunchMode;
 use super::sandbox_specification::{
     ApprovedEnvironment, PYTHON_EXECUTABLE, STANDARD_SCRIPT_LIMITS, SandboxSpecification,
     WORKSPACE_PATH,
 };
+
+use super::reference_gate::{GATE_EXECUTABLE, gate_arguments};
 
 const ZERO_TIMESTAMP: &str = "0001-01-01T00:00:00Z";
 
@@ -131,7 +134,10 @@ async fn verify_created_inner(
     request: VerificationRequest<'_>,
     deadline: Instant,
 ) -> InspectionResult<()> {
-    verify_unstarted_configuration(transport, lifecycle, &request, deadline).await?;
+    let launch_mode = request.creation.plan().launch_mode();
+
+    verify_unstarted_configuration_for_mode(transport, lifecycle, &request, launch_mode, deadline)
+        .await?;
 
     lifecycle
         .observe_created(request.creation.identity().clone())
@@ -144,16 +150,19 @@ async fn verify_created_inner(
 // Independent verification before startup
 // ---------------------------------------------------------------------
 
-pub(super) async fn verify_unstarted_configuration(
+pub(super) async fn verify_unstarted_configuration_for_mode(
     transport: &DockerTransport,
     lifecycle: &SandboxLifecycle,
     request: &VerificationRequest<'_>,
+    expected_launch_mode: ContainerLaunchMode,
     deadline: Instant,
 ) -> InspectionResult<VerifiedImage> {
     let specification = request.specification;
     let creation = request.creation;
 
     check_deadline(deadline)?;
+
+    require_binding(creation.plan().launch_mode() == expected_launch_mode)?;
 
     require_binding(
         lifecycle.attempt() == specification.attempt()
@@ -206,8 +215,9 @@ pub(super) async fn verify_unstarted_configuration(
 
     // Reconstruct the complete creation plan,
     // including its deterministic cgroup parent.
-    let expected_plan = DockerContainerPlan::new(specification, &source)
-        .map_err(|_| InspectionError::InvalidBinding)?;
+    let expected_plan =
+        DockerContainerPlan::new_with_mode(specification, &source, expected_launch_mode)
+            .map_err(|_| InspectionError::InvalidBinding)?;
 
     require_binding(
         expected_plan.name() == creation.plan().name()
@@ -370,17 +380,27 @@ fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> Ins
         .get("io.quantdesk.source.entry-path")
         .ok_or(InspectionError::InvalidBinding)?;
 
-    let arguments = [
-        "-B".to_owned(),
-        "-u".to_owned(),
-        format!("{WORKSPACE_PATH}/{entry_path}"),
-    ];
+    let (executable, arguments) = match expected.plan.launch_mode() {
+        ContainerLaunchMode::DirectScript => (
+            PYTHON_EXECUTABLE,
+            vec![
+                "-B".to_owned(),
+                "-u".to_owned(),
+                format!("{WORKSPACE_PATH}/{entry_path}"),
+            ],
+        ),
 
-    exact(document, "/Path", json!(PYTHON_EXECUTABLE))?;
+        ContainerLaunchMode::GatedReference => {
+            require_binding(entry_path == "main.py")?;
 
+            (GATE_EXECUTABLE, gate_arguments())
+        }
+    };
+
+    exact(document, "/Path", json!(executable))?;
     exact(document, "/Args", json!(arguments))?;
 
-    exact(document, "/Config/Entrypoint", json!([PYTHON_EXECUTABLE]))?;
+    exact(document, "/Config/Entrypoint", json!([executable]))?;
 
     exact(document, "/Config/Cmd", json!(arguments))?;
 
@@ -1171,6 +1191,26 @@ fn valid_utc_timestamp(value: &str) -> bool {
     };
 
     year > 0 && (1..=max_day).contains(&day) && hour <= 23 && minute <= 59 && second <= 59
+}
+
+/// Existing direct-reference verification path.
+///
+/// A gated receipt must not be passed to the
+/// legacy direct execution startup implementation.
+pub(super) async fn verify_unstarted_configuration(
+    transport: &DockerTransport,
+    lifecycle: &SandboxLifecycle,
+    request: &VerificationRequest<'_>,
+    deadline: Instant,
+) -> InspectionResult<VerifiedImage> {
+    verify_unstarted_configuration_for_mode(
+        transport,
+        lifecycle,
+        request,
+        ContainerLaunchMode::DirectScript,
+        deadline,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------------

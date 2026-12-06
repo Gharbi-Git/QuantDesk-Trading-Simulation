@@ -1218,6 +1218,214 @@ mod container_creation {
             }
         }
 
+        fn gated_fixture() -> Fixture {
+            let mut fixture = Fixture::new();
+
+            let source_plan = crate::plan();
+
+            let source = crate::verify(&crate::document_for(&source_plan)).unwrap();
+
+            let specification = crate::specification();
+
+            fixture.plan =
+                DockerContainerPlan::new_gated_reference(&specification, &source).unwrap();
+
+            fixture
+        }
+
+        fn gated_document(fixture: &Fixture) -> Value {
+            use quantdesk_strategy_runner::runtime::reference_gate::{
+                GATE_EXECUTABLE, gate_arguments,
+            };
+
+            let mut document = fixture.document();
+
+            document["Path"] = json!(GATE_EXECUTABLE);
+
+            document["Args"] = json!(gate_arguments());
+
+            document["Config"]["Entrypoint"] = json!([GATE_EXECUTABLE]);
+
+            document["Config"]["Cmd"] = json!(gate_arguments());
+
+            document
+        }
+
+        #[test]
+        fn preserves_exact_gated_creation_configuration() {
+            use quantdesk_strategy_runner::runtime::docker_container::ContainerLaunchMode;
+
+            use quantdesk_strategy_runner::runtime::reference_gate::{
+                GATE_EXECUTABLE, gate_arguments,
+            };
+
+            let direct = Fixture::new();
+            let gated = gated_fixture();
+
+            assert_eq!(direct.plan.launch_mode(), ContainerLaunchMode::DirectScript,);
+
+            assert_eq!(
+                gated.plan.launch_mode(),
+                ContainerLaunchMode::GatedReference,
+            );
+
+            // Changing launch configuration must not
+            // allocate an alternative fenced resource.
+            assert_eq!(direct.plan.name(), gated.plan.name(),);
+
+            assert_eq!(direct.plan.cgroup_plan(), gated.plan.cgroup_plan(),);
+
+            assert_eq!(direct.plan.labels(), gated.plan.labels(),);
+
+            assert_eq!(direct.plan.image_id(), gated.plan.image_id(),);
+
+            let arguments = gated.plan.arguments();
+
+            let image_position = arguments
+                .iter()
+                .position(|value| value == gated.plan.image_id())
+                .unwrap();
+
+            assert_eq!(arguments[image_position - 2], "--entrypoint",);
+
+            assert_eq!(arguments[image_position - 1], GATE_EXECUTABLE,);
+
+            assert_eq!(
+                &arguments[image_position + 1..],
+                gate_arguments().as_slice(),
+            );
+
+            // Every infrastructure option before the
+            // immutable image must remain unchanged.
+            let direct_arguments = direct.plan.arguments();
+
+            let direct_image_position = direct_arguments
+                .iter()
+                .position(|value| value == direct.plan.image_id())
+                .unwrap();
+
+            assert_eq!(
+                &arguments[..image_position],
+                &direct_arguments[..direct_image_position],
+            );
+        }
+
+        #[test]
+        fn accepts_exact_gated_configuration() {
+            let fixture = gated_fixture();
+
+            fixture.verify(&gated_document(&fixture)).unwrap();
+        }
+
+        #[test]
+        fn rejects_direct_and_gated_configuration_substitution() {
+            let direct = Fixture::new();
+            let gated = gated_fixture();
+
+            // A direct command cannot satisfy the gated
+            // verification expectations.
+            assert!(gated.verify(&direct.document()).is_err());
+
+            // A gated command cannot satisfy the legacy
+            // direct verification expectations.
+            assert!(direct.verify(&gated_document(&gated)).is_err());
+
+            let valid = gated_document(&gated);
+
+            for (path, replacement) in [
+                ("/Path", json!("/bin/sh")),
+                ("/Args", json!(["-B", "-u", "/workspace/main.py"])),
+                ("/Config/Entrypoint", json!(["/bin/sh"])),
+                ("/Config/Cmd", json!(["-c", "print('unexpected')"])),
+            ] {
+                let mut modified = valid.clone();
+
+                *modified.pointer_mut(path).unwrap() = replacement;
+
+                assert!(
+                    gated.verify(&modified).is_err(),
+                    "Unexpected acceptance: {path}"
+                );
+            }
+
+            // Even a one-character modification of the
+            // embedded launcher must be rejected.
+            let mut modified = valid.clone();
+
+            let original = modified["Args"][5].as_str().unwrap().to_owned();
+
+            modified["Args"][5] = json!(format!("{original}\n"));
+
+            assert!(gated.verify(&modified).is_err());
+        }
+
+        #[test]
+        fn rechecks_gated_configuration_during_process_observation() {
+            use quantdesk_strategy_runner::runtime::docker_inspection::{
+                ProcessObservation, verify_container_observation,
+            };
+
+            let fixture = gated_fixture();
+
+            let mut document = gated_document(&fixture);
+
+            let started_at = "2026-12-05T12:00:00Z";
+
+            document["State"]["Status"] = json!("running");
+
+            document["State"]["Running"] = json!(true);
+
+            document["State"]["Pid"] = json!(1234);
+
+            document["State"]["StartedAt"] = json!(started_at);
+
+            let observe = |document: &Value| {
+                verify_container_observation(
+                    &serde_json::to_vec(document).unwrap(),
+                    InspectionExpectation {
+                        plan: &fixture.plan,
+                        identity: &fixture.identity,
+                        image_environment: &fixture.image_environment,
+                        image_labels: &fixture.image_labels,
+                    },
+                )
+            };
+
+            assert!(matches!(
+                observe(&document).unwrap(),
+                ProcessObservation::Running { pid: 1234, .. }
+            ));
+
+            let mut substituted = document.clone();
+
+            substituted["Config"]["Cmd"] = json!(["-B", "-u", "/workspace/main.py"]);
+
+            assert!(observe(&substituted).is_err());
+
+            document["State"]["Status"] = json!("exited");
+
+            document["State"]["Running"] = json!(false);
+
+            document["State"]["Pid"] = json!(0);
+
+            document["State"]["ExitCode"] = json!(0);
+
+            document["State"]["FinishedAt"] = json!("2026-12-05T12:00:01Z");
+
+            assert!(matches!(
+                observe(&document).unwrap(),
+                ProcessObservation::Exited {
+                    exit_code: 0,
+                    oom_killed: false,
+                    ..
+                }
+            ));
+
+            document["Args"] = json!(["-B", "-u", "/workspace/main.py"]);
+
+            assert!(observe(&document).is_err());
+        }
+
         // -------------------------------------------------------------
         // Created-container acceptance
         // -------------------------------------------------------------
