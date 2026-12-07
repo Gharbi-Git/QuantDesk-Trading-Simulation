@@ -23,7 +23,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::process::Command;
@@ -49,6 +49,12 @@ use quantdesk_strategy_runner::runtime::{
     source_archive::{ArchiveMetadata, compute_archive_digest, validate_source_archive},
     validated_workspace::{ValidatedWorkspace, validate_workspace_paths},
     workspace_manifest::validate_workspace_hierarchy,
+};
+use quantdesk_strategy_runner::runtime::{
+    owned_reference_attempt::OwnedAttemptError,
+    owned_reference_supervisor::{ReferenceSupervisionError, ReferenceSupervisionStage},
+    reference_binding::RuntimeBindingError,
+    sandbox_lifecycle::StopReason,
 };
 
 // ---------------------------------------------------------------------
@@ -553,6 +559,24 @@ async fn remove_test_source_volume(name: &str) {
 #[tokio::test]
 #[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
 async fn completes_native_owned_reference_lifecycle() {
+    run_native_reference_acceptance(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
+async fn cancels_native_owned_reference_before_launch() {
+    run_native_reference_acceptance(true).await;
+}
+
+/// Shared real-infrastructure acceptance harness.
+///
+/// Each invocation must receive its own fresh
+/// acceptance run identifier.
+///
+/// Normal completion and pre-launch cancellation
+/// exercise the same immutable source archive,
+/// native supervisor and cleanup infrastructure.
+async fn run_native_reference_acceptance(cancel_before_launch: bool) {
     // -------------------------------------------------------------
     // Stage 1: trusted infrastructure configuration
     // -------------------------------------------------------------
@@ -769,22 +793,99 @@ async fn completes_native_owned_reference_lifecycle() {
 
     let cancellation = AtomicBool::new(false);
 
+    // Retain evidence from the exact preparation
+    // boundary without panicking inside the observer.
+    let mut prepared_evidence = None;
+
     let now = Instant::now();
 
-    let result = supervisor
-        .run(
-            &transport,
-            0,
-            &cancellation,
-            now + EXECUTION_BUDGET,
-            now + CLEANUP_BUDGET,
-        )
-        .await;
+    let execution_deadline = now + EXECUTION_BUDGET;
 
-    let exit = match result {
-        Ok(exit) => exit,
+    let cleanup_deadline = now + CLEANUP_BUDGET;
 
-        Err(error) => {
+    let result = if cancel_before_launch {
+        supervisor
+            .run_with_prepared_observer(
+                &transport,
+                0,
+                &cancellation,
+                execution_deadline,
+                cleanup_deadline,
+                |lifecycle| {
+                    prepared_evidence = Some((
+                        lifecycle.phase(),
+                        lifecycle.launch_requested(),
+                        lifecycle.launch_observed(),
+                        lifecycle.exit_code(),
+                        lifecycle.stop_reason(),
+                    ));
+
+                    // Cancellation is requested only
+                    // after verified preparation.
+                    //
+                    // No arbitrary delay or timing race
+                    // is involved.
+                    cancellation.store(true, Ordering::Release);
+
+                    println!("PASS deterministic cancellation requested after preparation");
+                },
+            )
+            .await
+    } else {
+        // Preserve regression coverage of the
+        // original public supervisor entry point.
+        supervisor
+            .run(
+                &transport,
+                0,
+                &cancellation,
+                execution_deadline,
+                cleanup_deadline,
+            )
+            .await
+    };
+
+    // -------------------------------------------------------------
+    // Stage 6: verified execution outcome
+    // -------------------------------------------------------------
+
+    match (cancel_before_launch, result) {
+        (false, Ok(exit)) => {
+            assert_eq!(exit.exit_code, 0, "Trusted portable Python fixture failed",);
+
+            assert!(!exit.oom_killed, "Unexpected memory exhaustion",);
+
+            println!("PASS real trusted Python process exited with code 0");
+        }
+
+        (
+            true,
+            Err(ReferenceSupervisionError::Operation {
+                stage: ReferenceSupervisionStage::Execution,
+
+                error: OwnedAttemptError::RuntimeBinding(RuntimeBindingError::CancelledBeforeLaunch),
+            }),
+        ) => {
+            // The supervisor returned the original
+            // execution cancellation error after
+            // independently verified cleanup.
+            assert_eq!(
+                prepared_evidence,
+                Some((SandboxPhase::Created, false, false, None, None,)),
+                "Cancellation was not requested at the verified preparation boundary",
+            );
+
+            assert!(
+                cancellation.load(Ordering::Acquire,),
+                "Expected monotonic cancellation flag",
+            );
+
+            println!("PASS exact pre-launch cancellation error");
+
+            println!("PASS verified Created phase before cancellation");
+        }
+
+        (expected_cancellation, unexpected) => {
             if let Some(creation) = supervisor.attempt().creation() {
                 eprintln!(
                     "E4_RETAINED_CONTAINER_ID={}",
@@ -793,59 +894,92 @@ async fn completes_native_owned_reference_lifecycle() {
             }
 
             panic!(
-                "Native supervisor acceptance failed.\n\
-                 Error: {error}\n\
-                 Phase: {:?}\n\
-                 Reconciliation required: {}\n\
-                 Container name: {container_name}\n\
-                 Source volume: {volume_name}\n\
-                 Resources preserved for diagnosis.",
+                "Unexpected native supervisor outcome.\n\
+             Expected cancellation: {expected_cancellation}\n\
+             Result: {unexpected:?}\n\
+             Phase: {:?}\n\
+             Reconciliation required: {}\n\
+             Container name: {container_name}\n\
+             Source volume: {volume_name}\n\
+             Uncertain resources preserved for diagnosis.",
                 supervisor.lifecycle().phase(),
                 supervisor.requires_reconciliation(),
             );
         }
-    };
-
-    // -------------------------------------------------------------
-    // Stage 6: verified execution outcome
-    // -------------------------------------------------------------
-
-    assert_eq!(exit.exit_code, 0, "Trusted portable Python fixture failed",);
-
-    assert!(!exit.oom_killed, "Unexpected memory exhaustion",);
+    }
 
     let lifecycle = supervisor.lifecycle();
 
+    // Both paths must independently verify
+    // complete infrastructure cleanup.
     assert_eq!(lifecycle.phase(), SandboxPhase::Removed,);
 
     assert_eq!(lifecycle.attempt(), specification.attempt(),);
-
-    assert!(lifecycle.launch_requested(),);
-
-    assert!(lifecycle.launch_observed(),);
-
-    assert_eq!(lifecycle.exit_code(), Some(0),);
-
-    assert_eq!(lifecycle.stop_reason(), None,);
-
-    assert_eq!(
-        lifecycle.quiescence(),
-        Some(QuiescenceEvidence::AllProcessesStopped,),
-    );
 
     assert!(supervisor.was_invoked(),);
 
     assert!(
         !supervisor.requires_reconciliation(),
-        "Successful execution must have verified closure",
+        "Verified execution or cancellation must have established closure",
     );
-
-    println!("PASS real trusted Python process exited with code 0");
 
     println!("PASS authoritative lifecycle is Removed");
 
+    // Verify scenario-specific evidence.
+    if cancel_before_launch {
+        assert!(
+            !lifecycle.launch_requested(),
+            "Cancelled container must not receive launch intent",
+        );
+
+        assert!(
+            !lifecycle.launch_observed(),
+            "Cancelled container must never launch",
+        );
+
+        assert_eq!(
+            lifecycle.exit_code(),
+            None,
+            "Never-started container must not receive a fabricated exit code",
+        );
+
+        assert_eq!(lifecycle.stop_reason(), Some(StopReason::UserCancelled,),);
+
+        assert_eq!(
+            lifecycle.quiescence(),
+            Some(QuiescenceEvidence::NeverStarted,),
+        );
+
+        println!("PASS no launch intent recorded");
+
+        println!("PASS no process launch observed");
+
+        println!("PASS no artificial process exit code");
+
+        println!("PASS original UserCancelled stop reason");
+
+        println!("PASS NeverStarted quiescence evidence");
+    } else {
+        assert!(lifecycle.launch_requested(),);
+
+        assert!(lifecycle.launch_observed(),);
+
+        assert_eq!(lifecycle.exit_code(), Some(0),);
+
+        assert_eq!(lifecycle.stop_reason(), None,);
+
+        assert_eq!(
+            lifecycle.quiescence(),
+            Some(QuiescenceEvidence::AllProcessesStopped,),
+        );
+
+        println!("PASS normal process lifecycle evidence");
+    }
+
+    println!("PASS reconciliation is not required");
+
     // -------------------------------------------------------------
-    // Stage 7: retained native process evidence
+    // Stage 7: retained native resource evidence
     // -------------------------------------------------------------
 
     let creation = supervisor
@@ -853,22 +987,39 @@ async fn completes_native_owned_reference_lifecycle() {
         .creation()
         .expect("Missing original creation receipt");
 
-    let runtime_binding = supervisor
-        .attempt()
-        .runtime_binding()
-        .expect("Missing native process membership evidence");
-
-    assert!(
-        runtime_binding.matches(creation,),
-        "Native binding does not match original container",
-    );
+    // Both normal execution and pre-launch
+    // cancellation retain the original creation
+    // receipt for independent verification.
+    assert_eq!(creation.identity().attempt(), specification.attempt(),);
 
     println!(
         "E4_VERIFIED_CONTAINER_ID={}",
         creation.identity().runtime_id(),
     );
 
-    println!("PASS retained native process membership evidence");
+    if cancel_before_launch {
+        // The process never launched. Therefore
+        // no running-process membership binding
+        // may be present.
+        assert!(
+            supervisor.attempt().runtime_binding().is_none(),
+            "Never-started container must not have runtime membership evidence",
+        );
+
+        println!("PASS no fabricated native runtime binding");
+    } else {
+        let runtime_binding = supervisor
+            .attempt()
+            .runtime_binding()
+            .expect("Missing native process membership evidence");
+
+        assert!(
+            runtime_binding.matches(creation,),
+            "Native binding does not match original container",
+        );
+
+        println!("PASS retained native process membership evidence");
+    }
 
     // -------------------------------------------------------------
     // Stage 8: independent external removal observations
@@ -926,5 +1077,9 @@ async fn completes_native_owned_reference_lifecycle() {
 
     println!("PASS separate acceptance source volume disposal");
 
-    println!("M05_NATIVE_REFERENCE_ACCEPTANCE_OK");
+    if cancel_before_launch {
+        println!("M05_NATIVE_PRELAUNCH_CANCELLATION_ACCEPTANCE_OK");
+    } else {
+        println!("M05_NATIVE_REFERENCE_ACCEPTANCE_OK");
+    }
 }

@@ -481,6 +481,48 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         execution_deadline: Instant,
         cleanup_deadline: Instant,
     ) -> ReferenceSupervisionResult<ReferenceExit> {
+        self.run_with_prepared_observer(
+            transport,
+            owner_uid,
+            cancellation,
+            execution_deadline,
+            cleanup_deadline,
+            |_| {},
+        )
+        .await
+    }
+
+    /// Executes one owned reference attempt and notifies
+    /// a trusted observer after verified preparation.
+    ///
+    /// The observer runs exactly once, after successful
+    /// native preparation and before any launch request.
+    ///
+    /// The observer receives read-only lifecycle evidence.
+    ///
+    /// It cannot directly transition the lifecycle or
+    /// obtain mutable access to native resources.
+    ///
+    /// The observer may request cooperative cancellation
+    /// through the existing cancellation flag.
+    ///
+    /// This interface is restricted to trusted worker code.
+    /// Observers must be synchronous, bounded, nonblocking
+    /// and must not panic.
+    ///
+    /// No researcher-provided callback may be executed here.
+    pub async fn run_with_prepared_observer<F>(
+        &mut self,
+        transport: &DockerTransport,
+        owner_uid: u32,
+        cancellation: &AtomicBool,
+        execution_deadline: Instant,
+        cleanup_deadline: Instant,
+        prepared_observer: F,
+    ) -> ReferenceSupervisionResult<ReferenceExit>
+    where
+        F: FnOnce(&SandboxLifecycle),
+    {
         let request = self.claim_request(cancellation, execution_deadline, cleanup_deadline)?;
 
         // Retain the immutable trusted references
@@ -521,11 +563,21 @@ impl<'a> OwnedReferenceSupervisor<'a> {
             .prepare(transport, request, owner_uid, execution_deadline)
             .await
             .map_err(|error| operation_error(ReferenceSupervisionStage::Preparation, error))?;
+        // -------------------------------------------------------------
+        // Verified preparation notification
+        // -------------------------------------------------------------
 
+        // Native preparation has completed successfully.
+        //
+        // The observer receives only read-only lifecycle
+        // evidence and executes before the launch operation.
+        //
+        // Cooperative cancellation remains authoritative
+        // through the existing cancellation flag.
+        prepared_observer(self.attempt.lifecycle());
         // -------------------------------------------------------------
         // Stage 2: controlled reference execution
         // -------------------------------------------------------------
-
         let execution = self
             .attempt
             .execute_reference(
