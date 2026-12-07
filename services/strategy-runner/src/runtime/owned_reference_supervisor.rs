@@ -45,6 +45,7 @@ const QUIESCENCE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 ///
 /// These stages are diagnostic information, not an
 /// independent sandbox lifecycle.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceSupervisionStage {
     Reservation,
@@ -52,6 +53,8 @@ pub enum ReferenceSupervisionStage {
     Preparation,
 
     Execution,
+
+    PrelaunchCleanup,
 
     Quiescence,
 
@@ -523,7 +526,7 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         // Stage 2: controlled reference execution
         // -------------------------------------------------------------
 
-        let exit = self
+        let execution = self
             .attempt
             .execute_reference(
                 transport,
@@ -531,66 +534,101 @@ impl<'a> OwnedReferenceSupervisor<'a> {
                 cancellation,
                 execution_deadline,
             )
-            .await
-            .map_err(|error| operation_error(ReferenceSupervisionStage::Execution, error))?;
+            .await;
 
-        // -------------------------------------------------------------
-        // Stage 3: whole-sandbox quiescence
-        // -------------------------------------------------------------
+        // Preserve the original execution result separately
+        // from infrastructure cleanup evidence.
+        //
+        // A cancelled unstarted execution must not receive
+        // a fabricated process exit code.
+        let exit = match execution {
+            Ok(exit) => {
+                // -----------------------------------------------------
+                // Stage 3: whole-sandbox quiescence
+                // -----------------------------------------------------
 
-        loop {
-            let result = self
-                .attempt
-                .establish_quiescence(transport, reference_request(), cleanup_deadline)
-                .await;
+                loop {
+                    let result = self
+                        .attempt
+                        .establish_quiescence(transport, reference_request(), cleanup_deadline)
+                        .await;
 
-            match result {
-                Ok(_) => {
-                    break;
-                }
+                    match result {
+                        Ok(_) => {
+                            break;
+                        }
 
-                Err(OwnedAttemptError::ParentPopulated) => {
-                    // Descendants may still be terminating.
-                    //
-                    // Only this explicitly retryable
-                    // observation is repeated.
-                    let remaining = cleanup_deadline.saturating_duration_since(Instant::now());
+                        Err(OwnedAttemptError::ParentPopulated) => {
+                            // Descendants may still be stopping.
+                            // Only this observation is retryable.
+                            let remaining =
+                                cleanup_deadline.saturating_duration_since(Instant::now());
 
-                    let delay = QUIESCENCE_POLL_INTERVAL.min(remaining);
+                            let delay = QUIESCENCE_POLL_INTERVAL.min(remaining);
 
-                    if !delay.is_zero() {
-                        tokio::time::sleep(delay).await;
+                            if !delay.is_zero() {
+                                tokio::time::sleep(delay).await;
+                            }
+                        }
+
+                        Err(error) => {
+                            return Err(operation_error(
+                                ReferenceSupervisionStage::Quiescence,
+                                error,
+                            ));
+                        }
                     }
                 }
 
-                Err(error) => {
-                    return Err(operation_error(
-                        ReferenceSupervisionStage::Quiescence,
-                        error,
-                    ));
-                }
+                // -----------------------------------------------------
+                // Stage 4: exact container removal
+                // -----------------------------------------------------
+
+                self.attempt
+                    .request_container_removal(transport, cleanup_deadline)
+                    .await
+                    .map_err(|error| {
+                        operation_error(ReferenceSupervisionStage::RemovalRequest, error)
+                    })?;
+
+                // -----------------------------------------------------
+                // Stage 5: independent removal verification
+                // -----------------------------------------------------
+
+                self.attempt
+                    .finalize_removal(transport, cleanup_deadline)
+                    .await
+                    .map_err(|error| {
+                        operation_error(ReferenceSupervisionStage::RemovalVerification, error)
+                    })?;
+
+                Ok(exit)
             }
-        }
 
-        // -------------------------------------------------------------
-        // Stage 4: request exact container removal
-        // -------------------------------------------------------------
+            Err(error) => {
+                // Automatic pre-launch cleanup is permitted
+                // only for explicitly recognized cancellation
+                // or deadline outcomes without launch intent.
+                let Some(reason) = self.attempt.prelaunch_cleanup_reason(&error) else {
+                    return Err(operation_error(ReferenceSupervisionStage::Execution, error));
+                };
 
-        self.attempt
-            .request_container_removal(transport, cleanup_deadline)
-            .await
-            .map_err(|error| operation_error(ReferenceSupervisionStage::RemovalRequest, error))?;
+                // Use the separate cleanup deadline even if
+                // the execution deadline has already expired.
+                self.attempt
+                    .cleanup_unstarted(transport, reference_request(), reason, cleanup_deadline)
+                    .await
+                    .map_err(|cleanup_error| {
+                        operation_error(ReferenceSupervisionStage::PrelaunchCleanup, cleanup_error)
+                    })?;
 
-        // -------------------------------------------------------------
-        // Stage 5: independent sandbox removal verification
-        // -------------------------------------------------------------
-
-        self.attempt
-            .finalize_removal(transport, cleanup_deadline)
-            .await
-            .map_err(|error| {
-                operation_error(ReferenceSupervisionStage::RemovalVerification, error)
-            })?;
+                // Preserve the original execution error.
+                //
+                // Continue to independent source preservation
+                // before returning it to the caller.
+                Err(operation_error(ReferenceSupervisionStage::Execution, error))
+            }
+        };
 
         let final_phase = self.lifecycle().phase();
 
@@ -627,7 +665,7 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         // Stage 7: verified orchestration completion
         // -------------------------------------------------------------
 
-        Ok(exit)
+        exit
     }
 }
 

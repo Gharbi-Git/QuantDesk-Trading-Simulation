@@ -19,7 +19,8 @@ use super::docker_engine::verify_engine;
 use super::docker_image::verify_image;
 
 use super::docker_inspection::{
-    InspectionError, ProcessObservation, VerificationRequest, verify_created,
+    ContainerPresence, InspectionError, ProcessObservation, VerificationRequest,
+    verify_container_absence_output, verify_container_removal_response, verify_created,
 };
 
 use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt};
@@ -28,13 +29,15 @@ use super::docker_start::{ReferenceExit, StartError};
 
 use super::reference_binding::{RuntimeBinding, RuntimeBindingError, execute_bound_reference};
 
-use super::docker_transport::DockerTransport;
+use super::docker_transport::{DockerTransport, TransportError};
 
 use super::sandbox_lifecycle::{QuiescenceEvidence, SandboxLifecycle, SandboxPhase};
 
 use super::sandbox_specification::{ApprovedEnvironment, SandboxSpecification};
+mod prelaunch_cleanup;
 
 const QUIESCENCE_CONFIRMATION_DELAY: Duration = Duration::from_millis(50);
+const REMOVAL_CONFIRMATION_DELAY: Duration = Duration::from_millis(50);
 
 // ---------------------------------------------------------------------
 // Owned execution errors
@@ -55,6 +58,7 @@ pub enum OwnedAttemptError {
     DeadlineExceeded,
     ImageVerificationFailed,
     TerminalObservationMismatch,
+    ContainerStillPresent,
 
     Planning(CgroupPlanError),
 
@@ -67,6 +71,12 @@ pub enum OwnedAttemptError {
     Startup(StartError),
 
     RuntimeBinding(RuntimeBindingError),
+    Transport(TransportError),
+}
+impl From<TransportError> for OwnedAttemptError {
+    fn from(error: TransportError) -> Self {
+        Self::Transport(error)
+    }
 }
 
 impl fmt::Display for OwnedAttemptError {
@@ -824,6 +834,219 @@ impl OwnedReferenceAttempt {
 
         Ok(QuiescenceEvidence::AllProcessesStopped)
     }
+    // -----------------------------------------------------------------
+    // Controlled container removal
+    // -----------------------------------------------------------------
+
+    /// Records one-use removal intent and requests removal
+    /// of the exact container retained by this attempt.
+    ///
+    /// Requires independently established whole-sandbox
+    /// quiescence and the original empty, unfrozen parent.
+    ///
+    /// A successful Docker response does not prove absence.
+    /// The lifecycle remains Removing until independent
+    /// absence and native cleanup are verified.
+    ///
+    /// No automatic retry is permitted.
+    pub async fn request_container_removal(
+        &mut self,
+        transport: &DockerTransport,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<()> {
+        if self.lifecycle.phase() != SandboxPhase::Quiescent
+            || !self.has_verified_removal_evidence()
+        {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        let result = self
+            .request_container_removal_inner(transport, deadline)
+            .await;
+
+        if result.is_err() {
+            let _ = self.lifecycle.mark_uncertain();
+        }
+
+        result
+    }
+
+    async fn request_container_removal_inner(
+        &mut self,
+        transport: &DockerTransport,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<()> {
+        check_deadline(deadline)?;
+
+        let creation = self
+            .creation
+            .as_ref()
+            .ok_or(OwnedAttemptError::CreationUnavailable)?;
+
+        // Both quiescence paths must retain the original
+        // trusted container and pinned native parent.
+        //
+        // Previously running executions must additionally
+        // retain the original runtime binding.
+        self.require_removal_bindings(creation)?;
+
+        verify_attempt_engine(
+            transport,
+            creation,
+            self.cgroup_plan.driver().as_str(),
+            deadline,
+        )
+        .await?;
+
+        // Immediately recheck the original native parent
+        // before the irreversible removal operation.
+        self.require_original_empty_parent()?;
+
+        check_deadline(deadline)?;
+
+        // Record removal intent before external mutation.
+        self.lifecycle
+            .begin_remove()
+            .map_err(|_| OwnedAttemptError::InvalidLifecycle)?;
+
+        let removal_output = transport
+            .remove_created_container(creation, deadline)
+            .await?;
+
+        if !removal_output.stderr().is_empty() {
+            return Err(OwnedAttemptError::Inspection(
+                InspectionError::InvalidResponse,
+            ));
+        }
+
+        verify_container_removal_response(
+            removal_output.stdout(),
+            creation.identity().runtime_id(),
+        )?;
+
+        // A successful removal acknowledgement is not
+        // independent evidence of container absence.
+        //
+        // Remain in SandboxPhase::Removing.
+        Ok(())
+    }
+    // -----------------------------------------------------------------
+    // Independent removal verification and finalization
+    // -----------------------------------------------------------------
+    /// Independently verifies Docker absence, rejects
+    /// attempt replacements, removes the original native
+    /// parent and finalizes the lifecycle.
+    ///
+    /// Requires:
+    /// - The lifecycle is Removing.
+    /// - Whole-sandbox quiescence was established.
+    /// - The original creation receipt remains retained.
+    /// - The original runtime binding remains valid.
+    /// - The expected Docker engine remains available.
+    ///
+    /// Two independent Docker absence observations are
+    /// required, separated by a short confirmation delay.
+    ///
+    /// Native parent removal is performed only after
+    /// Docker absence has been established.
+    ///
+    /// No Docker or cgroup removal operation is retried.
+    pub async fn finalize_removal(
+        &mut self,
+        transport: &DockerTransport,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<()> {
+        if self.lifecycle.phase() != SandboxPhase::Removing || !self.has_verified_removal_evidence()
+        {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+
+        let result = self.finalize_removal_inner(transport, deadline).await;
+
+        if result.is_err() {
+            let _ = self.lifecycle.mark_uncertain();
+        }
+
+        result
+    }
+
+    async fn finalize_removal_inner(
+        &mut self,
+        transport: &DockerTransport,
+        deadline: Instant,
+    ) -> OwnedAttemptResult<()> {
+        check_deadline(deadline)?;
+
+        let creation = self
+            .creation
+            .as_ref()
+            .ok_or(OwnedAttemptError::CreationUnavailable)?;
+
+        // Revalidate the exact retained associations
+        // using the established quiescence classification.
+        self.require_removal_bindings(creation)?;
+
+        // Independently verify the expected Docker engine.
+        verify_attempt_engine(
+            transport,
+            creation,
+            self.cgroup_plan.driver().as_str(),
+            deadline,
+        )
+        .await?;
+
+        // First independent Docker absence observation.
+        observe_container_absence(transport, creation, deadline).await?;
+
+        check_deadline(deadline)?;
+
+        // Require another independent observation after
+        // a short confirmation interval.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+
+        let delay = REMOVAL_CONFIRMATION_DELAY.min(remaining);
+
+        if delay.is_zero() {
+            return Err(OwnedAttemptError::DeadlineExceeded);
+        }
+
+        tokio::time::sleep(delay).await;
+
+        check_deadline(deadline)?;
+
+        // Second independent Docker absence observation.
+        observe_container_absence(transport, creation, deadline).await?;
+
+        // Verify that the observations came from the
+        // original expected Docker engine.
+        verify_attempt_engine(
+            transport,
+            creation,
+            self.cgroup_plan.driver().as_str(),
+            deadline,
+        )
+        .await?;
+
+        check_deadline(deadline)?;
+
+        // Remove only the original pinned native parent.
+        //
+        // The native operation independently verifies
+        // ownership, directory identity, population
+        // and freeze state.
+        self.parent
+            .as_mut()
+            .ok_or(OwnedAttemptError::ParentUnavailable)?
+            .remove_empty()?;
+
+        // Finalize only after verified Docker absence
+        // and verified native parent removal.
+        self.lifecycle
+            .observe_removed(creation.identity())
+            .map_err(|_| OwnedAttemptError::InvalidLifecycle)?;
+
+        Ok(())
+    }
 
     // -----------------------------------------------------------------
     // Internal native observation helpers
@@ -852,7 +1075,122 @@ impl OwnedReferenceAttempt {
 // ---------------------------------------------------------------------
 // Regression tests
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// Trusted Docker engine verification
+// ---------------------------------------------------------------------
 
+async fn verify_attempt_engine(
+    transport: &DockerTransport,
+    creation: &ContainerCreationReceipt,
+    expected_driver: &str,
+    deadline: Instant,
+) -> OwnedAttemptResult<()> {
+    check_deadline(deadline)?;
+
+    let engine_id = creation
+        .plan()
+        .labels()
+        .get("io.quantdesk.engine")
+        .ok_or(OwnedAttemptError::InvalidBinding)?;
+
+    let engine = verify_engine(transport, engine_id, deadline)
+        .await
+        .map_err(|_| OwnedAttemptError::EngineVerificationFailed)?;
+
+    if engine.cgroup_driver() != expected_driver {
+        return Err(OwnedAttemptError::UnsupportedDriver);
+    }
+
+    check_deadline(deadline)?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------
+// Independent Docker absence verification
+// ---------------------------------------------------------------------
+
+async fn observe_container_absence(
+    transport: &DockerTransport,
+    creation: &ContainerCreationReceipt,
+    deadline: Instant,
+) -> OwnedAttemptResult<()> {
+    check_deadline(deadline)?;
+
+    let expected_id = creation.identity().runtime_id();
+
+    // -------------------------------------------------------------
+    // 1. Exact immutable runtime ID
+    // -------------------------------------------------------------
+
+    let exact_output = transport
+        .list_created_container_by_id(creation, deadline)
+        .await?;
+
+    if !exact_output.stderr().is_empty() {
+        return Err(OwnedAttemptError::Inspection(
+            InspectionError::InvalidResponse,
+        ));
+    }
+
+    match verify_container_absence_output(exact_output.stdout(), expected_id)? {
+        ContainerPresence::Absent => {}
+
+        ContainerPresence::Present => {
+            return Err(OwnedAttemptError::ContainerStillPresent);
+        }
+    }
+
+    check_deadline(deadline)?;
+
+    // -------------------------------------------------------------
+    // 2. Immutable attempt labels
+    // -------------------------------------------------------------
+
+    let attempt_output = transport
+        .list_attempt_containers(creation, deadline)
+        .await?;
+
+    if !attempt_output.stderr().is_empty() {
+        return Err(OwnedAttemptError::Inspection(
+            InspectionError::InvalidResponse,
+        ));
+    }
+
+    match verify_container_absence_output(attempt_output.stdout(), expected_id)? {
+        ContainerPresence::Absent => {}
+
+        ContainerPresence::Present => {
+            return Err(OwnedAttemptError::ContainerStillPresent);
+        }
+    }
+
+    check_deadline(deadline)?;
+
+    // -------------------------------------------------------------
+    // 3. Deterministic attempt container name
+    // -------------------------------------------------------------
+
+    let named_output = transport.list_named_containers(creation, deadline).await?;
+
+    if !named_output.stderr().is_empty() {
+        return Err(OwnedAttemptError::Inspection(
+            InspectionError::InvalidResponse,
+        ));
+    }
+
+    match verify_container_absence_output(named_output.stdout(), expected_id)? {
+        ContainerPresence::Absent => {}
+
+        ContainerPresence::Present => {
+            return Err(OwnedAttemptError::ContainerStillPresent);
+        }
+    }
+
+    check_deadline(deadline)?;
+
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
