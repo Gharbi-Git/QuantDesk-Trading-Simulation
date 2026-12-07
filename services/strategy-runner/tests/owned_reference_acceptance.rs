@@ -22,15 +22,14 @@ use std::env;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use serde_json::{Value, json};
-
+use quantdesk_strategy_runner::runtime::cgroup_observer::ParentError;
 use quantdesk_strategy_runner::runtime::{
     attempt_cgroup::{AttemptCgroupPlan, CgroupDriver},
     cgroup_observer::{CgroupObserver, CgroupPath},
@@ -56,6 +55,7 @@ use quantdesk_strategy_runner::runtime::{
     reference_binding::RuntimeBindingError,
     sandbox_lifecycle::StopReason,
 };
+use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------
 // Trusted acceptance configuration
@@ -535,6 +535,66 @@ fn require_attempt_parent_absent(plan: &AttemptCgroupPlan) {
 // Explicit test-only volume disposal
 // ---------------------------------------------------------------------
 
+/// Returns the filesystem identity of an exact native
+/// directory without following symbolic links.
+///
+/// Used exclusively by the acceptance fault harness.
+fn acceptance_directory_identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    let metadata = fs::symlink_metadata(path)?;
+
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "Expected an original native directory",
+        ));
+    }
+
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+/// Independently verifies that the selected native
+/// cgroup exists, is empty and is not frozen.
+///
+/// An empty cgroup may still contain child cgroups.
+/// Consequently, population evidence alone does not
+/// establish that directory removal will succeed.
+fn require_empty_native_cgroup(kernel_path: &str) {
+    let path = CgroupPath::new(kernel_path).unwrap();
+
+    let observer = CgroupObserver::open(path).expect("Expected original native cgroup");
+
+    let events = observer
+        .observe()
+        .expect("Unable to independently observe native cgroup");
+
+    assert!(!events.populated(), "Acceptance cgroup contains processes",);
+
+    assert!(!events.frozen(), "Acceptance cgroup is frozen",);
+}
+
+/// Creates one empty child beneath an exclusively
+/// allocated acceptance-test attempt parent.
+///
+/// This is deliberate fault injection by the trusted
+/// acceptance harness, not a researcher operation.
+///
+/// The original parent and injected child identities
+/// are retained for subsequent independent verification.
+///
+/// No existing directory is adopted.
+fn inject_empty_removal_blocker(
+    parent: &Path,
+    child: &Path,
+) -> std::io::Result<((u64, u64), (u64, u64))> {
+    let parent_identity = acceptance_directory_identity(parent)?;
+
+    fs::create_dir(child)?;
+
+    let child_identity = acceptance_directory_identity(child)?;
+
+    Ok((parent_identity, child_identity))
+}
+
 async fn remove_test_source_volume(name: &str) {
     // No force flag. The volume must not be
     // attached to an existing container.
@@ -552,34 +612,45 @@ async fn remove_test_source_volume(name: &str) {
     );
 }
 
-// ---------------------------------------------------------------------
-// Native integrated acceptance
-// ---------------------------------------------------------------------
+/// Supported real-infrastructure acceptance scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeAcceptanceScenario {
+    NormalCompletion,
+
+    PrelaunchCancellation,
+
+    NativeRemovalFailure,
+}
 
 #[tokio::test]
 #[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
 async fn completes_native_owned_reference_lifecycle() {
-    run_native_reference_acceptance(false).await;
+    run_native_reference_acceptance(NativeAcceptanceScenario::NormalCompletion).await;
 }
 
 #[tokio::test]
 #[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
 async fn cancels_native_owned_reference_before_launch() {
-    run_native_reference_acceptance(true).await;
+    run_native_reference_acceptance(NativeAcceptanceScenario::PrelaunchCancellation).await;
+}
+
+#[tokio::test]
+#[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
+async fn requires_reconciliation_after_native_removal_failure() {
+    run_native_reference_acceptance(NativeAcceptanceScenario::NativeRemovalFailure).await;
 }
 
 /// Shared real-infrastructure acceptance harness.
 ///
-/// Each invocation must receive its own fresh
-/// acceptance run identifier.
+/// Every invocation receives a fresh execution
+/// identity and exclusively allocated resources.
 ///
-/// Normal completion and pre-launch cancellation
-/// exercise the same immutable source archive,
-/// native supervisor and cleanup infrastructure.
-async fn run_native_reference_acceptance(cancel_before_launch: bool) {
-    // -------------------------------------------------------------
-    // Stage 1: trusted infrastructure configuration
-    // -------------------------------------------------------------
+/// Infrastructure failure is deliberately injected
+/// only into the dedicated removal-failure scenario.
+async fn run_native_reference_acceptance(scenario: NativeAcceptanceScenario) {
+    let cancel_before_launch = scenario != NativeAcceptanceScenario::NormalCompletion;
+
+    let block_parent_removal = scenario == NativeAcceptanceScenario::NativeRemovalFailure;
 
     let run_id = validated_run_id();
 
@@ -797,6 +868,29 @@ async fn run_native_reference_acceptance(cancel_before_launch: bool) {
     // boundary without panicking inside the observer.
     let mut prepared_evidence = None;
 
+    // Derive the fault location exclusively from the
+    // authoritative immutable attempt cgroup plan.
+    //
+    // No externally supplied arbitrary filesystem path
+    // is accepted by the fault harness.
+    let fault_parent_path = PathBuf::from(format!(
+        "/sys/fs/cgroup{}",
+        cgroup_plan.kernel_parent().as_str(),
+    ));
+
+    let fault_child_path = fault_parent_path.join("e4-removal-blocker");
+
+    let fault_child_kernel_path = format!(
+        "{}/e4-removal-blocker",
+        cgroup_plan.kernel_parent().as_str(),
+    );
+
+    // Retain the result of native fault allocation.
+    //
+    // Any error is examined outside the preparation
+    // observer so that the observer does not panic.
+    let mut fault_identity = None;
+
     let now = Instant::now();
 
     let execution_deadline = now + EXECUTION_BUDGET;
@@ -819,6 +913,20 @@ async fn run_native_reference_acceptance(cancel_before_launch: bool) {
                         lifecycle.exit_code(),
                         lifecycle.stop_reason(),
                     ));
+
+                    // The removal-failure scenario introduces one
+                    // empty child beneath the newly allocated parent.
+                    //
+                    // No process is started or migrated.
+                    //
+                    // The parent remains unpopulated, but Linux cannot
+                    // remove it while the child directory exists.
+                    if block_parent_removal {
+                        fault_identity = Some(inject_empty_removal_blocker(
+                            &fault_parent_path,
+                            &fault_child_path,
+                        ));
+                    }
 
                     // Cancellation is requested only
                     // after verified preparation.
@@ -849,6 +957,336 @@ async fn run_native_reference_acceptance(cancel_before_launch: bool) {
     // Stage 6: verified execution outcome
     // -------------------------------------------------------------
 
+    // -------------------------------------------------------------
+    // E4.3: independently verify native removal failure
+    // -------------------------------------------------------------
+
+    if block_parent_removal {
+        // Verify that fault allocation genuinely occurred.
+        let (original_parent_identity, original_child_identity) = fault_identity
+            .expect("Removal fault was not injected")
+            .expect("Unable to allocate native removal blocker");
+
+        assert_eq!(
+            prepared_evidence,
+            Some((SandboxPhase::Created, false, false, None, None,)),
+            "Fault must be injected before launch intent",
+        );
+
+        assert!(
+            cancellation.load(Ordering::Acquire),
+            "Expected cooperative cancellation",
+        );
+
+        // Require the exact infrastructure failure path.
+        //
+        // A generic cancellation error, preparation error,
+        // or unrelated Docker error must not satisfy
+        // this acceptance scenario.
+        match &result {
+            Err(ReferenceSupervisionError::Operation {
+                stage: ReferenceSupervisionStage::PrelaunchCleanup,
+
+                error: OwnedAttemptError::Parent(ParentError::RemovalUncertain(cause)),
+            }) if matches!(cause.as_ref(), ParentError::MutationFailed(_),) => {
+                println!("PASS genuine native parent removal failure");
+            }
+
+            unexpected => {
+                panic!(
+                    "Expected native parent removal uncertainty.\n\
+                 Actual result: {unexpected:?}\n\
+                 Phase: {:?}\n\
+                 Container: {container_name}\n\
+                 Source volume: {volume_name}\n\
+                 Attempt parent: {}",
+                    supervisor.lifecycle().phase(),
+                    fault_parent_path.display(),
+                );
+            }
+        }
+
+        // ---------------------------------------------------------
+        // Verify authoritative reconciliation classification
+        // ---------------------------------------------------------
+
+        let lifecycle = supervisor.lifecycle();
+
+        assert_eq!(
+            lifecycle.phase(),
+            SandboxPhase::ReconciliationRequired,
+            "Uncertain native cleanup must not be classified as Removed",
+        );
+
+        assert_eq!(lifecycle.attempt(), specification.attempt(),);
+
+        assert!(supervisor.was_invoked(),);
+
+        assert!(
+            supervisor.requires_reconciliation(),
+            "Failed cleanup must require reconciliation",
+        );
+
+        assert!(
+            !lifecycle.phase().is_closed(),
+            "Reconciliation must not be considered verified closure",
+        );
+
+        assert_eq!(lifecycle.stop_reason(), Some(StopReason::UserCancelled),);
+
+        assert_eq!(
+            lifecycle.quiescence(),
+            Some(QuiescenceEvidence::NeverStarted),
+        );
+
+        assert!(!lifecycle.launch_requested(),);
+
+        assert!(!lifecycle.launch_observed(),);
+
+        assert_eq!(lifecycle.exit_code(), None,);
+
+        assert!(supervisor.attempt().runtime_binding().is_none(),);
+
+        assert!(
+            supervisor.source_preservation().is_none(),
+            "Incomplete sandbox cleanup must not publish source preservation as finalized",
+        );
+
+        println!("PASS authoritative lifecycle requires reconciliation");
+
+        println!("PASS lifecycle is not falsely marked Removed");
+
+        println!("PASS original UserCancelled stop reason retained");
+
+        println!("PASS NeverStarted quiescence evidence retained");
+
+        println!("PASS no fabricated process execution evidence");
+
+        println!("PASS no finalized source preservation evidence");
+
+        // ---------------------------------------------------------
+        // Independently verify partial infrastructure cleanup
+        // ---------------------------------------------------------
+
+        let creation = supervisor
+            .attempt()
+            .creation()
+            .expect("Original creation receipt was not retained");
+
+        assert_eq!(creation.identity().attempt(), specification.attempt(),);
+
+        let original_container_id = creation.identity().runtime_id().to_owned();
+
+        println!("E4_RECONCILIATION_CONTAINER_ID={original_container_id}");
+
+        // Verify absence using the complete original
+        // runtime identity, not only the container name.
+        let mut presence_command = docker_command();
+
+        presence_command.args([
+            "container",
+            "ls",
+            "--all",
+            "--no-trunc",
+            "--quiet",
+            "--filter",
+        ]);
+
+        presence_command.arg(format!("id={original_container_id}"));
+
+        assert!(
+            run_docker(presence_command).await.is_empty(),
+            "Original Docker container still exists",
+        );
+
+        assert!(
+            !container_exists(&container_name,).await,
+            "Unexpected container with original attempt name",
+        );
+
+        println!("PASS original Docker container independently absent");
+
+        // Native parent removal failed, so the original
+        // parent and injected child must still exist.
+        assert_eq!(
+            acceptance_directory_identity(&fault_parent_path,).unwrap(),
+            original_parent_identity,
+        );
+
+        assert_eq!(
+            acceptance_directory_identity(&fault_child_path,).unwrap(),
+            original_child_identity,
+        );
+
+        require_empty_native_cgroup(cgroup_plan.kernel_parent().as_str());
+
+        require_empty_native_cgroup(&fault_child_kernel_path);
+
+        println!("PASS original native parent retained");
+
+        println!("PASS original fault child retained");
+
+        println!("PASS retained native hierarchy is empty and unfrozen");
+
+        // ---------------------------------------------------------
+        // Independently verify source preservation
+        // ---------------------------------------------------------
+
+        assert!(
+            source_volume_exists(&volume_name,).await,
+            "Source disappeared during failed sandbox cleanup",
+        );
+
+        let preserved_binding = verify_prepared_source(
+            &transport,
+            SourceVolumePlan::new(&specification, &engine_id).unwrap(),
+            &receipt,
+            Instant::now() + ACCEPTANCE_COMMAND_TIMEOUT,
+        )
+        .await
+        .expect("Original source metadata could not be verified");
+
+        assert_eq!(preserved_binding.plan().name(), volume_name.as_str(),);
+
+        assert_eq!(
+            preserved_binding.plan().archive_digest(),
+            EXPECTED_REFERENCE_DIGEST,
+        );
+
+        provision_or_verify_fixture(&approved, preserved_binding.plan(), &document, "verify").await;
+
+        println!("PASS original source metadata independently verified");
+
+        println!("PASS original source contents unchanged despite cleanup failure");
+
+        // ---------------------------------------------------------
+        // Verify ordinary supervision cannot be invoked again
+        // ---------------------------------------------------------
+
+        let retry_now = Instant::now();
+
+        let retry = supervisor
+            .run(
+                &transport,
+                0,
+                &cancellation,
+                retry_now + EXECUTION_BUDGET,
+                retry_now + CLEANUP_BUDGET,
+            )
+            .await;
+
+        assert!(
+            matches!(retry, Err(ReferenceSupervisionError::AlreadyInvoked,),),
+            "Failed attempt must not permit ordinary supervision retry",
+        );
+
+        assert_eq!(
+            supervisor.lifecycle().phase(),
+            SandboxPhase::ReconciliationRequired,
+        );
+
+        assert!(supervisor.requires_reconciliation(),);
+
+        // Confirm retry rejection did not silently
+        // remove or replace the retained native hierarchy.
+        assert_eq!(
+            acceptance_directory_identity(&fault_parent_path,).unwrap(),
+            original_parent_identity,
+        );
+
+        assert_eq!(
+            acceptance_directory_identity(&fault_child_path,).unwrap(),
+            original_child_identity,
+        );
+
+        println!("PASS duplicate supervision rejected");
+
+        println!("PASS reconciliation classification remains unchanged");
+
+        // ---------------------------------------------------------
+        // Separate acceptance-only fixture disposal
+        // ---------------------------------------------------------
+
+        // Everything above has now passed.
+        //
+        // The following operations are explicitly
+        // authorized disposal of the fault harness's own
+        // known test resources.
+        //
+        // This is NOT production reconciliation.
+        //
+        // The supervisor is not invoked again, its
+        // lifecycle is not reopened, and no replacement
+        // resource is automatically adopted.
+
+        println!("PASS reconciliation evidence established");
+
+        assert_eq!(
+            acceptance_directory_identity(&fault_child_path,).unwrap(),
+            original_child_identity,
+        );
+
+        require_empty_native_cgroup(&fault_child_kernel_path);
+
+        // Remove exactly the child created by this test.
+        //
+        // Never perform recursive directory removal
+        // against the native cgroup hierarchy.
+        fs::remove_dir(&fault_child_path)
+            .expect("Unable to dispose of exact acceptance fault child");
+
+        match fs::symlink_metadata(&fault_child_path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+
+            unexpected => {
+                panic!("Fault child absence was not established: {unexpected:?}");
+            }
+        }
+
+        println!("PASS separate acceptance fault child disposal");
+
+        // Recheck original parent identity after
+        // disposing of the intentional fault.
+        assert_eq!(
+            acceptance_directory_identity(&fault_parent_path,).unwrap(),
+            original_parent_identity,
+        );
+
+        require_empty_native_cgroup(cgroup_plan.kernel_parent().as_str());
+
+        assert!(!container_exists(&container_name,).await,);
+
+        // Explicit test fixture disposal, outside the
+        // quarantined ordinary supervisor.
+        fs::remove_dir(&fault_parent_path).expect("Unable to dispose of exact acceptance parent");
+
+        require_attempt_parent_absent(&cgroup_plan);
+
+        println!("PASS separate acceptance parent disposal");
+
+        remove_test_source_volume(&volume_name).await;
+
+        println!("PASS separate acceptance source volume disposal");
+
+        // Administrative fixture disposal must not
+        // fabricate a production reconciliation outcome.
+        assert_eq!(
+            supervisor.lifecycle().phase(),
+            SandboxPhase::ReconciliationRequired,
+        );
+
+        assert!(supervisor.requires_reconciliation(),);
+
+        assert!(supervisor.source_preservation().is_none(),);
+
+        println!("PASS no fabricated lifecycle recovery");
+
+        println!("M05_NATIVE_REMOVAL_FAILURE_ACCEPTANCE_OK");
+
+        // Do not enter the normal successful-cleanup
+        // assertions below.
+        return;
+    }
     match (cancel_before_launch, result) {
         (false, Ok(exit)) => {
             assert_eq!(exit.exit_code, 0, "Trusted portable Python fixture failed",);
