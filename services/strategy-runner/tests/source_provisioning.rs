@@ -555,3 +555,102 @@ fn rejects_verification_after_explicit_cleanup() {
         verified.cleanup().unwrap();
     });
 }
+
+#[test]
+fn independently_verifies_existing_source_tree() {
+    use quantdesk_strategy_runner::runtime::workspace_materialization::verify_existing_source;
+
+    with_portable(|workspace| {
+        let temporary = TestDirectory::new();
+
+        let root = StagingRoot::open(temporary.path()).unwrap();
+
+        let mut verified = stage_verified_source(
+            &root,
+            portable_plan(workspace, "independent-verification"),
+            workspace,
+        )
+        .unwrap();
+
+        // Independent verification does not receive
+        // the original materialization directory handles.
+        verify_existing_source(&root, verified.plan(), workspace).unwrap();
+
+        verified.cleanup().unwrap();
+    });
+}
+
+#[test]
+fn independent_verifier_rejects_same_length_mutation() {
+    use quantdesk_strategy_runner::runtime::workspace_materialization::verify_existing_source;
+
+    with_portable(|workspace| {
+        let temporary = TestDirectory::new();
+
+        let root = StagingRoot::open(temporary.path()).unwrap();
+
+        let mut verified = stage_verified_source(
+            &root,
+            portable_plan(workspace, "independent-byte-check"),
+            workspace,
+        )
+        .unwrap();
+
+        let path = verified.source_path().unwrap().join("main.py");
+
+        let original = fs::read(&path).unwrap();
+
+        let mut modified = original.clone();
+
+        modified[0] ^= 1;
+
+        set_mode(&path, 0o600);
+
+        fs::write(&path, modified).unwrap();
+
+        set_mode(&path, 0o444);
+
+        assert!(verify_existing_source(&root, verified.plan(), workspace,).is_err(),);
+
+        // Restore the controlled acceptance fixture.
+        set_mode(&path, 0o600);
+
+        fs::write(&path, original).unwrap();
+
+        set_mode(&path, 0o444);
+
+        verify_existing_source(&root, verified.plan(), workspace).unwrap();
+
+        verified.cleanup().unwrap();
+    });
+}
+
+#[test]
+fn independent_verifier_rejects_unexpected_attempt_entries() {
+    use quantdesk_strategy_runner::runtime::workspace_materialization::verify_existing_source;
+
+    with_portable(|workspace| {
+        let temporary = TestDirectory::new();
+
+        let root = StagingRoot::open(temporary.path()).unwrap();
+
+        let mut verified = stage_verified_source(
+            &root,
+            portable_plan(workspace, "independent-layout"),
+            workspace,
+        )
+        .unwrap();
+
+        let unexpected = verified.attempt_path().join("unexpected");
+
+        fs::create_dir(&unexpected).unwrap();
+
+        assert!(verify_existing_source(&root, verified.plan(), workspace,).is_err(),);
+
+        fs::remove_dir(&unexpected).unwrap();
+
+        verify_existing_source(&root, verified.plan(), workspace).unwrap();
+
+        verified.cleanup().unwrap();
+    });
+}

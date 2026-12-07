@@ -463,3 +463,111 @@ fn verify_file(
 
     Ok(())
 }
+
+/// Independently verifies an existing immutable
+/// source workspace without materializing or modifying it.
+///
+/// The original source plan and validated archive
+/// must originate from trusted infrastructure.
+///
+/// Requires exclusive trusted control of the staging
+/// root and its ancestors throughout verification.
+///
+/// This establishes current content and directory
+/// identity within this invocation. It does not prove
+/// continuity of inode identity across separate
+/// provisioning containers.
+pub fn verify_existing_source(
+    root: &StagingRoot,
+    plan: &SourceVolumePlan,
+    workspace: &ValidatedWorkspace<'_>,
+) -> io::Result<()> {
+    verify_workspace_binding(plan, workspace)?;
+
+    root.verify()?;
+
+    let attempt_path = root
+        .path()
+        .join(format!("attempt-{}", plan.attempt().attempt_id(),));
+
+    let source_path = root.path().join(plan.subpath());
+
+    if source_path != attempt_path.join("workspace") {
+        return Err(invalid_input("Unexpected existing source path."));
+    }
+
+    // Establish the current attempt identity.
+    let attempt_before = fs::symlink_metadata(&attempt_path)?;
+
+    verify_private_metadata(&attempt_before, root.owner_uid)?;
+
+    let attempt_directory = File::from(open(
+        &attempt_path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+
+    let attempt_metadata = attempt_directory.metadata()?;
+
+    verify_same_identity(&attempt_before, &attempt_metadata)?;
+
+    verify_private_metadata(&attempt_metadata, root.owner_uid)?;
+
+    let expected_device = root.directory.metadata()?.dev();
+
+    if attempt_metadata.dev() != expected_device {
+        return Err(permission_error(
+            "Attempt directory crosses a filesystem boundary.",
+        ));
+    }
+
+    // The attempt directory must contain exactly
+    // one workspace and no unexpected siblings.
+    let mut entries = fs::read_dir(&attempt_path)?;
+
+    let workspace_entry = entries
+        .next()
+        .transpose()?
+        .ok_or_else(|| invalid_input("Existing workspace directory is missing."))?;
+
+    if workspace_entry.file_name() != "workspace" || entries.next().transpose()?.is_some() {
+        return Err(invalid_input(
+            "Unexpected existing attempt directory layout.",
+        ));
+    }
+
+    // Pin the current workspace directory.
+    let source_before = fs::symlink_metadata(&source_path)?;
+
+    verify_directory(&source_before, root.owner_uid, expected_device)?;
+
+    let source_directory = File::from(open(
+        &source_path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+
+    verify_same_identity(&source_before, &source_directory.metadata()?)?;
+
+    // Reuse the same exact content verification
+    // that was independently validated in E5.3a.
+    verify_workspace_tree(&source_path, workspace, root.owner_uid, expected_device)?;
+
+    // Confirm identities and permissions once more
+    // before returning successful verification.
+    let source_after = fs::symlink_metadata(&source_path)?;
+
+    verify_same_identity(&source_directory.metadata()?, &source_after)?;
+
+    verify_directory(&source_after, root.owner_uid, expected_device)?;
+
+    let attempt_after = fs::symlink_metadata(&attempt_path)?;
+
+    verify_same_identity(&attempt_directory.metadata()?, &attempt_after)?;
+
+    verify_private_metadata(&attempt_after, root.owner_uid)?;
+
+    root.verify()?;
+
+    Ok(())
+}

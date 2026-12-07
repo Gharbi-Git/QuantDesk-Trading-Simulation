@@ -55,3 +55,6 @@ CMakeUserPresets.json
 infra/**/data/
 infra/**/volumes/
 infra/compose/compose.override.yaml
+# Include Rust executable source files.
+!services/strategy-runner/src/bin/
+!services/strategy-runner/src/bin/**
