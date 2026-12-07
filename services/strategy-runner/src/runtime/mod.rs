@@ -28,6 +28,9 @@ pub mod workspace_paths;
 pub mod owned_reference_attempt;
 
 #[cfg(target_os = "linux")]
+pub mod owned_reference_supervisor;
+
+#[cfg(target_os = "linux")]
 pub mod reference_binding;
 
 #[cfg(target_os = "linux")]
