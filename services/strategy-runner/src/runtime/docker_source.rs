@@ -398,7 +398,22 @@ pub fn verify_source_volume_document(
     if !plan.matches_receipt(receipt) {
         return Err(SourceBindingError::ReceiptMismatch);
     }
+    verify_source_volume_metadata(bytes, &plan)?;
 
+    Ok(PreparedSourceBinding { plan })
+}
+
+/// Verifies the planned Docker volume metadata
+/// without requiring an already issued staging
+/// receipt.
+///
+/// This establishes metadata agreement only.
+/// It does not prove source content integrity
+/// or authorize execution.
+pub(super) fn verify_source_volume_metadata(
+    bytes: &[u8],
+    plan: &SourceVolumePlan,
+) -> SourceBindingResult<()> {
     if bytes.is_empty() || bytes.len() > MAX_DOCKER_STDOUT_BYTES {
         return Err(SourceBindingError::InvalidResponse(
             "Volume inspection response size is invalid.",
@@ -448,7 +463,7 @@ pub fn verify_source_volume_document(
         "Volume ownership or source labels differ.",
     )?;
 
-    Ok(PreparedSourceBinding { plan })
+    Ok(())
 }
 
 fn derive_volume_name(engine_id: &str, attempt: &AttemptIdentity) -> String {

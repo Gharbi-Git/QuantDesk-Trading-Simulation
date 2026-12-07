@@ -690,3 +690,302 @@ async fn provisions_and_verifies_source_over_native_docker_stdin() {
 
     println!("M05_NATIVE_BINARY_SOURCE_ACCEPTANCE_OK");
 }
+
+#[tokio::test]
+#[ignore = "requires trusted local Docker Engine access"]
+async fn prepares_owned_source_and_issues_verified_receipt() {
+    use super::{OwnedSourcePreparation, SourcePreparationError, SourcePreparationPhase};
+
+    use crate::runtime::docker_source::verify_prepared_source;
+
+    let run_id = std::env::var("QUANTDESK_E53C2_RUN_ID").unwrap();
+
+    let engine_id = std::env::var("QUANTDESK_E53C2_ENGINE_ID").unwrap();
+
+    let image_id = std::env::var("QUANTDESK_E53C2_PROVISIONER_IMAGE_ID").unwrap();
+
+    assert_eq!(run_id.len(), 32,);
+
+    assert!(
+        run_id
+            .bytes()
+            .all(|byte| { byte.is_ascii_digit() || matches!(byte, b'a'..=b'f') }),
+    );
+
+    assert!(valid_image_id(&image_id),);
+
+    let configuration = create_private_configuration(&run_id);
+
+    let transport =
+        DockerTransport::new(PathBuf::from(DOCKER_EXECUTABLE), configuration.clone()).unwrap();
+
+    for fixture in FIXTURES {
+        let deadline = Instant::now() + Duration::from_secs(120);
+
+        let metadata = ArchiveMetadata::from_json(fixture.metadata).unwrap();
+
+        let archive = validate_source_archive(fixture.archive, &metadata).unwrap();
+
+        let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+
+        let workspace = validate_workspace_paths(&hierarchy).unwrap();
+
+        let execution_id = format!("e53-owned-exec-{}-{run_id}", fixture.name,);
+
+        let attempt_id = format!("e53-owned-attempt-{}-{run_id}", fixture.name,);
+
+        let attempt =
+            AttemptIdentity::new(&execution_id, &attempt_id, "e53-owned-worker", 1).unwrap();
+
+        let make_plan = || {
+            SourceVolumePlan::from_workspace(
+                attempt.clone(),
+                &engine_id,
+                &workspace,
+                SourceSelection {
+                    archive_digest: workspace.digest(),
+
+                    entry_point_file_id: fixture.entry_id,
+
+                    entry_point_path: fixture.entry_path,
+                },
+            )
+            .unwrap()
+        };
+
+        println!("FIXTURE={}", fixture.name,);
+
+        // -----------------------------------------
+        // Invalid input must not allocate resources.
+        // -----------------------------------------
+
+        let mut rejected = OwnedSourcePreparation::new(make_plan(), &image_id).unwrap();
+
+        assert_eq!(rejected.phase(), SourcePreparationPhase::Reserved,);
+
+        assert!(rejected.receipt().is_none(),);
+
+        let result = rejected
+            .prepare(
+                &transport,
+                fixture.metadata,
+                b"invalid-source-archive",
+                deadline,
+            )
+            .await;
+
+        assert!(matches!(result, Err(SourcePreparationError::InvalidInput)),);
+
+        assert_eq!(
+            rejected.phase(),
+            SourcePreparationPhase::RejectedBeforeMutation,
+        );
+
+        assert!(rejected.receipt().is_none(),);
+
+        assert!(!rejected.requires_reconciliation(),);
+
+        assert!(rejected.staging_helper_id().is_none(),);
+
+        assert!(rejected.verification_helper_id().is_none(),);
+
+        require_volume_absence(&transport, rejected.plan(), deadline).await;
+
+        println!("PASS invalid source rejected before allocation");
+
+        // -----------------------------------------
+        // Execute genuine owned source preparation.
+        // -----------------------------------------
+
+        let mut owner = OwnedSourcePreparation::new(make_plan(), &image_id).unwrap();
+
+        println!("SOURCE_VOLUME={}", owner.plan().name(),);
+
+        println!("STAGING_HELPER={}", owner.staging_helper_name(),);
+
+        println!("VERIFICATION_HELPER={}", owner.verification_helper_name(),);
+
+        let result = owner
+            .prepare(&transport, fixture.metadata, fixture.archive, deadline)
+            .await;
+
+        if let Err(error) = result {
+            panic!(
+                "Owned preparation failed at {}; \
+                 phase={:?}; \
+                 stage-id={:?}; \
+                 verify-id={:?}; \
+                 error={error}",
+                owner.last_operation(),
+                owner.phase(),
+                owner.staging_helper_id(),
+                owner.verification_helper_id(),
+            );
+        }
+
+        assert_eq!(owner.phase(), SourcePreparationPhase::Prepared,);
+
+        assert!(!owner.requires_reconciliation(),);
+
+        let staging_id = owner.staging_helper_id().unwrap();
+
+        let verification_id = owner.verification_helper_id().unwrap();
+
+        assert_ne!(staging_id, verification_id,);
+
+        assert!(owner.staging_helper_removed(),);
+
+        assert!(owner.verification_helper_removed(),);
+
+        println!("PASS separately owned and removed staging helper");
+
+        println!("PASS separately owned and removed read-only verifier");
+
+        // -----------------------------------------
+        // Validate the issued receipt using our
+        // existing execution-compatible binding.
+        // -----------------------------------------
+
+        let receipt = owner.receipt().unwrap();
+
+        assert_eq!(receipt.attempt, attempt,);
+
+        assert_eq!(receipt.engine_id, engine_id,);
+
+        assert_eq!(receipt.volume_name, owner.plan().name(),);
+
+        assert_eq!(receipt.workspace_subpath, owner.plan().subpath(),);
+
+        assert_eq!(receipt.archive_digest, workspace.digest(),);
+
+        assert_eq!(receipt.entry_point_file_id, fixture.entry_id,);
+
+        assert_eq!(receipt.entry_point_path, fixture.entry_path,);
+
+        let binding = verify_prepared_source(&transport, make_plan(), receipt, deadline)
+            .await
+            .unwrap();
+
+        assert_eq!(binding.plan().name(), owner.plan().name(),);
+
+        assert_eq!(
+            binding.mount_argument(),
+            format!(
+                "type=volume,source={},target=/workspace,\
+                 volume-subpath={},readonly,volume-nocopy",
+                owner.plan().name(),
+                owner.plan().subpath(),
+            ),
+        );
+
+        println!("PASS authoritative staging receipt matches existing source binding");
+
+        // -----------------------------------------
+        // Reject duplicate preparation invocation.
+        // -----------------------------------------
+
+        assert!(matches!(
+            owner
+                .prepare(&transport, fixture.metadata, fixture.archive, deadline,)
+                .await,
+            Err(SourcePreparationError::AlreadyInvoked),
+        ),);
+
+        assert_eq!(owner.phase(), SourcePreparationPhase::Prepared,);
+
+        println!("PASS duplicate owner invocation rejected");
+
+        // -----------------------------------------
+        // A different owner must not adopt the
+        // already prepared volume.
+        // -----------------------------------------
+
+        let mut duplicate_owner = OwnedSourcePreparation::new(make_plan(), &image_id).unwrap();
+
+        assert!(
+            duplicate_owner
+                .prepare(&transport, fixture.metadata, fixture.archive, deadline,)
+                .await
+                .is_err(),
+        );
+
+        assert_eq!(
+            duplicate_owner.phase(),
+            SourcePreparationPhase::RejectedBeforeMutation,
+        );
+
+        assert!(duplicate_owner.receipt().is_none(),);
+
+        assert!(duplicate_owner.staging_helper_id().is_none(),);
+
+        assert!(duplicate_owner.verification_helper_id().is_none(),);
+
+        println!("PASS existing source volume adoption rejected");
+
+        // -----------------------------------------
+        // Independently verify original helper
+        // absence and final volume preservation.
+        // -----------------------------------------
+
+        require_helper_absence(&transport, &owner.staging_helper_name(), deadline).await;
+
+        require_helper_absence(&transport, &owner.verification_helper_name(), deadline).await;
+
+        require_no_volume_consumers(&transport, owner.plan(), deadline).await;
+
+        verify_volume_metadata(&transport, owner.plan(), deadline).await;
+
+        let mut frame = Vec::new();
+
+        write_source_input(&mut frame, fixture.metadata, fixture.archive).unwrap();
+
+        // Independent acceptance-only reinspection
+        // after the owner has issued its receipt.
+        invoke_helper(
+            &transport,
+            owner.plan(),
+            &image_id,
+            &frame,
+            HelperMode::Verify,
+            deadline,
+        )
+        .await;
+
+        require_no_volume_consumers(&transport, owner.plan(), deadline).await;
+
+        println!("PASS preserved source contents independently verified");
+
+        // -----------------------------------------
+        // Separate acceptance-only volume disposal.
+        //
+        // Production disposal remains owned by
+        // the future execution/recovery lifecycle.
+        // -----------------------------------------
+
+        verify_engine(&transport, &engine_id, deadline)
+            .await
+            .unwrap();
+
+        verify_volume_metadata(&transport, owner.plan(), deadline).await;
+
+        let arguments = vec![
+            "volume".to_owned(),
+            "rm".to_owned(),
+            owner.plan().name().to_owned(),
+        ];
+
+        let output = docker_operation(&transport, &arguments, deadline).await;
+
+        assert_eq!(output_text(&output).trim(), owner.plan().name(),);
+
+        require_volume_absence(&transport, owner.plan(), deadline).await;
+
+        println!("PASS separate acceptance source disposal");
+
+        println!("M05_OWNED_SOURCE_CASE_OK={}", fixture.name,);
+    }
+
+    fs::remove_dir(configuration).unwrap();
+
+    println!("M05_OWNED_SOURCE_PREPARATION_ACCEPTANCE_OK");
+}

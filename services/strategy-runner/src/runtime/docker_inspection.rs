@@ -774,7 +774,7 @@ fn verify_network(document: &Value) -> InspectionResult<()> {
 // Environment and option validation
 // ---------------------------------------------------------------------
 
-fn environment_map(variables: &[String]) -> InspectionResult<BTreeMap<&str, &str>> {
+pub(super) fn environment_map(variables: &[String]) -> InspectionResult<BTreeMap<&str, &str>> {
     let mut result = BTreeMap::new();
 
     for variable in variables {
@@ -810,7 +810,11 @@ fn option_set(options: &str) -> InspectionResult<BTreeSet<&str>> {
 // Generic policy validation helpers
 // ---------------------------------------------------------------------
 
-fn require_paths(document: &Value, path: &'static str, required: &[&str]) -> InspectionResult<()> {
+pub(super) fn require_paths(
+    document: &Value,
+    path: &'static str,
+    required: &[&str],
+) -> InspectionResult<()> {
     let values = document
         .pointer(path)
         .and_then(Value::as_array)
@@ -825,11 +829,11 @@ fn require_paths(document: &Value, path: &'static str, required: &[&str]) -> Ins
     )
 }
 
-fn exact(document: &Value, path: &'static str, expected: Value) -> InspectionResult<()> {
+pub(super) fn exact(document: &Value, path: &'static str, expected: Value) -> InspectionResult<()> {
     require(document.pointer(path) == Some(&expected), path)
 }
 
-fn optional_default(
+pub(super) fn optional_default(
     document: &Value,
     path: &'static str,
     expected: &Value,
@@ -842,7 +846,7 @@ fn optional_default(
     )
 }
 
-fn optional_empty(document: &Value, path: &'static str) -> InspectionResult<()> {
+pub(super) fn optional_empty(document: &Value, path: &'static str) -> InspectionResult<()> {
     require(
         document.pointer(path).is_none_or(|value| {
             value.is_null()
@@ -991,7 +995,7 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 }
 
-fn parse_document(bytes: &[u8]) -> InspectionResult<Value> {
+pub(super) fn parse_document(bytes: &[u8]) -> InspectionResult<Value> {
     if bytes.is_empty() || bytes.len() > MAX_DOCKER_STDOUT_BYTES {
         return Err(InspectionError::InvalidResponse);
     }

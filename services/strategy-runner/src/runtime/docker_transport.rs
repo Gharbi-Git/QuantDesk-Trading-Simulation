@@ -783,9 +783,7 @@ async fn run_command_with_input(
         // output could deadlock when a pipe
         // reaches its operating-system limit.
         tokio::try_join!(
-            async {
-                child.wait().await.map_err(|_| TransportError::IoFailure)
-            },
+            async { child.wait().await.map_err(|_| TransportError::IoFailure) },
             capture_stream(stdout, stdout_limit, OutputStream::Stdout,),
             capture_stream(stderr, stderr_limit, OutputStream::Stderr,),
             write_client_input(stdin, input,),
@@ -1529,5 +1527,12 @@ mod tests {
         assert_eq!(error, TransportError::ClientExit(Some(7),),);
     }
 }
+#[cfg(target_os = "linux")]
+mod owned_source_preparation;
 #[cfg(all(test, target_os = "linux"))]
 mod source_input_acceptance;
+
+#[cfg(target_os = "linux")]
+pub use owned_source_preparation::{
+    OwnedSourcePreparation, SourcePreparationError, SourcePreparationPhase,
+};
