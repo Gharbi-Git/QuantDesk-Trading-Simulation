@@ -25,7 +25,9 @@ use super::docker_transport::{DockerTransport, MAX_DOCKER_STDOUT_BYTES, Transpor
 
 use super::sandbox_lifecycle::AttemptIdentity;
 
-use super::sandbox_specification::{SandboxSpecification, WORKSPACE_PATH};
+use super::sandbox_specification::{SandboxSpecification, SourceSelection, WORKSPACE_PATH};
+
+use super::validated_workspace::ValidatedWorkspace;
 
 use super::workspace_manifest::validate_identifier;
 
@@ -144,16 +146,63 @@ pub struct SourceVolumePlan {
 
 impl SourceVolumePlan {
     pub fn new(specification: &SandboxSpecification, engine_id: &str) -> SourceBindingResult<Self> {
-        validate_identifier(engine_id).map_err(|_| SourceBindingError::InvalidEngineIdentity)?;
+        Self::from_validated_selection(
+            specification.attempt().clone(),
+            engine_id,
+            SourceSelection {
+                archive_digest: specification.source_digest(),
 
-        let attempt = specification.attempt().clone();
+                entry_point_file_id: specification.entry_point_file_id(),
+
+                entry_point_path: specification.entry_point_path(),
+            },
+        )
+    }
+
+    /// Constructs the expected source volume plan from
+    /// independently validated source material.
+    ///
+    /// The attempt identity, engine identity and source
+    /// selection must originate from trusted infrastructure.
+    ///
+    /// This function does not authorize execution, allocate
+    /// Docker resources or issue a staging receipt.
+    pub fn from_workspace(
+        attempt: AttemptIdentity,
+        engine_id: &str,
+        workspace: &ValidatedWorkspace<'_>,
+        selection: SourceSelection<'_>,
+    ) -> SourceBindingResult<Self> {
+        if workspace.digest() != selection.archive_digest {
+            return Err(SourceBindingError::PolicyMismatch(
+                "Source archive digest differs.",
+            ));
+        }
+
+        workspace
+            .verify_python_entry_point(selection.entry_point_file_id, selection.entry_point_path)
+            .map_err(|_| {
+                SourceBindingError::PolicyMismatch("Selected Python entry point differs.")
+            })?;
+
+        Self::from_validated_selection(attempt, engine_id, selection)
+    }
+
+    /// Shared construction for already validated source
+    /// selections.
+    ///
+    /// Both construction paths must produce identical
+    /// volume identities, labels and workspace subpaths.
+    fn from_validated_selection(
+        attempt: AttemptIdentity,
+        engine_id: &str,
+        selection: SourceSelection<'_>,
+    ) -> SourceBindingResult<Self> {
+        validate_identifier(engine_id).map_err(|_| SourceBindingError::InvalidEngineIdentity)?;
 
         let name = derive_volume_name(engine_id, &attempt);
 
-        // AttemptIdentity already validates identifier
-        // length and characters. A user cannot supply
-        // an absolute path, separator or mount option.
-        let subpath = format!("attempt-{}/workspace", attempt.attempt_id());
+        let subpath = format!("attempt-{}/workspace", attempt.attempt_id(),);
 
         let labels = SourceVolumeLabels {
             purpose: SOURCE_VOLUME_PURPOSE.to_owned(),
@@ -168,11 +217,11 @@ impl SourceVolumePlan {
 
             fence_generation: attempt.fence_generation().to_string(),
 
-            archive_digest: specification.source_digest().to_owned(),
+            archive_digest: selection.archive_digest.to_owned(),
 
-            entry_point_file_id: specification.entry_point_file_id().to_owned(),
+            entry_point_file_id: selection.entry_point_file_id.to_owned(),
 
-            entry_point_path: specification.entry_point_path().to_owned(),
+            entry_point_path: selection.entry_point_path.to_owned(),
         };
 
         Ok(Self {

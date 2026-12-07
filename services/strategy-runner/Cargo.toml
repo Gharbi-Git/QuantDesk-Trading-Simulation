@@ -4,6 +4,7 @@ name = "quantdesk-strategy-runner"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "quantdesk-strategy-runner"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util"] }
@@ -13,5 +14,6 @@ sha2 = "0.10"
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "=0.1.24"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }

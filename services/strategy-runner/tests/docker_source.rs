@@ -167,6 +167,117 @@ fn derives_stable_volume_name() {
 }
 
 #[test]
+fn workspace_and_specification_produce_identical_source_plans() {
+    let metadata = ArchiveMetadata::from_json(PORTABLE_METADATA).unwrap();
+
+    let archive = validate_source_archive(PORTABLE_ARCHIVE, &metadata).unwrap();
+
+    let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+
+    let workspace = validate_workspace_paths(&hierarchy).unwrap();
+
+    for (entry_id, entry_path) in [
+        ("main", "main.py"),
+        ("empty-file", "empty.py"),
+        ("analysis", "models/analyse_é.py"),
+    ] {
+        let specification = specification_for(attempt(), entry_id, entry_path);
+
+        let original = SourceVolumePlan::new(&specification, ENGINE_ID).unwrap();
+
+        let reconstructed = SourceVolumePlan::from_workspace(
+            attempt(),
+            ENGINE_ID,
+            &workspace,
+            SourceSelection {
+                archive_digest: workspace.digest(),
+
+                entry_point_file_id: entry_id,
+
+                entry_point_path: entry_path,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(original.name(), reconstructed.name(),);
+
+        assert_eq!(original.subpath(), reconstructed.subpath(),);
+
+        assert_eq!(original.labels(), reconstructed.labels(),);
+
+        assert_eq!(original.attempt(), reconstructed.attempt(),);
+
+        assert!(reconstructed.matches_specification(&specification,),);
+    }
+}
+
+#[test]
+fn workspace_plan_rejects_archive_digest_substitution() {
+    let metadata = ArchiveMetadata::from_json(PORTABLE_METADATA).unwrap();
+
+    let archive = validate_source_archive(PORTABLE_ARCHIVE, &metadata).unwrap();
+
+    let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+
+    let workspace = validate_workspace_paths(&hierarchy).unwrap();
+
+    let substituted_digest = format!("sha256:{}", "0".repeat(64),);
+
+    let result = SourceVolumePlan::from_workspace(
+        attempt(),
+        ENGINE_ID,
+        &workspace,
+        SourceSelection {
+            archive_digest: &substituted_digest,
+
+            entry_point_file_id: "main",
+
+            entry_point_path: "main.py",
+        },
+    );
+
+    assert_eq!(
+        result.unwrap_err(),
+        SourceBindingError::PolicyMismatch("Source archive digest differs.",),
+    );
+}
+
+#[test]
+fn workspace_plan_rejects_entry_point_substitution() {
+    let metadata = ArchiveMetadata::from_json(PORTABLE_METADATA).unwrap();
+
+    let archive = validate_source_archive(PORTABLE_ARCHIVE, &metadata).unwrap();
+
+    let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+
+    let workspace = validate_workspace_paths(&hierarchy).unwrap();
+
+    for (entry_id, entry_path) in [
+        ("main", "models/analyse_é.py"),
+        ("analysis", "main.py"),
+        ("missing-file", "missing.py"),
+    ] {
+        let result = SourceVolumePlan::from_workspace(
+            attempt(),
+            ENGINE_ID,
+            &workspace,
+            SourceSelection {
+                archive_digest: workspace.digest(),
+
+                entry_point_file_id: entry_id,
+
+                entry_point_path: entry_path,
+            },
+        );
+
+        assert_eq!(
+            result.unwrap_err(),
+            SourceBindingError::PolicyMismatch("Selected Python entry point differs.",),
+        );
+    }
+}
+
+#[test]
 fn isolates_every_attempt_identity_component() {
     let original = plan();
 
