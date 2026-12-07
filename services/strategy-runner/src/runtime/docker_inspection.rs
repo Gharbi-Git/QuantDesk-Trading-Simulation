@@ -36,7 +36,7 @@ use super::sandbox_specification::{
     WORKSPACE_PATH,
 };
 
-use super::reference_gate::{GATE_EXECUTABLE, gate_arguments};
+use super::script_gate::ScriptGateCommand;
 
 const ZERO_TIMESTAMP: &str = "0001-01-01T00:00:00Z";
 
@@ -392,9 +392,15 @@ fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> Ins
         ),
 
         ContainerLaunchMode::GatedReference => {
-            require_binding(entry_path == "main.py")?;
+            // Reconstruct the complete expected launcher
+            // from the trusted immutable container plan.
+            //
+            // The observed Docker process arguments are
+            // never used to select the expected entry point.
+            let gate = ScriptGateCommand::from_relative_entry_point(entry_path)
+                .map_err(|_| InspectionError::InvalidBinding)?;
 
-            (GATE_EXECUTABLE, gate_arguments())
+            (gate.executable(), gate.arguments().to_vec())
         }
     };
 

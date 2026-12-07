@@ -883,11 +883,11 @@ mod container_creation {
         use std::collections::BTreeMap;
 
         use quantdesk_strategy_runner::runtime::docker_container::DockerContainerPlan;
-
         use quantdesk_strategy_runner::runtime::docker_inspection::{
             InspectionError, InspectionExpectation, InspectionResult, ProcessObservation,
             verify_container_document, verify_container_observation,
         };
+        use quantdesk_strategy_runner::runtime::script_gate::ScriptGateCommand;
 
         use quantdesk_strategy_runner::runtime::sandbox_lifecycle::SandboxIdentity;
 
@@ -1218,14 +1218,23 @@ mod container_creation {
             }
         }
 
-        fn gated_fixture() -> Fixture {
+        fn gated_fixture_for(entry_id: &str, entry_path: &str) -> Fixture {
             let mut fixture = Fixture::new();
 
-            let source_plan = crate::plan();
+            let specification = crate::specification_for(crate::attempt(), entry_id, entry_path);
 
-            let source = crate::verify(&crate::document_for(&source_plan)).unwrap();
+            let source_plan = SourceVolumePlan::new(&specification, ENGINE_ID).unwrap();
 
-            let specification = crate::specification();
+            let receipt = crate::receipt_for(&source_plan);
+
+            let document = crate::document_for(&source_plan);
+
+            let source = verify_source_volume_document(
+                &serde_json::to_vec(&document).unwrap(),
+                source_plan,
+                &receipt,
+            )
+            .unwrap();
 
             fixture.plan =
                 DockerContainerPlan::new_gated_reference(&specification, &source).unwrap();
@@ -1233,20 +1242,24 @@ mod container_creation {
             fixture
         }
 
+        fn gated_fixture() -> Fixture {
+            gated_fixture_for("main", "main.py")
+        }
+
         fn gated_document(fixture: &Fixture) -> Value {
-            use quantdesk_strategy_runner::runtime::reference_gate::{
-                GATE_EXECUTABLE, gate_arguments,
-            };
+            let entry_path = &fixture.plan.labels()["io.quantdesk.source.entry-path"];
+
+            let gate = ScriptGateCommand::from_relative_entry_point(entry_path).unwrap();
 
             let mut document = fixture.document();
 
-            document["Path"] = json!(GATE_EXECUTABLE);
+            document["Path"] = json!(gate.executable());
 
-            document["Args"] = json!(gate_arguments());
+            document["Args"] = json!(gate.arguments());
 
-            document["Config"]["Entrypoint"] = json!([GATE_EXECUTABLE]);
+            document["Config"]["Entrypoint"] = json!([gate.executable()]);
 
-            document["Config"]["Cmd"] = json!(gate_arguments());
+            document["Config"]["Cmd"] = json!(gate.arguments());
 
             document
         }
@@ -1255,12 +1268,10 @@ mod container_creation {
         fn preserves_exact_gated_creation_configuration() {
             use quantdesk_strategy_runner::runtime::docker_container::ContainerLaunchMode;
 
-            use quantdesk_strategy_runner::runtime::reference_gate::{
-                GATE_EXECUTABLE, gate_arguments,
-            };
-
             let direct = Fixture::new();
             let gated = gated_fixture();
+
+            let gate = ScriptGateCommand::from_relative_entry_point("main.py").unwrap();
 
             assert_eq!(direct.plan.launch_mode(), ContainerLaunchMode::DirectScript,);
 
@@ -1288,12 +1299,9 @@ mod container_creation {
 
             assert_eq!(arguments[image_position - 2], "--entrypoint",);
 
-            assert_eq!(arguments[image_position - 1], GATE_EXECUTABLE,);
+            assert_eq!(arguments[image_position - 1], gate.executable(),);
 
-            assert_eq!(
-                &arguments[image_position + 1..],
-                gate_arguments().as_slice(),
-            );
+            assert_eq!(&arguments[image_position + 1..], gate.arguments(),);
 
             // Every infrastructure option before the
             // immutable image must remain unchanged.
@@ -1315,6 +1323,93 @@ mod container_creation {
             let fixture = gated_fixture();
 
             fixture.verify(&gated_document(&fixture)).unwrap();
+        }
+
+        #[test]
+        fn accepts_general_gated_nested_unicode_entry_point() {
+            let fixture = gated_fixture_for("analysis", "models/analyse_é.py");
+
+            let gate = ScriptGateCommand::from_relative_entry_point("models/analyse_é.py").unwrap();
+
+            let arguments = fixture.plan.arguments();
+
+            let image_position = arguments
+                .iter()
+                .position(|value| value == fixture.plan.image_id())
+                .unwrap();
+
+            assert_eq!(&arguments[image_position + 1..], gate.arguments(),);
+
+            assert_eq!(
+                fixture.plan.labels()["io.quantdesk.source.entry-id"],
+                "analysis",
+            );
+
+            assert_eq!(
+                fixture.plan.labels()["io.quantdesk.source.entry-path"],
+                "models/analyse_é.py",
+            );
+
+            fixture.verify(&gated_document(&fixture)).unwrap();
+        }
+
+        #[test]
+        fn rejects_general_gate_entry_point_substitution() {
+            let fixture = gated_fixture_for("analysis", "models/analyse_é.py");
+
+            let original = gated_document(&fixture);
+
+            fixture.verify(&original).unwrap();
+
+            let substituted = ScriptGateCommand::from_relative_entry_point("main.py").unwrap();
+
+            // Substitution in either Docker representation
+            // must independently be rejected.
+            for field in ["/Args", "/Config/Cmd"] {
+                let mut document = original.clone();
+
+                *document.pointer_mut(field).unwrap() = json!(substituted.arguments());
+
+                assert!(
+                    fixture.verify(&document).is_err(),
+                    "Unexpected acceptance: {field}",
+                );
+            }
+
+            // Consistently substituting both representations
+            // must not bypass the original entry-point binding.
+            let mut document = original;
+
+            document["Args"] = json!(substituted.arguments());
+
+            document["Config"]["Cmd"] = json!(substituted.arguments());
+
+            assert!(fixture.verify(&document).is_err(),);
+        }
+
+        #[test]
+        fn rejects_general_gated_plan_with_mismatched_source_binding() {
+            let selected_specification =
+                crate::specification_for(crate::attempt(), "analysis", "models/analyse_é.py");
+
+            let original_source_plan = crate::plan();
+
+            let original_source =
+                crate::verify(&crate::document_for(&original_source_plan)).unwrap();
+
+            // Both selections belong to the same archive,
+            // but the staging receipt binds the original
+            // entry-point identity and path.
+            //
+            // General command support must not bypass
+            // that existing source association.
+            assert!(
+        DockerContainerPlan::new_gated_reference(
+            &selected_specification,
+            &original_source,
+        )
+        .is_err(),
+    );
         }
 
         #[test]
@@ -1352,9 +1447,9 @@ mod container_creation {
             // embedded launcher must be rejected.
             let mut modified = valid.clone();
 
-            let original = modified["Args"][5].as_str().unwrap().to_owned();
+            let original = modified["Args"][7].as_str().unwrap().to_owned();
 
-            modified["Args"][5] = json!(format!("{original}\n"));
+            modified["Args"][7] = json!(format!("{original}\n"));
 
             assert!(gated.verify(&modified).is_err());
         }

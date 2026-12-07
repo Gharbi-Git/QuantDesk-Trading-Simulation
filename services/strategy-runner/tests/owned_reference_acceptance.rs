@@ -616,12 +616,10 @@ async fn remove_test_source_volume(name: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NativeAcceptanceScenario {
     NormalCompletion,
-
     PrelaunchCancellation,
-
     NativeRemovalFailure,
+    NestedScript,
 }
-
 #[tokio::test]
 #[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
 async fn completes_native_owned_reference_lifecycle() {
@@ -640,6 +638,12 @@ async fn requires_reconciliation_after_native_removal_failure() {
     run_native_reference_acceptance(NativeAcceptanceScenario::NativeRemovalFailure).await;
 }
 
+#[tokio::test]
+#[ignore = "requires trusted Docker access and writable native Linux cgroup v2"]
+async fn completes_native_nested_unicode_script() {
+    run_native_reference_acceptance(NativeAcceptanceScenario::NestedScript).await;
+}
+
 /// Shared real-infrastructure acceptance harness.
 ///
 /// Every invocation receives a fresh execution
@@ -648,9 +652,19 @@ async fn requires_reconciliation_after_native_removal_failure() {
 /// Infrastructure failure is deliberately injected
 /// only into the dedicated removal-failure scenario.
 async fn run_native_reference_acceptance(scenario: NativeAcceptanceScenario) {
-    let cancel_before_launch = scenario != NativeAcceptanceScenario::NormalCompletion;
+    let cancel_before_launch = matches!(
+        scenario,
+        NativeAcceptanceScenario::PrelaunchCancellation
+            | NativeAcceptanceScenario::NativeRemovalFailure
+    );
 
     let block_parent_removal = scenario == NativeAcceptanceScenario::NativeRemovalFailure;
+
+    let (selected_entry_id, selected_entry_path) = match scenario {
+        NativeAcceptanceScenario::NestedScript => ("analysis", "models/analyse_é.py"),
+
+        _ => (EXPECTED_ENTRY_ID, EXPECTED_ENTRY_PATH),
+    };
 
     let run_id = validated_run_id();
 
@@ -733,10 +747,11 @@ async fn run_native_reference_acceptance(scenario: NativeAcceptanceScenario) {
 
     let workspace = validate_workspace_paths(&hierarchy).unwrap();
 
-    assert_eq!(
-        workspace.path(EXPECTED_ENTRY_ID,),
-        Some(EXPECTED_ENTRY_PATH),
-    );
+    assert_eq!(workspace.path(selected_entry_id), Some(selected_entry_path),);
+
+    println!("E5_SELECTED_ENTRY_ID={selected_entry_id}");
+
+    println!("E5_SELECTED_ENTRY_PATH={selected_entry_path}");
 
     println!("PASS real M03 source archive and workspace");
 
@@ -763,9 +778,9 @@ async fn run_native_reference_acceptance(scenario: NativeAcceptanceScenario) {
             source: SourceSelection {
                 archive_digest: workspace.digest(),
 
-                entry_point_file_id: EXPECTED_ENTRY_ID,
+                entry_point_file_id: selected_entry_id,
 
-                entry_point_path: EXPECTED_ENTRY_PATH,
+                entry_point_path: selected_entry_path,
             },
 
             environment: approved.identity(),
@@ -1435,6 +1450,18 @@ async fn run_native_reference_acceptance(scenario: NativeAcceptanceScenario) {
         creation.identity().runtime_id(),
     );
 
+    assert_eq!(
+        creation.plan().labels()["io.quantdesk.source.entry-id"],
+        selected_entry_id,
+    );
+
+    assert_eq!(
+        creation.plan().labels()["io.quantdesk.source.entry-path"],
+        selected_entry_path,
+    );
+
+    println!("PASS original selected Python entry-point binding retained");
+
     if cancel_before_launch {
         // The process never launched. Therefore
         // no running-process membership binding
@@ -1515,9 +1542,23 @@ async fn run_native_reference_acceptance(scenario: NativeAcceptanceScenario) {
 
     println!("PASS separate acceptance source volume disposal");
 
-    if cancel_before_launch {
-        println!("M05_NATIVE_PRELAUNCH_CANCELLATION_ACCEPTANCE_OK");
-    } else {
-        println!("M05_NATIVE_REFERENCE_ACCEPTANCE_OK");
+    match scenario {
+        NativeAcceptanceScenario::NormalCompletion => {
+            println!("M05_NATIVE_REFERENCE_ACCEPTANCE_OK");
+        }
+
+        NativeAcceptanceScenario::PrelaunchCancellation => {
+            println!("M05_NATIVE_PRELAUNCH_CANCELLATION_ACCEPTANCE_OK");
+        }
+
+        NativeAcceptanceScenario::NestedScript => {
+            println!("M05_NATIVE_NESTED_SCRIPT_ACCEPTANCE_OK");
+        }
+
+        NativeAcceptanceScenario::NativeRemovalFailure => {
+            unreachable!(
+                "Removal failure scenario must complete its independent reconciliation acceptance path"
+            );
+        }
     }
 }

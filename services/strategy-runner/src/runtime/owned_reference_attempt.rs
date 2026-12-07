@@ -447,14 +447,19 @@ impl OwnedReferenceAttempt {
     // Controlled reference execution
     // -----------------------------------------------------------------
 
-    /// Starts the existing approved reference script
-    /// and independently verifies native membership.
+    /// Starts a validated Python SCRIPT entry point
+    /// through the trusted execution gate.
     ///
-    /// No arbitrary researcher source is enabled.
+    /// Independently verifies the original container
+    /// identity, native process membership and exact
+    /// immutable launcher command before release.
     ///
-    /// The existing reference-only restriction and
-    /// cooperative cancellation implementation remain
-    /// authoritative.
+    /// The historical method name is retained for
+    /// internal compatibility.
+    ///
+    /// This interface is restricted to trusted worker
+    /// infrastructure. It does not authorize users,
+    /// projects or unrestricted researcher execution.
     ///
     /// A process that exits before native membership
     /// has been established requires reconciliation.

@@ -21,9 +21,9 @@ use super::docker_source::{
     verify_prepared_source,
 };
 use super::docker_transport::{DockerTransport, TransportError};
-use super::reference_gate::{GATE_ENTRY_POINT, GATE_EXECUTABLE, gate_arguments};
 use super::sandbox_lifecycle::{LifecycleError, SandboxIdentity, SandboxLifecycle, SandboxPhase};
 use super::sandbox_specification::{ApprovedEnvironment, SandboxSpecification};
+use super::script_gate::ScriptGateCommand;
 
 const NAME_DOMAIN: &[u8] = b"QuantDesk/M05/container/v1\0";
 
@@ -36,13 +36,6 @@ pub const SCRATCH_TMPFS: &str =
     "/scratch:rw,nosuid,nodev,noexec,size=128m,nr_inodes=512,uid=65532,gid=65532,mode=0700";
 
 pub const SHM_SIZE_BYTES: u64 = 1_048_576;
-
-const REFERENCE_SOURCE_DIGEST: &str =
-    "sha256:cf16c7aaa90d0722350d38da60ecb9f9f539b580ab7d59449ea946d2ce931c45";
-
-const REFERENCE_ENTRY_ID: &str = "main";
-
-const REFERENCE_ENTRY_PATH: &str = "main.py";
 
 // ---------------------------------------------------------------------
 // Execution configuration
@@ -64,13 +57,16 @@ impl ContainerLaunchMode {
             Self::DirectScript => Ok(()),
 
             Self::GatedReference => {
-                if specification.source_digest() != REFERENCE_SOURCE_DIGEST
-                    || specification.entry_point_file_id() != REFERENCE_ENTRY_ID
-                    || specification.entry_point_path() != REFERENCE_ENTRY_PATH
-                    || specification.absolute_entry_point() != GATE_ENTRY_POINT
-                {
-                    return Err(CreationError::InvalidBinding);
-                }
+                // The historical GatedReference mode now
+                // supports any validated SCRIPT entry point.
+                //
+                // The immutable sandbox specification and
+                // prepared source binding remain authoritative.
+                //
+                // Command construction alone does not
+                // authorize researcher execution.
+                ScriptGateCommand::from_specification(specification)
+                    .map_err(|_| CreationError::InvalidBinding)?;
 
                 Ok(())
             }
@@ -191,9 +187,13 @@ impl DockerContainerPlan {
     ) -> CreationResult<Self> {
         Self::new_with_mode(specification, source, ContainerLaunchMode::DirectScript)
     }
-
-    /// Constructs the gated plan for the exact
-    /// approved reference source archive.
+    /// Constructs a gated container plan from a validated
+    /// immutable SCRIPT specification and prepared source.
+    ///
+    /// The historical method name is retained for internal
+    /// compatibility.
+    ///
+    /// Container planning does not authorize startup.
     pub fn new_gated_reference(
         specification: &SandboxSpecification,
         source: &PreparedSourceBinding,
@@ -256,7 +256,7 @@ impl DockerContainerPlan {
             &labels,
             cgroup_plan.docker_parent(),
             launch_mode,
-        );
+        )?;
 
         Ok(Self {
             name,
@@ -296,7 +296,6 @@ impl DockerContainerPlan {
 // ---------------------------------------------------------------------
 // Fixed Docker argument construction
 // ---------------------------------------------------------------------
-
 fn build_arguments(
     name: &str,
     specification: &SandboxSpecification,
@@ -304,7 +303,7 @@ fn build_arguments(
     labels: &BTreeMap<String, String>,
     cgroup_parent: &str,
     launch_mode: ContainerLaunchMode,
-) -> Vec<String> {
+) -> CreationResult<Vec<String>> {
     let limits = specification.limits();
     let isolation = specification.isolation();
 
@@ -399,18 +398,22 @@ fn build_arguments(
         }
 
         ContainerLaunchMode::GatedReference => {
-            push_option(&mut arguments, "--entrypoint", GATE_EXECUTABLE);
+            let gate = ScriptGateCommand::from_specification(specification)
+                .map_err(|_| CreationError::InvalidBinding)?;
+
+            push_option(&mut arguments, "--entrypoint", gate.executable());
 
             arguments.push(specification.image_id().to_owned());
 
-            // Exact embedded trusted launcher.
-            // No shell and no researcher-supplied code
-            // are interpolated into this argument.
-            arguments.extend(gate_arguments());
+            // The immutable trusted launcher and selected
+            // Python entry point are separate arguments.
+            //
+            // No shell or researcher code interpolation.
+            arguments.extend_from_slice(gate.arguments());
         }
     }
 
-    arguments
+    Ok(arguments)
 }
 
 fn push_option(arguments: &mut Vec<String>, option: &str, value: impl Into<String>) {
@@ -468,9 +471,11 @@ pub async fn create_unstarted(
     )
     .await
 }
-
-/// Allocates an unstarted, signal-gated reference
-/// container.
+/// Allocates an unstarted, signal-gated Python container
+/// for a validated immutable SCRIPT specification.
+///
+/// The historical method name is retained for internal
+/// compatibility.
 ///
 /// Does not authorize startup or release.
 pub async fn create_gated_reference_unstarted(
@@ -509,8 +514,7 @@ async fn create_unstarted_with_mode(
     {
         return Err(CreationError::InvalidBinding);
     }
-
-    // Reject an unsupported gated source before
+    // Reject an invalid launch configuration before
     // contacting Docker or allocating resources.
     launch_mode.validate(specification)?;
 

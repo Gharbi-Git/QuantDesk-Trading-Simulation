@@ -40,10 +40,11 @@ use super::docker_transport::{CapturedOutput, DockerTransport};
 
 use super::reference_gate::{
     GATE_EXIT_CANCELLED, GATE_EXIT_FAILURE, GATE_EXIT_TIMEOUT, GateError, MAX_COMMAND_LINE_BYTES,
-    MAX_STATUS_BYTES, gate_signal_handlers_ready, verify_gate_command_line,
+    MAX_STATUS_BYTES, gate_signal_handlers_ready,
 };
 
 use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase, StopReason};
+use super::script_gate::ScriptGateCommand;
 
 const PROC_ROOT: &str = "/proc";
 
@@ -253,11 +254,19 @@ impl PinnedProcess {
         parse_unified_membership(&bytes).map_err(|_| RuntimeBindingError::InvalidMembership)
     }
 
-    fn gate_ready(&self) -> RuntimeBindingResult<bool> {
+    fn gate_ready(&self, expected_gate: &ScriptGateCommand) -> RuntimeBindingResult<bool> {
         let command_line = self.read_file("cmdline", MAX_COMMAND_LINE_BYTES)?;
 
-        verify_gate_command_line(&command_line)?;
+        // Independently verify the original pinned
+        // Linux process against the complete expected
+        // immutable general launcher command.
+        expected_gate
+            .verify_command_line(&command_line)
+            .map_err(|_| GateError::InvalidCommandLine)?;
 
+        // Exact command-line evidence alone is
+        // insufficient. Both signal handlers must
+        // also be installed and available.
         let status = self.read_file("status", MAX_STATUS_BYTES)?;
 
         Ok(gate_signal_handlers_ready(&status)?)
@@ -551,6 +560,7 @@ fn observe_gate_membership(
     process: &PinnedProcess,
     creation: &ContainerCreationReceipt,
     parent: &AttemptParent,
+    expected_gate: &ScriptGateCommand,
 ) -> RuntimeBindingResult<(CgroupPath, bool)> {
     let plan = creation.plan().cgroup_plan();
 
@@ -565,7 +575,10 @@ fn observe_gate_membership(
 
     require_live_parent(parent.observe()?)?;
 
-    let ready = process.gate_ready()?;
+    // Verify both the original native process
+    // placement and the immutable selected
+    // Python launcher command.
+    let ready = process.gate_ready(expected_gate)?;
 
     Ok((membership, ready))
 }
@@ -657,6 +670,26 @@ pub(super) async fn execute_bound_reference(
     if creation.plan().launch_mode() != ContainerLaunchMode::GatedReference
         || creation.identity().attempt() != lifecycle.attempt()
         || parent.path() != creation.plan().cgroup_plan().kernel_parent()
+    {
+        return Err(RuntimeBindingError::InvalidBinding);
+    }
+
+    // Construct the expected launcher directly from
+    // the authoritative immutable specification.
+    //
+    // Never reconstruct expected process arguments
+    // from an observed native process.
+    let expected_gate = ScriptGateCommand::from_specification(request.specification)
+        .map_err(|_| RuntimeBindingError::InvalidBinding)?;
+
+    // Retain the original selected entry-point
+    // association before allowing startup.
+    if creation
+        .plan()
+        .labels()
+        .get("io.quantdesk.source.entry-path")
+        .map(String::as_str)
+        != Some(expected_gate.relative_entry_point())
     {
         return Err(RuntimeBindingError::InvalidBinding);
     }
@@ -776,8 +809,8 @@ pub(super) async fn execute_bound_reference(
             return Err(RuntimeBindingError::CancelledBeforeRelease);
         }
 
-        // First independent native observation.
-        let (first_membership, first_ready) = observe_gate_membership(&process, creation, parent)?;
+        let (first_membership, first_ready) =
+            observe_gate_membership(&process, creation, parent, &expected_gate)?;
 
         if !first_ready {
             wait_for_next_observation(deadline).await?;
@@ -791,7 +824,7 @@ pub(super) async fn execute_bound_reference(
         require_same_launch(&second_observation, pid, &started_at)?;
 
         let (second_membership, second_ready) =
-            observe_gate_membership(&process, creation, parent)?;
+            observe_gate_membership(&process, creation, parent, &expected_gate)?;
 
         if first_membership != second_membership {
             return Err(RuntimeBindingError::MembershipMismatch);
