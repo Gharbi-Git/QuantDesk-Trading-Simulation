@@ -55,6 +55,7 @@ pub enum InspectionError {
     TransportFailed,
     LifecycleTransitionFailed,
     DeadlineExceeded,
+    IdentityMismatch,
 }
 
 impl fmt::Display for InspectionError {
@@ -998,6 +999,104 @@ fn parse_document(bytes: &[u8]) -> InspectionResult<Value> {
 
     Ok(document.0)
 }
+// ---------------------------------------------------------------------
+// Independent container removal verification
+// ---------------------------------------------------------------------
+
+/// Result of a strict Docker container listing.
+///
+/// This represents Docker daemon observation only.
+/// It does not independently prove native cgroup cleanup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerPresence {
+    Present,
+    Absent,
+}
+
+fn valid_runtime_container_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+/// Parses Docker's --quiet --no-trunc container listing.
+///
+/// Empty stdout means no matching containers.
+///
+/// Nonempty output must contain exactly one complete
+/// lowercase Docker container ID per line.
+fn parse_container_id_listing(bytes: &[u8]) -> InspectionResult<Vec<&str>> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let document = std::str::from_utf8(bytes).map_err(|_| InspectionError::InvalidResponse)?;
+
+    let identifiers: Vec<&str> = document.lines().collect();
+
+    if identifiers.is_empty() {
+        return Err(InspectionError::InvalidResponse);
+    }
+
+    for identifier in &identifiers {
+        if !valid_runtime_container_id(identifier) {
+            return Err(InspectionError::InvalidResponse);
+        }
+    }
+
+    Ok(identifiers)
+}
+
+/// Verifies whether the original immutable container
+/// appears in an independently obtained Docker listing.
+///
+/// A different ID is an identity conflict, never absence.
+pub fn verify_container_absence_output(
+    bytes: &[u8],
+    expected_runtime_id: &str,
+) -> InspectionResult<ContainerPresence> {
+    if !valid_runtime_container_id(expected_runtime_id) {
+        return Err(InspectionError::InvalidBinding);
+    }
+
+    let identifiers = parse_container_id_listing(bytes)?;
+
+    match identifiers.as_slice() {
+        [] => Ok(ContainerPresence::Absent),
+
+        [observed] if *observed == expected_runtime_id => Ok(ContainerPresence::Present),
+
+        [_] => Err(InspectionError::IdentityMismatch),
+
+        _ => Err(InspectionError::IdentityMismatch),
+    }
+}
+
+/// Verifies the acknowledgement returned by docker rm.
+///
+/// The acknowledgement must contain exactly the original
+/// complete container ID. It is not absence evidence.
+pub fn verify_container_removal_response(
+    bytes: &[u8],
+    expected_runtime_id: &str,
+) -> InspectionResult<()> {
+    if !valid_runtime_container_id(expected_runtime_id) {
+        return Err(InspectionError::InvalidBinding);
+    }
+
+    let identifiers = parse_container_id_listing(bytes)?;
+
+    match identifiers.as_slice() {
+        [observed] if *observed == expected_runtime_id => Ok(()),
+
+        [] => Err(InspectionError::InvalidResponse),
+
+        [_] => Err(InspectionError::IdentityMismatch),
+
+        _ => Err(InspectionError::IdentityMismatch),
+    }
+}
 
 // ---------------------------------------------------------------------
 // Phase 6.4E.1 — Independent process observation
@@ -1372,5 +1471,106 @@ mod cgroup_parent_tests {
             verify_parent_document(&bytes, "",),
             Err(InspectionError::InvalidBinding),
         );
+    }
+    #[cfg(test)]
+    mod removal_verification_tests {
+        use super::*;
+
+        const EXPECTED_ID: &str =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        const OTHER_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        #[test]
+        fn accepts_empty_listing_as_absence() {
+            assert_eq!(
+                verify_container_absence_output(b"", EXPECTED_ID),
+                Ok(ContainerPresence::Absent),
+            );
+        }
+
+        #[test]
+        fn recognizes_exact_original_container() {
+            let output = format!("{EXPECTED_ID}\n");
+
+            assert_eq!(
+                verify_container_absence_output(output.as_bytes(), EXPECTED_ID,),
+                Ok(ContainerPresence::Present),
+            );
+        }
+
+        #[test]
+        fn accepts_crlf_listing() {
+            let output = format!("{EXPECTED_ID}\r\n");
+
+            assert_eq!(
+                verify_container_absence_output(output.as_bytes(), EXPECTED_ID,),
+                Ok(ContainerPresence::Present),
+            );
+        }
+
+        #[test]
+        fn rejects_container_id_substitution() {
+            let output = format!("{OTHER_ID}\n");
+
+            assert_eq!(
+                verify_container_absence_output(output.as_bytes(), EXPECTED_ID,),
+                Err(InspectionError::IdentityMismatch),
+            );
+        }
+
+        #[test]
+        fn rejects_truncated_container_id() {
+            assert_eq!(
+                verify_container_absence_output(b"0123456789abcdef\n", EXPECTED_ID,),
+                Err(InspectionError::InvalidResponse),
+            );
+        }
+
+        #[test]
+        fn rejects_multiple_container_ids() {
+            let output = format!("{EXPECTED_ID}\n{EXPECTED_ID}\n");
+
+            assert_eq!(
+                verify_container_absence_output(output.as_bytes(), EXPECTED_ID,),
+                Err(InspectionError::IdentityMismatch),
+            );
+        }
+
+        #[test]
+        fn rejects_blank_listing_lines() {
+            assert_eq!(
+                verify_container_absence_output(b"\n", EXPECTED_ID,),
+                Err(InspectionError::InvalidResponse),
+            );
+        }
+
+        #[test]
+        fn requires_exact_removal_acknowledgement() {
+            let output = format!("{EXPECTED_ID}\n");
+
+            assert_eq!(
+                verify_container_removal_response(output.as_bytes(), EXPECTED_ID,),
+                Ok(()),
+            );
+        }
+
+        #[test]
+        fn rejects_removal_acknowledgement_substitution() {
+            let output = format!("{OTHER_ID}\n");
+
+            assert_eq!(
+                verify_container_removal_response(output.as_bytes(), EXPECTED_ID,),
+                Err(InspectionError::IdentityMismatch),
+            );
+        }
+
+        #[test]
+        fn rejects_empty_removal_acknowledgement() {
+            assert_eq!(
+                verify_container_removal_response(b"", EXPECTED_ID,),
+                Err(InspectionError::InvalidResponse),
+            );
+        }
     }
 }

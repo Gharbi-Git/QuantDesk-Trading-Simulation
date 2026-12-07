@@ -14,6 +14,8 @@
 use super::docker_container::ContainerCreationReceipt;
 use super::docker_container::DockerContainerPlan;
 use super::docker_source::SourceVolumePlan;
+#[cfg(target_os = "linux")]
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
@@ -138,6 +140,21 @@ impl fmt::Debug for CapturedOutput {
             .field("stderr_bytes", &self.stderr.len())
             .finish()
     }
+}
+#[cfg(target_os = "linux")]
+fn remove_created_container_arguments(runtime_id: &str) -> [String; 3] {
+    [
+        "container".to_owned(),
+        "rm".to_owned(),
+        runtime_id.to_owned(),
+    ]
+}
+#[cfg(target_os = "linux")]
+fn valid_container_runtime_id(runtime_id: &str) -> bool {
+    runtime_id.len() == 64
+        && runtime_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 /// Trusted local Docker CLI configuration.
@@ -388,6 +405,167 @@ impl DockerTransport {
         )
         .await
     }
+    // -------------------------------------------------------------
+    // Independent container removal observation
+    // -------------------------------------------------------------
+
+    /// Lists the exact retained container ID.
+    ///
+    /// --all includes stopped containers.
+    /// --no-trunc requires the complete immutable ID.
+    /// --quiet produces one ID per matching container.
+    ///
+    /// An empty successful response means the exact
+    /// container ID is absent from this Docker engine.
+    ///
+    /// No Docker mutation is performed.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn list_created_container_by_id(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        let runtime_id = receipt.identity().runtime_id();
+
+        if receipt.plan().launch_mode()
+            != super::docker_container::ContainerLaunchMode::GatedReference
+            || !valid_container_runtime_id(runtime_id)
+        {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        run_command(
+            self.build_created_container_presence_command(runtime_id),
+            deadline,
+            4096,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
+    /// Searches for containers carrying every immutable
+    /// label belonging to the original attempt.
+    ///
+    /// A different container ID matching those labels
+    /// is a replacement or identity conflict.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn list_attempt_containers(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        if receipt.plan().launch_mode()
+            != super::docker_container::ContainerLaunchMode::GatedReference
+            || !valid_container_runtime_id(receipt.identity().runtime_id())
+            || receipt.plan().labels().is_empty()
+        {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        run_command(
+            self.build_attempt_container_list_command(receipt.plan().labels()),
+            deadline,
+            4096,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
+    /// Searches for containers matching the deterministic
+    /// name assigned to this attempt.
+    ///
+    /// Docker's name filter can match partial names.
+    /// The returned IDs are therefore independently
+    /// checked against the original immutable ID.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn list_named_containers(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        if receipt.plan().launch_mode()
+            != super::docker_container::ContainerLaunchMode::GatedReference
+            || !valid_container_runtime_id(receipt.identity().runtime_id())
+            || receipt.plan().name().is_empty()
+        {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        run_command(
+            self.build_named_container_list_command(receipt.plan().name()),
+            deadline,
+            4096,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
+    #[cfg(target_os = "linux")]
+    fn build_created_container_presence_command(&self, runtime_id: &str) -> Command {
+        let mut command = self.base_command();
+
+        command.args([
+            "container",
+            "ls",
+            "--all",
+            "--no-trunc",
+            "--quiet",
+            "--filter",
+        ]);
+
+        command.arg(format!("id={runtime_id}"));
+
+        command
+    }
+
+    #[cfg(target_os = "linux")]
+    fn build_attempt_container_list_command(&self, labels: &BTreeMap<String, String>) -> Command {
+        let mut command = self.base_command();
+
+        command.args(["container", "ls", "--all", "--no-trunc", "--quiet"]);
+
+        for (key, value) in labels {
+            command.arg("--filter").arg(format!("label={key}={value}"));
+        }
+
+        command
+    }
+
+    #[cfg(target_os = "linux")]
+    fn build_named_container_list_command(&self, name: &str) -> Command {
+        let mut command = self.base_command();
+
+        command.args([
+            "container",
+            "ls",
+            "--all",
+            "--no-trunc",
+            "--quiet",
+            "--filter",
+        ]);
+
+        command.arg(format!("name={name}"));
+
+        command
+    }
     /// Starts one previously verified container.
     ///
     /// This operation is deliberately detached.
@@ -440,6 +618,49 @@ impl DockerTransport {
 
         run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
     }
+
+    /// Removes exactly the container bound to its retained creation receipt.
+    ///
+    /// Preconditions:
+    /// - The caller has independently established whole-sandbox quiescence.
+    /// - The creation receipt is the original trusted receipt.
+    ///
+    /// Docker refuses to remove a running container because this operation
+    /// deliberately does not use --force.
+    ///
+    /// The source volume is preserved because --volumes is never supplied.
+    ///
+    /// A successful Docker response is not independent proof of absence.
+    /// The caller must verify removal separately.
+    ///
+    /// No automatic retries are performed.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn remove_created_container(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+
+        self.validate_configuration()?;
+
+        if receipt.plan().launch_mode()
+            != super::docker_container::ContainerLaunchMode::GatedReference
+        {
+            return Err(TransportError::InvalidConfiguration);
+        }
+
+        let mut command = self.base_command();
+
+        command.args(remove_created_container_arguments(
+            receipt.identity().runtime_id(),
+        ));
+
+        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+    }
+
     #[cfg(target_os = "linux")]
     pub(super) async fn release_created_container(
         &self,
@@ -913,6 +1134,127 @@ mod tests {
                 "--format",
                 "{{json .}}",
                 name.as_str(),
+            ]
+        );
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn removal_arguments_target_exact_container_without_force_or_volume_deletion() {
+        let runtime_id = "0123456789abcdef".repeat(4);
+
+        let arguments = remove_created_container_arguments(&runtime_id);
+
+        assert_eq!(
+            arguments,
+            ["container".to_owned(), "rm".to_owned(), runtime_id,]
+        );
+
+        assert!(!arguments.iter().any(|argument| {
+            matches!(argument.as_str(), "--force" | "-f" | "--volumes" | "-v")
+        }));
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exact_presence_query_uses_full_runtime_id() {
+        let transport = test_transport();
+
+        let runtime_id = "0123456789abcdef".repeat(4);
+
+        let command = transport.build_created_container_presence_command(&runtime_id);
+
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+
+        let filter = format!("id={runtime_id}");
+
+        assert_eq!(
+            arguments,
+            [
+                "--host",
+                LOCAL_DOCKER_HOST,
+                "--config",
+                transport.config_directory.to_str().unwrap(),
+                "container",
+                "ls",
+                "--all",
+                "--no-trunc",
+                "--quiet",
+                "--filter",
+                filter.as_str(),
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn attempt_listing_uses_all_immutable_labels() {
+        let transport = test_transport();
+
+        let labels = BTreeMap::from([
+            ("io.quantdesk.attempt".to_owned(), "attempt-1".to_owned()),
+            (
+                "io.quantdesk.execution".to_owned(),
+                "execution-1".to_owned(),
+            ),
+        ]);
+
+        let command = transport.build_attempt_container_list_command(&labels);
+
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+
+        assert_eq!(
+            arguments,
+            [
+                "--host",
+                LOCAL_DOCKER_HOST,
+                "--config",
+                transport.config_directory.to_str().unwrap(),
+                "container",
+                "ls",
+                "--all",
+                "--no-trunc",
+                "--quiet",
+                "--filter",
+                "label=io.quantdesk.attempt=attempt-1",
+                "--filter",
+                "label=io.quantdesk.execution=execution-1",
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn named_container_listing_uses_deterministic_name() {
+        let transport = test_transport();
+
+        let name = "quantdesk-m05-attempt-123456";
+
+        let command = transport.build_named_container_list_command(name);
+
+        let arguments: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_str().unwrap())
+            .collect();
+
+        assert_eq!(
+            arguments,
+            [
+                "--host",
+                LOCAL_DOCKER_HOST,
+                "--config",
+                transport.config_directory.to_str().unwrap(),
+                "container",
+                "ls",
+                "--all",
+                "--no-trunc",
+                "--quiet",
+                "--filter",
+                "name=quantdesk-m05-attempt-123456",
             ]
         );
     }
