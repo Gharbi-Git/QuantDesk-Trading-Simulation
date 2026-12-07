@@ -1,0 +1,692 @@
+//! Native acceptance of bounded binary source
+//! transfer through the actual trusted Docker CLI.
+//!
+//! This module is deliberately test-only.
+//!
+//! Demonstrates real source volume allocation,
+//! Rust materialization through stdin and separate
+//! independent read-only verification through stdin.
+//!
+//! Does not issue TrustedStagingReceipt.
+//!
+//! Requires exclusive trusted access to the
+//! acceptance resources on the selected engine.
+//!
+//! Unexpected failures retain allocated source
+//! volumes for trusted diagnosis.
+
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{
+    CapturedOutput, DockerTransport, MAX_DOCKER_STDERR_BYTES, MAX_DOCKER_STDOUT_BYTES, run_command,
+    run_command_with_input,
+};
+
+use crate::runtime::docker_engine::verify_engine;
+
+use crate::runtime::docker_source::{SourceVolumeLabels, SourceVolumePlan};
+
+use crate::runtime::sandbox_lifecycle::AttemptIdentity;
+
+use crate::runtime::sandbox_specification::SourceSelection;
+
+use crate::runtime::source_archive::{ArchiveMetadata, validate_source_archive};
+
+use crate::runtime::source_provisioning_input::write_source_input;
+
+use crate::runtime::validated_workspace::validate_workspace_paths;
+
+use crate::runtime::workspace_manifest::validate_workspace_hierarchy;
+
+const DOCKER_EXECUTABLE: &str = "/usr/local/bin/docker";
+
+const PROVISIONER_EXECUTABLE: &str = "/usr/local/bin/source-provisioner";
+
+const PORTABLE_ARCHIVE: &[u8] =
+    include_bytes!("../../../../../tests/contracts/fixtures/source-archives/v1/portable.zip");
+
+const PORTABLE_METADATA: &[u8] =
+    include_bytes!("../../../../../tests/contracts/fixtures/source-archives/v1/portable.json");
+
+const COMPRESSIBLE_ARCHIVE: &[u8] =
+    include_bytes!("../../../../../tests/contracts/fixtures/source-archives/v1/compressible.zip");
+
+const COMPRESSIBLE_METADATA: &[u8] =
+    include_bytes!("../../../../../tests/contracts/fixtures/source-archives/v1/compressible.json");
+
+struct Fixture {
+    name: &'static str,
+    metadata: &'static [u8],
+    archive: &'static [u8],
+    entry_id: &'static str,
+    entry_path: &'static str,
+}
+
+const FIXTURES: [Fixture; 2] = [
+    Fixture {
+        name: "portable",
+
+        metadata: PORTABLE_METADATA,
+
+        archive: PORTABLE_ARCHIVE,
+
+        entry_id: "analysis",
+
+        entry_path: "models/analyse_é.py",
+    },
+    Fixture {
+        name: "compressible",
+
+        metadata: COMPRESSIBLE_METADATA,
+
+        archive: COMPRESSIBLE_ARCHIVE,
+
+        entry_id: "repetitive",
+
+        entry_path: "repetitive.py",
+    },
+];
+
+// ----------------------------------------------------------
+// Strict acceptance evidence
+// ----------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HelperDocument {
+    volume_name: String,
+
+    workspace_subpath: String,
+
+    archive_digest: String,
+
+    labels: SourceVolumeLabels,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObservedVolume {
+    name: String,
+
+    driver: String,
+
+    scope: String,
+
+    options: Option<BTreeMap<String, String>>,
+
+    labels: SourceVolumeLabels,
+}
+
+fn require_clean_output(output: &CapturedOutput) {
+    assert!(
+        output.stderr().is_empty(),
+        "Unexpected trusted Docker diagnostic output",
+    );
+}
+
+fn output_text(output: &CapturedOutput) -> &str {
+    require_clean_output(output);
+
+    std::str::from_utf8(output.stdout()).expect("Expected valid UTF-8 Docker output")
+}
+
+fn verify_helper_document(document: &str, plan: &SourceVolumePlan) {
+    let observed: HelperDocument =
+        serde_json::from_str(document).expect("Invalid source helper document");
+
+    assert_eq!(observed.volume_name, plan.name(),);
+
+    assert_eq!(observed.workspace_subpath, plan.subpath(),);
+
+    assert_eq!(observed.archive_digest, plan.archive_digest(),);
+
+    assert_eq!(&observed.labels, plan.labels(),);
+}
+
+fn verify_helper_output(
+    output: &CapturedOutput,
+    plan: &SourceVolumePlan,
+    expected_marker: Option<&str>,
+) {
+    let mut lines = output_text(output).lines();
+
+    let document = lines.next().expect("Missing source helper document");
+
+    verify_helper_document(document, plan);
+
+    assert_eq!(lines.next(), expected_marker,);
+
+    assert!(
+        lines.next().is_none(),
+        "Unexpected additional helper output",
+    );
+}
+
+// ----------------------------------------------------------
+// Trusted acceptance Docker operations
+// ----------------------------------------------------------
+
+async fn docker_operation(
+    transport: &DockerTransport,
+    arguments: &[String],
+    deadline: Instant,
+) -> CapturedOutput {
+    let mut command = transport.base_command();
+
+    command.args(arguments);
+
+    run_command(
+        command,
+        deadline,
+        MAX_DOCKER_STDOUT_BYTES,
+        MAX_DOCKER_STDERR_BYTES,
+    )
+    .await
+    .expect("Trusted acceptance Docker operation failed")
+}
+
+async fn require_volume_absence(
+    transport: &DockerTransport,
+    plan: &SourceVolumePlan,
+    deadline: Instant,
+) {
+    let arguments = vec![
+        "volume".to_owned(),
+        "ls".to_owned(),
+        "--filter".to_owned(),
+        format!("name={}", plan.name(),),
+        "--format".to_owned(),
+        "{{.Name}}".to_owned(),
+    ];
+
+    let output = docker_operation(transport, &arguments, deadline).await;
+
+    assert!(
+        output_text(&output).is_empty(),
+        "Expected source volume absence",
+    );
+}
+
+async fn require_no_volume_consumers(
+    transport: &DockerTransport,
+    plan: &SourceVolumePlan,
+    deadline: Instant,
+) {
+    let arguments = vec![
+        "container".to_owned(),
+        "ls".to_owned(),
+        "--all".to_owned(),
+        "--no-trunc".to_owned(),
+        "--quiet".to_owned(),
+        "--filter".to_owned(),
+        format!("volume={}", plan.name(),),
+    ];
+
+    let output = docker_operation(transport, &arguments, deadline).await;
+
+    assert!(
+        output_text(&output).is_empty(),
+        "Unexpected source volume consumer",
+    );
+}
+
+async fn require_helper_absence(transport: &DockerTransport, helper_name: &str, deadline: Instant) {
+    let arguments = vec![
+        "container".to_owned(),
+        "ls".to_owned(),
+        "--all".to_owned(),
+        "--no-trunc".to_owned(),
+        "--quiet".to_owned(),
+        "--filter".to_owned(),
+        format!("name={helper_name}",),
+    ];
+
+    let output = docker_operation(transport, &arguments, deadline).await;
+
+    assert!(
+        output_text(&output).is_empty(),
+        "Expected acceptance helper absence",
+    );
+}
+
+async fn verify_volume_metadata(
+    transport: &DockerTransport,
+    plan: &SourceVolumePlan,
+    deadline: Instant,
+) {
+    let output = transport
+        .inspect_source_volume(plan, deadline)
+        .await
+        .unwrap();
+
+    require_clean_output(&output);
+
+    let observed: ObservedVolume = serde_json::from_slice(output.stdout()).unwrap();
+
+    assert_eq!(observed.name, plan.name(),);
+
+    assert_eq!(observed.driver, "local",);
+
+    assert_eq!(observed.scope, "local",);
+
+    assert!(observed.options.as_ref().is_none_or(BTreeMap::is_empty,),);
+
+    assert_eq!(&observed.labels, plan.labels(),);
+}
+
+async fn allocate_fresh_volume(
+    transport: &DockerTransport,
+    plan: &SourceVolumePlan,
+    deadline: Instant,
+) {
+    require_volume_absence(transport, plan, deadline).await;
+
+    let labels: BTreeMap<String, String> =
+        serde_json::from_value(serde_json::to_value(plan.labels()).unwrap()).unwrap();
+
+    let mut arguments = vec![
+        "volume".to_owned(),
+        "create".to_owned(),
+        "--driver".to_owned(),
+        "local".to_owned(),
+    ];
+
+    for (key, value) in labels {
+        arguments.push("--label".to_owned());
+
+        arguments.push(format!("{key}={value}"));
+    }
+
+    arguments.push(plan.name().to_owned());
+
+    let output = docker_operation(transport, &arguments, deadline).await;
+
+    assert_eq!(output_text(&output).trim(), plan.name(),);
+
+    verify_volume_metadata(transport, plan, deadline).await;
+
+    require_no_volume_consumers(transport, plan, deadline).await;
+}
+
+// ----------------------------------------------------------
+// Trusted helper invocation
+// ----------------------------------------------------------
+
+#[derive(Clone, Copy)]
+enum HelperMode {
+    Plan,
+    Stage,
+    Verify,
+}
+
+impl HelperMode {
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+
+            Self::Stage => "stage",
+
+            Self::Verify => "verify",
+        }
+    }
+
+    fn marker(self) -> Option<&'static str> {
+        match self {
+            Self::Plan => None,
+
+            Self::Stage => Some("M05_SOURCE_VOLUME_POPULATED_OK"),
+
+            Self::Verify => Some("M05_SOURCE_VOLUME_VERIFIED_OK"),
+        }
+    }
+}
+
+async fn invoke_helper(
+    transport: &DockerTransport,
+    plan: &SourceVolumePlan,
+    image_id: &str,
+    frame: &[u8],
+    mode: HelperMode,
+    deadline: Instant,
+) {
+    let helper_name = format!("{}-{}", plan.name(), mode.argument(),);
+
+    require_helper_absence(transport, &helper_name, deadline).await;
+
+    let mut command = transport.base_command();
+
+    command.args([
+        "run",
+        "--rm",
+        "--interactive",
+        "--pull=never",
+        "--network=none",
+        "--read-only",
+        "--user=65532:65532",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges=true",
+        "--memory=256m",
+        "--memory-swap=256m",
+        "--pids-limit=16",
+        "--cpus=1",
+        "--name",
+        helper_name.as_str(),
+    ]);
+
+    match mode {
+        HelperMode::Plan => {
+            // No source volume mount.
+        }
+
+        HelperMode::Stage => {
+            // First mount permits initialization
+            // from the approved image's seed.
+            command.arg("--mount").arg(format!(
+                "type=volume,source={},target=/staging",
+                plan.name(),
+            ));
+        }
+
+        HelperMode::Verify => {
+            // Independent helper receives only
+            // read-only access to the same volume.
+            command.arg("--mount").arg(format!(
+                "type=volume,source={},target=/staging,readonly,volume-nocopy",
+                plan.name(),
+            ));
+        }
+    }
+
+    let fence_generation = plan.attempt().fence_generation().to_string();
+
+    command.args([
+        "--entrypoint",
+        PROVISIONER_EXECUTABLE,
+        image_id,
+        mode.argument(),
+        plan.engine_id(),
+        plan.attempt().execution_id(),
+        plan.attempt().attempt_id(),
+        plan.attempt().worker_id(),
+        fence_generation.as_str(),
+        plan.archive_digest(),
+        plan.entry_point_file_id(),
+        plan.entry_point_path(),
+        "--stdin",
+    ]);
+
+    // No input files or host directories are
+    // mounted into this helper.
+    //
+    // The complete immutable source input
+    // travels through binary stdin.
+    let output = run_command_with_input(
+        command,
+        Some(frame),
+        deadline,
+        16 * 1024,
+        MAX_DOCKER_STDERR_BYTES,
+    )
+    .await
+    .expect("Native binary helper operation failed");
+
+    verify_helper_output(&output, plan, mode.marker());
+
+    require_helper_absence(transport, &helper_name, deadline).await;
+}
+
+// ----------------------------------------------------------
+// Approved acceptance infrastructure
+// ----------------------------------------------------------
+
+fn valid_image_id(image_id: &str) -> bool {
+    image_id.strip_prefix("sha256:").is_some_and(|digest| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    })
+}
+
+async fn verify_provisioner_image(
+    transport: &DockerTransport,
+    image_id: &str,
+    architecture: &str,
+    deadline: Instant,
+) {
+    assert!(
+        valid_image_id(image_id),
+        "Expected immutable provisioner image ID",
+    );
+
+    let output = run_command(
+        transport.build_image_inspect_command(image_id),
+        deadline,
+        MAX_DOCKER_STDOUT_BYTES,
+        MAX_DOCKER_STDERR_BYTES,
+    )
+    .await
+    .unwrap();
+
+    require_clean_output(&output);
+
+    let document: Value = serde_json::from_slice(output.stdout()).unwrap();
+
+    assert_eq!(document["Id"], image_id,);
+
+    assert_eq!(document["Os"], "linux",);
+
+    assert_eq!(document["Architecture"], architecture,);
+
+    assert_eq!(document["Config"]["User"], "65532:65532",);
+
+    assert_eq!(document["Config"]["WorkingDir"], "/input",);
+
+    assert_eq!(
+        document["Config"]["Entrypoint"],
+        json!([PROVISIONER_EXECUTABLE]),
+    );
+
+    assert!(
+        document["Config"]["Cmd"].is_null()
+            || document["Config"]["Cmd"]
+                .as_array()
+                .is_some_and(Vec::is_empty,),
+    );
+}
+
+fn create_private_configuration(run_id: &str) -> PathBuf {
+    let directory = PathBuf::from("/tmp").join(format!("quantdesk-e53c2-docker-{run_id}",));
+
+    DirBuilder::new().mode(0o700).create(&directory).unwrap();
+
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+
+    directory
+}
+
+// ----------------------------------------------------------
+// Genuine automated source provisioning acceptance
+// ----------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires trusted local Docker Engine access"]
+async fn provisions_and_verifies_source_over_native_docker_stdin() {
+    let run_id = std::env::var("QUANTDESK_E53C2_RUN_ID").unwrap();
+
+    let engine_id = std::env::var("QUANTDESK_E53C2_ENGINE_ID").unwrap();
+
+    let provisioner_image_id = std::env::var("QUANTDESK_E53C2_PROVISIONER_IMAGE_ID").unwrap();
+
+    assert_eq!(run_id.len(), 32,);
+
+    assert!(
+        run_id
+            .bytes()
+            .all(|byte| { byte.is_ascii_digit() || matches!(byte, b'a'..=b'f') }),
+    );
+
+    let configuration = create_private_configuration(&run_id);
+
+    let transport =
+        DockerTransport::new(PathBuf::from(DOCKER_EXECUTABLE), configuration.clone()).unwrap();
+
+    let engine = verify_engine(
+        &transport,
+        &engine_id,
+        Instant::now() + Duration::from_secs(30),
+    )
+    .await
+    .unwrap();
+
+    verify_provisioner_image(
+        &transport,
+        &provisioner_image_id,
+        engine.architecture().as_str(),
+        Instant::now() + Duration::from_secs(30),
+    )
+    .await;
+
+    println!("PASS trusted engine and provisioner image");
+
+    for fixture in FIXTURES {
+        // One absolute acceptance budget for
+        // all operations belonging to this case.
+        let deadline = Instant::now() + Duration::from_secs(120);
+
+        println!("FIXTURE={}", fixture.name,);
+
+        // Independently reconstruct the expected
+        // source plan inside the trusted worker.
+        let metadata = ArchiveMetadata::from_json(fixture.metadata).unwrap();
+
+        let archive = validate_source_archive(fixture.archive, &metadata).unwrap();
+
+        let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+
+        let workspace = validate_workspace_paths(&hierarchy).unwrap();
+
+        let execution_id = format!("e53c2-execution-{}-{run_id}", fixture.name,);
+
+        let attempt_id = format!("e53c2-attempt-{}-{run_id}", fixture.name,);
+
+        let attempt =
+            AttemptIdentity::new(&execution_id, &attempt_id, "e53c2-native-worker", 1).unwrap();
+
+        let plan = SourceVolumePlan::from_workspace(
+            attempt,
+            &engine_id,
+            &workspace,
+            SourceSelection {
+                archive_digest: workspace.digest(),
+
+                entry_point_file_id: fixture.entry_id,
+
+                entry_point_path: fixture.entry_path,
+            },
+        )
+        .unwrap();
+
+        let mut frame = Vec::new();
+
+        write_source_input(&mut frame, fixture.metadata, fixture.archive).unwrap();
+
+        println!("SOURCE_VOLUME={}", plan.name(),);
+
+        println!("PASS independently validated worker source plan");
+
+        // Planning receives the original frame
+        // through Docker stdin, without a volume.
+        invoke_helper(
+            &transport,
+            &plan,
+            &provisioner_image_id,
+            &frame,
+            HelperMode::Plan,
+            deadline,
+        )
+        .await;
+
+        require_volume_absence(&transport, &plan, deadline).await;
+
+        println!("PASS native binary planning without volume allocation");
+
+        verify_engine(&transport, &engine_id, deadline)
+            .await
+            .unwrap();
+
+        allocate_fresh_volume(&transport, &plan, deadline).await;
+
+        println!("PASS automated fresh dedicated volume allocation");
+
+        // Populate the genuine volume without
+        // a host source bind mount.
+        invoke_helper(
+            &transport,
+            &plan,
+            &provisioner_image_id,
+            &frame,
+            HelperMode::Stage,
+            deadline,
+        )
+        .await;
+
+        require_no_volume_consumers(&transport, &plan, deadline).await;
+
+        verify_volume_metadata(&transport, &plan, deadline).await;
+
+        println!("PASS native binary source materialization");
+
+        // Independently validate the same
+        // immutable source through a different
+        // read-only helper invocation.
+        invoke_helper(
+            &transport,
+            &plan,
+            &provisioner_image_id,
+            &frame,
+            HelperMode::Verify,
+            deadline,
+        )
+        .await;
+
+        require_no_volume_consumers(&transport, &plan, deadline).await;
+
+        verify_volume_metadata(&transport, &plan, deadline).await;
+
+        println!("PASS independent native binary read-only verification");
+
+        println!("PASS no remaining acceptance volume consumers");
+
+        // No TrustedStagingReceipt is issued.
+        //
+        // Automatic removal here is solely
+        // acceptance resource disposal.
+        verify_engine(&transport, &engine_id, deadline)
+            .await
+            .unwrap();
+
+        let removal_arguments = vec!["volume".to_owned(), "rm".to_owned(), plan.name().to_owned()];
+
+        let removal = docker_operation(&transport, &removal_arguments, deadline).await;
+
+        assert_eq!(output_text(&removal).trim(), plan.name(),);
+
+        require_volume_absence(&transport, &plan, deadline).await;
+
+        println!("PASS separate acceptance volume disposal");
+
+        println!("M05_NATIVE_BINARY_SOURCE_CASE_OK={}", fixture.name,);
+    }
+
+    fs::remove_dir(configuration).unwrap();
+
+    println!("M05_NATIVE_BINARY_SOURCE_ACCEPTANCE_OK");
+}

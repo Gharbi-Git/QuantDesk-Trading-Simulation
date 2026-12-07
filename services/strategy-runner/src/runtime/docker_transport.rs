@@ -23,8 +23,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::sandbox_specification::ApprovedEnvironment;
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Child;
+use super::source_provisioning_input::MAX_SOURCE_INPUT_BYTES;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStdin};
 use tokio::time::{timeout, timeout_at};
 
 pub const MAX_DOCKER_STDOUT_BYTES: usize = 1024 * 1024;
@@ -701,8 +702,34 @@ fn configure_platform_environment(_command: &mut Command) {
     }
 }
 
+/// Executes an existing trusted Docker operation
+/// without supplying standard input.
+///
+/// Preserves the original transport interface.
 async fn run_command(
     command: Command,
+    deadline: Instant,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> TransportResult<CapturedOutput> {
+    run_command_with_input(command, None, deadline, stdout_limit, stderr_limit).await
+}
+
+/// Executes a trusted Docker operation with optional
+/// bounded binary input.
+///
+/// The caller must construct an allowlisted command
+/// from trusted infrastructure configuration.
+///
+/// Standard input, standard output, standard error
+/// and local process completion are handled
+/// concurrently under one absolute deadline.
+///
+/// This function does not establish daemon-side
+/// cancellation, helper termination or rollback.
+async fn run_command_with_input(
+    command: Command,
+    input: Option<&[u8]>,
     deadline: Instant,
     stdout_limit: usize,
     stderr_limit: usize,
@@ -711,39 +738,66 @@ async fn run_command(
         return Err(TransportError::DeadlineExceeded);
     }
 
+    // Reject invalid input before launching
+    // the trusted Docker client.
+    if input.is_some_and(|bytes| bytes.is_empty() || bytes.len() > MAX_SOURCE_INPUT_BYTES) {
+        return Err(TransportError::InvalidConfiguration);
+    }
+
     let mut command = tokio::process::Command::from(command);
 
+    let stdin_configuration = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+
     command
-        .stdin(Stdio::null())
+        .stdin(stdin_configuration)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
     let mut child = command.spawn().map_err(|_| TransportError::SpawnFailed)?;
 
+    // Take ownership of all configured pipes
+    // before waiting for the process.
+    //
+    // In particular, Child::wait must not close
+    // stdin while the input transfer is active.
+    let stdin = child.stdin.take();
+
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(cleanup_failure(&mut child, TransportError::IoFailure).await);
     };
 
+    if stdin.is_some() != input.is_some() {
+        return Err(cleanup_failure(&mut child, TransportError::IoFailure).await);
+    }
+
     let operation = timeout_at(tokio::time::Instant::from_std(deadline), async {
-        // Drain both streams concurrently while
-        // independently observing process exit.
+        // All four operations progress
+        // concurrently.
         //
-        // This avoids waiting for process exit
-        // while a full pipe blocks the client.
+        // Writing all input before draining
+        // output could deadlock when a pipe
+        // reaches its operating-system limit.
         tokio::try_join!(
-            async { child.wait().await.map_err(|_| TransportError::IoFailure) },
+            async {
+                child.wait().await.map_err(|_| TransportError::IoFailure)
+            },
             capture_stream(stdout, stdout_limit, OutputStream::Stdout,),
             capture_stream(stderr, stderr_limit, OutputStream::Stderr,),
+            write_client_input(stdin, input,),
         )
     })
     .await;
 
     match operation {
-        Ok(Ok((status, stdout, stderr))) => {
-            // The client was already reaped.
-            // Do not accept a response obtained after
-            // the caller's operation deadline.
+        Ok(Ok((status, stdout, stderr, ()))) => {
+            // Successful evidence requires
+            // completion of the entire operation
+            // before the original deadline.
             if Instant::now() >= deadline {
                 return Err(TransportError::DeadlineExceeded);
             }
@@ -758,6 +812,41 @@ async fn run_command(
         Ok(Err(error)) => Err(cleanup_failure(&mut child, error).await),
 
         Err(_) => Err(cleanup_failure(&mut child, TransportError::DeadlineExceeded).await),
+    }
+}
+
+/// Transfers the exact binary input and explicitly
+/// closes the child's standard-input stream.
+///
+/// Closing stdin is required because the source
+/// provisioning protocol validates mandatory EOF.
+///
+/// No source bytes are formatted as text or logged.
+async fn write_client_input(
+    stdin: Option<ChildStdin>,
+    input: Option<&[u8]>,
+) -> TransportResult<()> {
+    match (stdin, input) {
+        (Some(mut stdin), Some(bytes)) => {
+            stdin
+                .write_all(bytes)
+                .await
+                .map_err(|_| TransportError::IoFailure)?;
+
+            stdin
+                .shutdown()
+                .await
+                .map_err(|_| TransportError::IoFailure)?;
+
+            // Explicitly release the pipe handle.
+            drop(stdin);
+
+            Ok(())
+        }
+
+        (None, None) => Ok(()),
+
+        _ => Err(TransportError::IoFailure),
     }
 }
 
@@ -884,6 +973,65 @@ mod tests {
 
             "sleep" => {
                 std::thread::sleep(Duration::from_secs(30));
+            }
+
+            "binary-input" | "full-duplex-input" => {
+                use std::io::Read;
+
+                if mode == "full-duplex-input" {
+                    // Produce more output than a typical
+                    // operating-system pipe can retain before
+                    // reading any input.
+                    //
+                    // A sequential parent implementation
+                    // could deadlock here.
+                    let output = vec![b'o'; 128 * 1024];
+
+                    let errors = vec![b'e'; 128 * 1024];
+
+                    {
+                        let mut stream = std::io::stdout().lock();
+
+                        stream.write_all(&output).unwrap();
+
+                        stream.flush().unwrap();
+                    }
+
+                    {
+                        let mut stream = std::io::stderr().lock();
+
+                        stream.write_all(&errors).unwrap();
+
+                        stream.flush().unwrap();
+                    }
+                }
+
+                let mut input = Vec::new();
+
+                std::io::stdin().lock().read_to_end(&mut input).unwrap();
+
+                assert_eq!(input.len(), 1024 * 1024,);
+
+                assert!(
+                    input
+                        .iter()
+                        .enumerate()
+                        .all(|(index, byte)| { *byte == (index % 256) as u8 }),
+                );
+
+                println!("QD_BINARY_INPUT_AND_EOF_VERIFIED");
+            }
+
+            "input-nonzero" => {
+                use std::io::Read;
+
+                let mut input = Vec::new();
+
+                std::io::stdin().lock().read_to_end(&mut input).unwrap();
+
+                assert_eq!(input, b"test-input",);
+
+                std::process::exit(7);
             }
 
             _ => {
@@ -1258,4 +1406,128 @@ mod tests {
             ]
         );
     }
+
+    fn binary_input_fixture() -> Vec<u8> {
+        (0..1024 * 1024).map(|index| (index % 256) as u8).collect()
+    }
+
+    #[tokio::test]
+    async fn transfers_exact_binary_input_and_eof() {
+        let input = binary_input_fixture();
+
+        let output = run_command_with_input(
+            fixture_command("binary-input"),
+            Some(&input),
+            budget(),
+            16 * 1024,
+            16 * 1024,
+        )
+        .await
+        .unwrap();
+
+        let stdout = std::str::from_utf8(output.stdout()).unwrap();
+
+        assert!(stdout.contains("QD_BINARY_INPUT_AND_EOF_VERIFIED"),);
+    }
+
+    #[tokio::test]
+    async fn transfers_input_while_draining_both_outputs() {
+        let input = binary_input_fixture();
+
+        let output = run_command_with_input(
+            fixture_command("full-duplex-input"),
+            Some(&input),
+            budget(),
+            256 * 1024,
+            256 * 1024,
+        )
+        .await
+        .unwrap();
+
+        assert!(output.stdout().len() >= 128 * 1024,);
+
+        assert!(output.stderr().len() >= 128 * 1024,);
+
+        let stdout = std::str::from_utf8(output.stdout()).unwrap();
+
+        assert!(stdout.contains("QD_BINARY_INPUT_AND_EOF_VERIFIED"),);
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_and_oversized_input_before_spawn() {
+        let oversized = vec![0_u8; MAX_SOURCE_INPUT_BYTES + 1];
+
+        for input in [&[][..], oversized.as_slice()] {
+            // Deliberately choose an executable that
+            // must not be launched. Input validation
+            // has to occur before process creation.
+            let command = Command::new("quantdesk-invalid-test-executable");
+
+            let error = run_command_with_input(command, Some(input), budget(), 4096, 4096)
+                .await
+                .unwrap_err();
+
+            assert_eq!(error, TransportError::InvalidConfiguration,);
+        }
+    }
+
+    #[tokio::test]
+    async fn terminates_client_when_binary_input_is_blocked() {
+        let input = binary_input_fixture();
+
+        let started = Instant::now();
+
+        // This fixture never reads stdin.
+        // The input pipe eventually becomes full.
+        let error = run_command_with_input(
+            fixture_command("sleep"),
+            Some(&input),
+            started + Duration::from_millis(500),
+            16 * 1024,
+            16 * 1024,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error, TransportError::DeadlineExceeded,);
+
+        assert!(started.elapsed() < Duration::from_secs(10),);
+    }
+
+    #[tokio::test]
+    async fn preserves_output_limit_during_binary_transfer() {
+        let input = binary_input_fixture();
+
+        let error = run_command_with_input(
+            fixture_command("full-duplex-input"),
+            Some(&input),
+            budget(),
+            4096,
+            256 * 1024,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            TransportError::OutputLimitExceeded(OutputStream::Stdout,),
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_nonzero_exit_after_complete_input_transfer() {
+        let error = run_command_with_input(
+            fixture_command("input-nonzero"),
+            Some(b"test-input"),
+            budget(),
+            4096,
+            4096,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error, TransportError::ClientExit(Some(7),),);
+    }
 }
+#[cfg(all(test, target_os = "linux"))]
+mod source_input_acceptance;
