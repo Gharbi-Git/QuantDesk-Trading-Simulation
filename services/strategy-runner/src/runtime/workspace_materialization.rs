@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 
 use super::validated_workspace::ValidatedWorkspace;
 use super::workspace_manifest::validate_identifier;
+mod source_verification;
 
+pub use source_verification::{VerifiedLocalSource, stage_verified_source};
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const SOURCE_DIRECTORY_MODE: u32 = 0o755;
 const INITIAL_FILE_MODE: u32 = 0o600;
