@@ -6,6 +6,7 @@
 pub mod attempt_cgroup;
 pub mod cgroup_events;
 pub mod cgroup_observer;
+pub mod cgroup_resources;
 pub mod docker_container;
 pub mod docker_engine;
 pub mod docker_image;
@@ -13,6 +14,7 @@ pub mod docker_inspection;
 pub mod docker_source;
 pub mod docker_start;
 pub mod docker_transport;
+pub mod execution_watchdog;
 pub mod reference_gate;
 pub mod sandbox_lifecycle;
 pub mod sandbox_runtime;
@@ -33,10 +35,10 @@ pub mod owned_reference_attempt;
 pub mod owned_reference_supervisor;
 
 #[cfg(target_os = "linux")]
+pub mod owned_script_attempt;
+
+#[cfg(target_os = "linux")]
 pub mod reference_binding;
 
-pub mod cgroup_resources;
-#[cfg(target_os = "linux")]
-pub mod owned_script_attempt;
 #[cfg(target_os = "linux")]
 pub mod workspace_materialization;
