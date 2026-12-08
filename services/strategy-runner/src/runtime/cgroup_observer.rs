@@ -106,15 +106,17 @@ fn valid_component(value: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub use native::{AttemptParent, CgroupObserver, ParentError, ParentResult};
+pub use native::{AttemptParent, CgroupObserver, ParentError, ParentResult, TreeKillState};
 
 #[cfg(target_os = "linux")]
 mod native {
-    use std::fs::File;
-    use std::os::unix::fs::MetadataExt;
-    use std::time::Instant;
-
     use rustix::fs::{AtFlags, Mode, OFlags, fstatfs, mkdirat, open, openat, unlinkat};
+    use std::fs::File;
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    use std::thread;
+    use std::time::Duration;
+    use std::time::Instant;
 
     use rustix::io::Errno;
 
@@ -416,6 +418,14 @@ mod native {
         Populated,
         Frozen,
         OperationClosed,
+        KillAlreadyRequested,
+        KillNotAcknowledged,
+        KillUnresolved,
+        KillWriteIncomplete,
+        WorkerMembershipInvalid,
+        WorkerInsideAttempt,
+        DeadlineElapsed,
+        KillUncertain(Box<ParentError>),
 
         Observation(CgroupObserverError),
 
@@ -458,6 +468,17 @@ mod native {
     ///
     /// This object never performs automatic removal
     /// on Drop.
+    /// Tracks the single permitted native termination
+    /// mutation for an exclusively owned attempt.
+    ///
+    /// Acknowledged does not mean that all processes
+    /// have exited.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TreeKillState {
+        NotRequested,
+        Uncertain,
+        Acknowledged,
+    }
     #[derive(Debug)]
     pub struct AttemptParent {
         root: CgroupObserver,
@@ -465,6 +486,7 @@ mod native {
         leaf: String,
         owner_uid: u32,
         removal_requested: bool,
+        tree_kill_state: TreeKillState,
     }
 
     impl AttemptParent {
@@ -568,6 +590,7 @@ mod native {
                     leaf: leaf.to_owned(),
                     owner_uid,
                     removal_requested: false,
+                    tree_kill_state: TreeKillState::NotRequested,
                 })
             })();
 
@@ -614,6 +637,221 @@ mod native {
             Ok(())
         }
 
+        /// Returns the historical state of the native
+        /// process-tree termination request.
+        pub fn tree_kill_state(&self) -> TreeKillState {
+            self.tree_kill_state
+        }
+
+        /// Confirms that the trusted calling process
+        /// is not inside the attempt it is about to kill.
+        ///
+        /// Requires trusted host cgroup namespace visibility.
+        fn require_worker_outside_attempt(&self) -> ParentResult<()> {
+            let file = File::open("/proc/self/cgroup")
+                .map_err(|error| ParentError::MutationFailed(error.kind()))?;
+
+            let bytes = read_resource_document(file).map_err(CgroupObserverError::from)?;
+
+            let membership =
+                std::str::from_utf8(&bytes).map_err(|_| ParentError::WorkerMembershipInvalid)?;
+
+            let mut entries = membership
+                .lines()
+                .filter_map(|line| line.strip_prefix("0::"));
+
+            let value = entries.next().ok_or(ParentError::WorkerMembershipInvalid)?;
+
+            if entries.next().is_some() {
+                return Err(ParentError::WorkerMembershipInvalid);
+            }
+
+            // The worker can legitimately belong to
+            // the root cgroup of a trusted host.
+            if value != "/" {
+                CgroupPath::new(value).map_err(|_| ParentError::WorkerMembershipInvalid)?;
+            }
+
+            let target = self.path().as_str();
+
+            if value == target
+                || value
+                    .strip_prefix(target)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            {
+                return Err(ParentError::WorkerInsideAttempt);
+            }
+
+            Ok(())
+        }
+
+        /// Requests native SIGKILL delivery to the
+        /// complete exclusively owned attempt subtree.
+        ///
+        /// Preconditions:
+        ///
+        /// - The caller owns this exact attempt.
+        /// - New starts, releases and exec operations
+        ///   have been permanently prohibited.
+        /// - External task migrations are prohibited.
+        /// - No unrelated workload belongs to this subtree.
+        /// - The worker operates in the trusted host
+        ///   cgroup namespace.
+        ///
+        /// This method issues one kernel write.
+        ///
+        /// It never enumerates PIDs, performs Docker
+        /// operations, removes cgroups or disposes sources.
+        ///
+        /// The deadline is checked around the operation.
+        /// It cannot interrupt a blocked kernel syscall.
+        ///
+        /// Acknowledgement does not establish quiescence.
+        pub fn request_tree_kill(&mut self, deadline: Instant) -> ParentResult<()> {
+            if self.tree_kill_state != TreeKillState::NotRequested {
+                return Err(ParentError::KillAlreadyRequested);
+            }
+
+            if Instant::now() >= deadline {
+                return Err(ParentError::DeadlineElapsed);
+            }
+
+            self.verify_identity()?;
+
+            self.require_worker_outside_attempt()?;
+
+            // Open only the fixed kernel termination
+            // interface relative to the original pinned
+            // attempt parent directory.
+            let descriptor = openat(
+                &self.parent.directory,
+                "cgroup.kill",
+                OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(map_open_error)?;
+
+            let mut kill_file = File::from(descriptor);
+
+            ensure_cgroup2(&kill_file)?;
+
+            let metadata = kill_file
+                .metadata()
+                .map_err(|_| CgroupObserverError::MetadataFailed)?;
+
+            if !metadata.is_file() {
+                return Err(CgroupObserverError::WrongObjectType.into());
+            }
+
+            if metadata.dev() != self.parent.identity.device {
+                return Err(CgroupObserverError::IdentityChanged.into());
+            }
+
+            // Re-establish identity immediately before
+            // issuing the destructive operation.
+            self.verify_identity()?;
+
+            self.require_worker_outside_attempt()?;
+
+            if Instant::now() >= deadline {
+                return Err(ParentError::DeadlineElapsed);
+            }
+
+            // Establish mutation intent BEFORE writing.
+            //
+            // Any error from this point forward leaves
+            // an unresolved termination obligation.
+            self.tree_kill_state = TreeKillState::Uncertain;
+
+            let result = (|| -> ParentResult<()> {
+                // One write syscall. Do not use write_all()
+                // because a partial or interrupted write
+                // must not result in automatic repetition.
+                let written = kill_file
+                    .write(b"1\n")
+                    .map_err(|error| ParentError::MutationFailed(error.kind()))?;
+
+                if written != 2 {
+                    return Err(ParentError::KillWriteIncomplete);
+                }
+
+                drop(kill_file);
+
+                self.verify_identity()?;
+
+                if Instant::now() >= deadline {
+                    return Err(ParentError::DeadlineElapsed);
+                }
+
+                Ok(())
+            })();
+
+            match result {
+                Ok(()) => {
+                    self.tree_kill_state = TreeKillState::Acknowledged;
+
+                    Ok(())
+                }
+
+                Err(error) => Err(ParentError::KillUncertain(Box::new(error))),
+            }
+        }
+
+        /// Independently observes native process-tree
+        /// quiescence following an acknowledged kill.
+        ///
+        /// Requires two consecutive observations of an
+        /// empty and unfrozen attempt subtree, separated
+        /// by a minimum observation interval.
+        ///
+        /// This operation is synchronous and must not
+        /// block an asynchronous execution-runtime thread.
+        ///
+        /// It does not establish Docker container exit,
+        /// authorize container removal or mutate resources.
+        pub fn wait_for_tree_quiescence(&self, deadline: Instant) -> ParentResult<()> {
+            const OBSERVATION_INTERVAL: Duration = Duration::from_millis(50);
+
+            if self.tree_kill_state != TreeKillState::Acknowledged {
+                return Err(ParentError::KillNotAcknowledged);
+            }
+
+            let mut first_empty: Option<Instant> = None;
+
+            loop {
+                if Instant::now() >= deadline {
+                    return Err(ParentError::DeadlineElapsed);
+                }
+
+                // observe() independently verifies
+                // trusted ownership and directory identity.
+                let events = self.observe()?;
+
+                let observed_at = Instant::now();
+
+                if observed_at >= deadline {
+                    return Err(ParentError::DeadlineElapsed);
+                }
+
+                if !events.populated() && !events.frozen() {
+                    if let Some(previous) = first_empty {
+                        if observed_at.saturating_duration_since(previous) >= OBSERVATION_INTERVAL {
+                            return Ok(());
+                        }
+                    } else {
+                        first_empty = Some(observed_at);
+                    }
+                } else {
+                    // A nonempty or frozen observation
+                    // invalidates previous empty evidence.
+                    first_empty = None;
+                }
+
+                let remaining = deadline.saturating_duration_since(Instant::now());
+
+                thread::sleep(OBSERVATION_INTERVAL.min(remaining));
+            }
+        }
         /// Removes exactly the original, empty parent.
         ///
         /// This is a low-level infrastructure operation.
@@ -626,6 +864,9 @@ mod native {
         /// container removal and lifecycle authorization.
         pub fn remove_empty(&mut self) -> ParentResult<()> {
             self.verify_identity()?;
+            if self.tree_kill_state == TreeKillState::Uncertain {
+                return Err(ParentError::KillUnresolved);
+            }
 
             let events = self.parent.observe()?;
 
@@ -776,7 +1017,296 @@ mod native {
     #[cfg(test)]
     mod provisioning_tests {
         use super::*;
+        // -------------------------------------------------
+        // E6.3a — Native process-tree termination acceptance
+        // -------------------------------------------------
 
+        /// Owns only a process explicitly spawned by
+        /// this trusted acceptance test.
+        ///
+        /// Prevents test failures from leaving these
+        /// bounded test processes unnecessarily alive.
+        struct AcceptanceChild {
+            child: std::process::Child,
+        }
+
+        impl AcceptanceChild {
+            fn spawn() -> Self {
+                let child = std::process::Command::new("/bin/sleep")
+                    .arg("30")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap();
+
+                Self { child }
+            }
+
+            fn id(&self) -> u32 {
+                self.child.id()
+            }
+
+            fn assert_running(&mut self) {
+                assert!(
+                    self.child.try_wait().unwrap().is_none(),
+                    "Expected live acceptance process",
+                );
+            }
+
+            fn wait_for_sigkill(&mut self, deadline: Instant) {
+                use std::os::unix::process::ExitStatusExt;
+
+                loop {
+                    if let Some(status) = self.child.try_wait().unwrap() {
+                        assert_eq!(status.signal(), Some(9), "Expected native SIGKILL",);
+
+                        return;
+                    }
+
+                    assert!(
+                        Instant::now() < deadline,
+                        "Acceptance process did not terminate",
+                    );
+
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+
+        impl Drop for AcceptanceChild {
+            fn drop(&mut self) {
+                if matches!(self.child.try_wait(), Ok(None)) {
+                    let _ = self.child.kill();
+
+                    let _ = self.child.wait();
+                }
+            }
+        }
+
+        /// Allocates a test-only descendant inside the
+        /// exclusively allocated attempt parent.
+        ///
+        /// This helper is not compiled into the
+        /// production runtime.
+        fn create_acceptance_descendant(parent: &AttemptParent, name: &str) -> CgroupObserver {
+            assert!(matches!(name, "child-a" | "child-b"),);
+
+            parent.verify_identity().unwrap();
+
+            mkdirat(
+                &parent.parent.directory,
+                name,
+                Mode::from_bits_truncate(0o755),
+            )
+            .unwrap();
+
+            let path = CgroupPath::new(&format!("{}/{}", parent.path().as_str(), name,)).unwrap();
+
+            let observer = CgroupObserver::open(path).unwrap();
+
+            verify_trusted_owner(&observer.directory, parent.owner_uid).unwrap();
+
+            let events = observer.observe().unwrap();
+
+            assert!(!events.populated());
+
+            assert!(!events.frozen());
+
+            observer
+        }
+
+        /// Moves only a process owned by this acceptance
+        /// test into an already verified test descendant.
+        ///
+        /// Production researcher membership is established
+        /// by Docker and the existing native binding layer.
+        fn attach_acceptance_child(observer: &CgroupObserver, child: &mut AcceptanceChild) {
+            child.assert_running();
+
+            observer.ensure_current_directory().unwrap();
+
+            let descriptor = openat(
+                &observer.directory,
+                "cgroup.procs",
+                OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .unwrap();
+
+            let mut file = File::from(descriptor);
+
+            ensure_cgroup2(&file).unwrap();
+
+            let metadata = file.metadata().unwrap();
+
+            assert!(metadata.is_file());
+
+            assert_eq!(metadata.dev(), observer.identity.device,);
+
+            let value = format!("{}\n", child.id());
+
+            assert_eq!(file.write(value.as_bytes()).unwrap(), value.len(),);
+
+            drop(file);
+
+            let membership =
+                std::fs::read_to_string(format!("/proc/{}/cgroup", child.id(),)).unwrap();
+
+            let expected = format!("0::{}", observer.path().as_str(),);
+
+            assert!(
+                membership.lines().any(|line| { line == expected }),
+                "Process membership was not established",
+            );
+
+            observer.ensure_current_directory().unwrap();
+
+            assert!(observer.observe().unwrap().populated(),);
+
+            child.assert_running();
+        }
+
+        #[test]
+        #[ignore = "requires trusted writable host cgroup namespace"]
+        fn terminates_owned_native_process_tree() {
+            let digest = std::env::var("QUANTDESK_TEST_PARENT_DIGEST")
+                .expect("Missing unique test parent digest");
+
+            let owner_uid = std::env::var("QUANTDESK_TEST_OWNER_UID")
+                .expect("Missing trusted owner UID")
+                .parse::<u32>()
+                .expect("Invalid trusted owner UID");
+
+            assert!(valid_attempt_leaf(&digest));
+
+            let mut parent = AttemptParent::provision_named(&digest, owner_uid).unwrap();
+
+            println!("TERMINATION_TEST_PARENT={}", parent.path().as_str(),);
+
+            assert_eq!(parent.tree_kill_state(), TreeKillState::NotRequested,);
+
+            assert!(matches!(
+                parent.wait_for_tree_quiescence(Instant::now() + Duration::from_secs(1),),
+                Err(ParentError::KillNotAcknowledged),
+            ),);
+
+            // An already expired deadline must not
+            // authorize a termination mutation.
+            assert!(matches!(
+                parent.request_tree_kill(Instant::now(),),
+                Err(ParentError::DeadlineElapsed),
+            ),);
+
+            assert_eq!(parent.tree_kill_state(), TreeKillState::NotRequested,);
+
+            println!("PASS expired deadline prevents mutation");
+
+            let first_group = create_acceptance_descendant(&parent, "child-a");
+
+            let second_group = create_acceptance_descendant(&parent, "child-b");
+
+            let mut first = AcceptanceChild::spawn();
+
+            let mut second = AcceptanceChild::spawn();
+
+            // This unrelated test process remains
+            // outside the attempt being terminated.
+            let mut outside = AcceptanceChild::spawn();
+
+            attach_acceptance_child(&first_group, &mut first);
+
+            attach_acceptance_child(&second_group, &mut second);
+
+            parent.require_worker_outside_attempt().unwrap();
+
+            let initial = parent.observe().unwrap();
+
+            assert!(initial.populated());
+
+            assert!(!initial.frozen());
+
+            outside.assert_running();
+
+            println!("PASS exclusive attempt contains live descendants");
+
+            // A single native termination mutation.
+            parent
+                .request_tree_kill(Instant::now() + Duration::from_secs(5))
+                .unwrap();
+
+            assert_eq!(parent.tree_kill_state(), TreeKillState::Acknowledged,);
+
+            println!("PASS native process-tree kill acknowledged");
+
+            // A second mutation must never be issued.
+            assert!(matches!(
+                parent.request_tree_kill(Instant::now() + Duration::from_secs(5),),
+                Err(ParentError::KillAlreadyRequested),
+            ),);
+
+            println!("PASS duplicate termination rejected");
+
+            // Independently verify stable native
+            // quiescence of the complete subtree.
+            parent
+                .wait_for_tree_quiescence(Instant::now() + Duration::from_secs(5))
+                .unwrap();
+
+            assert!(!first_group.observe().unwrap().populated(),);
+
+            assert!(!second_group.observe().unwrap().populated(),);
+
+            let exit_deadline = Instant::now() + Duration::from_secs(3);
+
+            first.wait_for_sigkill(exit_deadline);
+
+            second.wait_for_sigkill(exit_deadline);
+
+            outside.assert_running();
+
+            println!("PASS all owned descendants terminated");
+
+            println!("PASS unrelated process remains alive");
+
+            println!("PASS repeated native quiescence verified");
+
+            // Remove only the two test-created
+            // descendant cgroups.
+            first_group.ensure_current_directory().unwrap();
+
+            second_group.ensure_current_directory().unwrap();
+
+            parent.verify_identity().unwrap();
+
+            drop(first_group);
+
+            drop(second_group);
+
+            unlinkat(&parent.parent.directory, "child-a", AtFlags::REMOVEDIR).unwrap();
+
+            unlinkat(&parent.parent.directory, "child-b", AtFlags::REMOVEDIR).unwrap();
+
+            // Reuse our existing independently verified
+            // parent removal mechanism.
+            parent.remove_empty().unwrap();
+
+            assert!(matches!(
+                parent.observe(),
+                Err(ParentError::OperationClosed),
+            ),);
+
+            assert!(matches!(
+                parent.remove_empty(),
+                Err(ParentError::OperationClosed),
+            ),);
+
+            outside.assert_running();
+
+            println!("PASS verified attempt parent removal");
+
+            println!("M05_E63A_NATIVE_TREE_TERMINATION_OK");
+        }
         #[test]
         fn accepts_canonical_attempt_leaf_names() {
             for value in ["a".repeat(64), "0".repeat(64), "0123456789abcdef".repeat(4)] {
