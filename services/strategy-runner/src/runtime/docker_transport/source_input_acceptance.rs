@@ -1385,6 +1385,65 @@ async fn completes_immutable_source_to_native_execution() {
 
             println!("PASS native process quiescence and sandbox removal");
 
+            // ---------------------------------------------
+            // E6.2b — Verify retained native watchdog
+            // evidence from actual researcher execution.
+            // ---------------------------------------------
+
+            let runtime_binding = execution
+                .supervisor()
+                .attempt()
+                .runtime_binding()
+                .expect("Missing verified runtime binding");
+
+            let watchdog_report = runtime_binding
+                .watchdog_report()
+                .expect("Missing native watchdog report");
+
+            let baseline = watchdog_report.baseline;
+
+            let latest = watchdog_report
+                .final_report
+                .last_snapshot
+                .expect("Missing final resource observation");
+
+            assert!(baseline.observed_until >= baseline.observed_from,);
+
+            assert!(baseline.counters.cpu.usage_usec > 0,);
+
+            assert!(baseline.counters.memory_current_bytes > 0,);
+
+            assert!(baseline.counters.pids_current > 0,);
+
+            assert_eq!(baseline.counters.memory_events.oom_kill, 0,);
+
+            assert!(latest.observed_until >= baseline.observed_until,);
+
+            assert!(latest.counters.cpu.usage_usec >= baseline.counters.cpu.usage_usec,);
+
+            assert!(
+                latest.counters.memory_events.oom_kill >= baseline.counters.memory_events.oom_kill,
+            );
+
+            assert!(latest.counters.pids_events.max >= baseline.counters.pids_events.max,);
+
+            assert_eq!(watchdog_report.final_report.stop_reason, None,);
+
+            println!("WATCHDOG_BASELINE={:?}", baseline.counters,);
+
+            println!("WATCHDOG_LAST_SNAPSHOT={:?}", latest.counters,);
+
+            println!(
+                "WATCHDOG_STOP_REASON={:?}",
+                watchdog_report.final_report.stop_reason,
+            );
+
+            println!("PASS verified native watchdog baseline");
+
+            println!("PASS retained watchdog resource evidence");
+
+            println!("M05_E62B_BOUND_WATCHDOG_CASE_OK={case_name}");
+
             // Independently establish that the native
             // attempt parent directory is absent.
             let cgroup_plan = execution.supervisor().attempt().cgroup_plan();

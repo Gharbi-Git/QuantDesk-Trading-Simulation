@@ -43,6 +43,9 @@ use super::reference_gate::{
     MAX_STATUS_BYTES, gate_signal_handlers_ready,
 };
 
+use super::native_execution_watchdog::{
+    NativeExecutionWatchdog, NativeWatchdogError, NativeWatchdogReport,
+};
 use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase, StopReason};
 use super::script_gate::ScriptGateCommand;
 
@@ -82,6 +85,7 @@ pub enum RuntimeBindingError {
     StillRunningAfterStop,
     DeadlineExceeded,
 
+    Watchdog(NativeWatchdogError),
     Gate(GateError),
     Parent(ParentError),
     Inspection(InspectionError),
@@ -120,6 +124,12 @@ impl From<GateError> for RuntimeBindingError {
     }
 }
 
+impl From<NativeWatchdogError> for RuntimeBindingError {
+    fn from(error: NativeWatchdogError) -> Self {
+        Self::Watchdog(error)
+    }
+}
+
 pub type RuntimeBindingResult<T> = Result<T, RuntimeBindingError>;
 
 // ---------------------------------------------------------------------
@@ -141,6 +151,7 @@ pub struct RuntimeBinding {
     process_path: CgroupPath,
     pid: u32,
     started_at: String,
+    watchdog_report: Option<NativeWatchdogReport>,
 }
 
 impl RuntimeBinding {
@@ -173,6 +184,11 @@ impl RuntimeBinding {
             && plan
                 .verify_membership_path(creation.identity().runtime_id(), &self.process_path)
                 .is_ok()
+    }
+    /// Returns historical watchdog evidence retained
+    /// following verified terminal process observation.
+    pub fn watchdog_report(&self) -> Option<&NativeWatchdogReport> {
+        self.watchdog_report.as_ref()
     }
 }
 
@@ -586,16 +602,20 @@ fn observe_gate_membership(
 // ---------------------------------------------------------------------
 // Post-release process observation
 // ---------------------------------------------------------------------
-
+struct ReleasedExecutionContext<'a> {
+    binding: &'a RuntimeBinding,
+    watchdog: &'a NativeExecutionWatchdog,
+}
 async fn observe_released_execution(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     creation: &ContainerCreationReceipt,
     image: &VerifiedImage,
-    binding: &RuntimeBinding,
+    context: ReleasedExecutionContext<'_>,
     cancellation: &AtomicBool,
     deadline: Instant,
 ) -> RuntimeBindingResult<ReferenceExit> {
+    let ReleasedExecutionContext { binding, watchdog } = context;
     loop {
         check_deadline(deadline)?;
 
@@ -607,8 +627,8 @@ async fn observe_released_execution(
             }
 
             ProcessObservation::Exited { .. } => {
-                // An already observed natural exit
-                // wins over a later cancellation.
+                // Preserve existing natural exit
+                // precedence over later cancellation.
                 let exit =
                     record_exit(lifecycle, creation, observation, Some(binding.started_at()))?;
 
@@ -619,7 +639,10 @@ async fn observe_released_execution(
                 require_same_launch(&observation, binding.pid(), binding.started_at())?;
 
                 if cancellation_requested(cancellation) {
-                    // Exactly one stop request.
+                    watchdog.note_cancellation();
+
+                    // Existing supervisor remains
+                    // the only termination owner.
                     let exit = stop_and_record(
                         transport,
                         lifecycle,
@@ -631,6 +654,65 @@ async fn observe_released_execution(
                     .await?;
 
                     return verify_released_exit(exit, true);
+                }
+
+                // Observe resource accounting from
+                // the original pinned child cgroup.
+                //
+                // No Docker command is issued by
+                // the native watchdog.
+                let sampling_failure = watchdog.sample_running()?;
+
+                if sampling_failure.is_some() {
+                    // The process may have exited
+                    // between Docker inspection and
+                    // native resource observation.
+                    //
+                    // Confirm its actual state
+                    // before recording a failure.
+                    let current = inspect_process(transport, creation, image, deadline).await?;
+
+                    match current {
+                        ProcessObservation::Exited { .. } => {
+                            let exit = record_exit(
+                                lifecycle,
+                                creation,
+                                current,
+                                Some(binding.started_at()),
+                            )?;
+
+                            return verify_released_exit(exit, false);
+                        }
+
+                        ProcessObservation::Running { .. } => {
+                            require_same_launch(&current, binding.pid(), binding.started_at())?;
+
+                            if cancellation_requested(cancellation) {
+                                watchdog.note_cancellation();
+
+                                let exit = stop_and_record(
+                                    transport,
+                                    lifecycle,
+                                    creation,
+                                    image,
+                                    binding.started_at(),
+                                    deadline,
+                                )
+                                .await?;
+
+                                return verify_released_exit(exit, true);
+                            }
+
+                            // Genuine observation failure
+                            // for an independently observed
+                            // still-running execution.
+                            watchdog.record_sampling_failure()?;
+                        }
+
+                        ProcessObservation::NeverStarted => {
+                            return Err(RuntimeBindingError::LaunchChanged);
+                        }
+                    }
                 }
             }
         }
@@ -782,7 +864,7 @@ pub(super) async fn execute_bound_reference(
     // throughout all readiness checks and release.
     let process = PinnedProcess::open(pid)?;
 
-    let binding = loop {
+    let mut binding = loop {
         check_deadline(deadline)?;
 
         let observation = inspect_process(transport, creation, &image, deadline).await?;
@@ -858,6 +940,7 @@ pub(super) async fn execute_bound_reference(
                     process_path: second_membership,
                     pid,
                     started_at: started_at.clone(),
+                    watchdog_report: None,
                 };
             }
         }
@@ -872,6 +955,53 @@ pub(super) async fn execute_bound_reference(
     // Final cancellation check before committing
     // to the release operation.
     if cancellation_requested(cancellation) {
+        stop_and_record(
+            transport,
+            lifecycle,
+            creation,
+            &image,
+            binding.started_at(),
+            deadline,
+        )
+        .await?;
+
+        return Err(RuntimeBindingError::CancelledBeforeRelease);
+    }
+
+    // -----------------------------------------------------
+    // E6.2b — Native execution watchdog
+    // -----------------------------------------------------
+
+    let watchdog = NativeExecutionWatchdog::arm(creation, binding.process_path(), deadline)?;
+
+    // Resource observation must not substitute for
+    // the original trusted process binding.
+    //
+    // Re-establish native membership following
+    // baseline capture and before authorization.
+    let current_membership = process.membership()?;
+
+    if &current_membership != binding.process_path() {
+        return Err(RuntimeBindingError::MembershipMismatch);
+    }
+
+    creation
+        .plan()
+        .cgroup_plan()
+        .verify_membership_path(creation.identity().runtime_id(), &current_membership)
+        .map_err(|_| RuntimeBindingError::MembershipMismatch)?;
+
+    require_live_parent(parent.observe()?)?;
+
+    // Re-establish the execution deadline after
+    // the additional native observations.
+    check_deadline(deadline)?;
+
+    // Preserve cancellation-before-release
+    // semantics even during baseline capture.
+    if cancellation_requested(cancellation) {
+        watchdog.note_cancellation();
+
         stop_and_record(
             transport,
             lifecycle,
@@ -902,16 +1032,30 @@ pub(super) async fn execute_bound_reference(
     // Membership is already established, so even
     // an immediately exiting reference script can
     // be observed through its terminal state.
+
     let exit = observe_released_execution(
         transport,
         lifecycle,
         creation,
         &image,
-        &binding,
+        ReleasedExecutionContext {
+            binding: &binding,
+            watchdog: &watchdog,
+        },
         cancellation,
         deadline,
     )
     .await?;
+
+    // Terminal process state has been established.
+    //
+    // Closing the watchdog does not authorize
+    // container removal or source disposal.
+    // Those remain the existing supervisor's
+    // responsibility.
+    let report = watchdog.finish().await?;
+
+    binding.watchdog_report = Some(report);
 
     Ok((exit, binding))
 }

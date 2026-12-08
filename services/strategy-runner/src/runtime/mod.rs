@@ -29,6 +29,9 @@ pub mod workspace_manifest;
 pub mod workspace_paths;
 
 #[cfg(target_os = "linux")]
+pub mod native_execution_watchdog;
+
+#[cfg(target_os = "linux")]
 pub mod owned_reference_attempt;
 
 #[cfg(target_os = "linux")]
