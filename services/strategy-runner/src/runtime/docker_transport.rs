@@ -15,6 +15,8 @@ use super::docker_container::ContainerCreationReceipt;
 use super::docker_container::DockerContainerPlan;
 use super::docker_source::SourceVolumePlan;
 #[cfg(target_os = "linux")]
+pub(super) use owned_source_preparation::dispose_verified_prepared_volume;
+#[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;

@@ -36,4 +36,6 @@ pub mod owned_reference_supervisor;
 pub mod reference_binding;
 
 #[cfg(target_os = "linux")]
+pub mod owned_script_attempt;
+#[cfg(target_os = "linux")]
 pub mod workspace_materialization;

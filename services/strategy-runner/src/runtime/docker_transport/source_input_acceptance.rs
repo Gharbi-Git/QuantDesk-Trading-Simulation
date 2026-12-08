@@ -989,3 +989,524 @@ async fn prepares_owned_source_and_issues_verified_receipt() {
 
     println!("M05_OWNED_SOURCE_PREPARATION_ACCEPTANCE_OK");
 }
+
+#[tokio::test]
+#[ignore = "requires trusted Docker and native Linux cgroup access"]
+async fn completes_immutable_source_to_native_execution() {
+    use std::sync::atomic::AtomicBool;
+
+    use crate::runtime::cgroup_observer::{CgroupObserver, CgroupPath};
+
+    use crate::runtime::owned_script_attempt::{
+        OwnedScriptAttempt, ScriptAttemptError, SourceDisposition,
+    };
+
+    use crate::runtime::sandbox_lifecycle::{QuiescenceEvidence, SandboxPhase};
+
+    use crate::runtime::sandbox_specification::{
+        ApprovedEnvironment, ENVIRONMENT_ID, ENVIRONMENT_PROFILE_ID, ENVIRONMENT_VERSION,
+        EnvironmentIdentity, LaunchRequest, POLICY_VERSION, REQUIRED_CAPABILITIES,
+        RESOURCE_PROFILE_ID, STANDARD_SCRIPT_LIMITS, SandboxSpecification,
+    };
+
+    // -----------------------------------------------------
+    // Trusted acceptance configuration
+    // -----------------------------------------------------
+
+    let run_id = std::env::var("QUANTDESK_E54_RUN_ID").unwrap();
+
+    let engine_id = std::env::var("QUANTDESK_E54_ENGINE_ID").unwrap();
+
+    let provisioner_image_id = std::env::var("QUANTDESK_E54_PROVISIONER_IMAGE_ID").unwrap();
+
+    let runtime_image_id = std::env::var("QUANTDESK_E54_RUNTIME_IMAGE_ID").unwrap();
+
+    let base_reference = std::env::var("QUANTDESK_E54_BASE_REFERENCE").unwrap();
+
+    let python_version = std::env::var("QUANTDESK_E54_PYTHON_VERSION").unwrap();
+
+    assert_eq!(run_id.len(), 32);
+
+    assert!(
+        run_id
+            .bytes()
+            .all(|byte| { byte.is_ascii_digit() || matches!(byte, b'a'..=b'f') }),
+    );
+
+    assert!(valid_image_id(&provisioner_image_id),);
+
+    assert!(valid_image_id(&runtime_image_id),);
+
+    let configuration = create_private_configuration(&run_id);
+
+    let transport =
+        DockerTransport::new(PathBuf::from(DOCKER_EXECUTABLE), configuration.clone()).unwrap();
+
+    let engine = verify_engine(
+        &transport,
+        &engine_id,
+        Instant::now() + Duration::from_secs(30),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(engine.cgroup_driver(), "cgroupfs",);
+
+    // This administrative acceptance harness
+    // provisions the trusted parent hierarchy.
+    //
+    // Individual researcher attempt parents are
+    // allocated exclusively by the native owner.
+    fs::create_dir_all("/sys/fs/cgroup/quantdesk/m05").unwrap();
+
+    let trusted_root = CgroupObserver::open(CgroupPath::new("/quantdesk/m05").unwrap()).unwrap();
+
+    let root_events = trusted_root.observe().unwrap();
+
+    assert!(!root_events.frozen(),);
+
+    println!("PASS trusted native execution infrastructure");
+
+    // The logical environment digest is a
+    // development acceptance configuration value.
+    //
+    // It is distinct from the actual immutable
+    // local Python runtime image identity.
+    let approved_environment = ApprovedEnvironment::new(
+        EnvironmentIdentity {
+            profile_id: ENVIRONMENT_PROFILE_ID.to_owned(),
+
+            environment_id: ENVIRONMENT_ID.to_owned(),
+
+            version: ENVIRONMENT_VERSION.to_owned(),
+
+            digest: format!("sha256:{}", "a".repeat(64),),
+
+            python_version,
+        },
+        &runtime_image_id,
+    )
+    .unwrap();
+
+    // -----------------------------------------------------
+    // Independent immutable source scenarios
+    // -----------------------------------------------------
+
+    let cases = [
+        (
+            "portable-root",
+            PORTABLE_METADATA,
+            PORTABLE_ARCHIVE,
+            "main",
+            "main.py",
+            0_i32,
+        ),
+        (
+            "portable-nested-unicode",
+            PORTABLE_METADATA,
+            PORTABLE_ARCHIVE,
+            "analysis",
+            "models/analyse_é.py",
+            0_i32,
+        ),
+        (
+            "compressible-nonzero",
+            COMPRESSIBLE_METADATA,
+            COMPRESSIBLE_ARCHIVE,
+            "repetitive",
+            "repetitive.py",
+            1_i32,
+        ),
+    ];
+
+    for (case_name, metadata_bytes, archive_bytes, entry_id, entry_path, expected_exit) in cases {
+        println!();
+
+        println!("EXECUTION_CASE={case_name}");
+
+        // ---------------------------------------------
+        // Validate original immutable project source.
+        // ---------------------------------------------
+
+        let metadata = ArchiveMetadata::from_json(metadata_bytes).unwrap();
+
+        let archive = validate_source_archive(archive_bytes, &metadata).unwrap();
+
+        let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+
+        let workspace = validate_workspace_paths(&hierarchy).unwrap();
+
+        let execution_id = format!("e54-exec-{case_name}-{run_id}",);
+
+        let attempt_id = format!("e54-attempt-{case_name}-{run_id}",);
+
+        let identity =
+            AttemptIdentity::new(&execution_id, &attempt_id, "e54-native-worker", 1).unwrap();
+
+        let parameters = json!({});
+
+        let specification = SandboxSpecification::new(
+            LaunchRequest {
+                attempt: identity.clone(),
+
+                mode: "SCRIPT",
+
+                source: SourceSelection {
+                    archive_digest: workspace.digest(),
+
+                    entry_point_file_id: entry_id,
+
+                    entry_point_path: entry_path,
+                },
+
+                environment: approved_environment.identity(),
+
+                resource_profile_id: RESOURCE_PROFILE_ID,
+
+                policy_version: POLICY_VERSION,
+
+                limits: STANDARD_SCRIPT_LIMITS,
+
+                parameters: &parameters,
+
+                datasets: &[],
+
+                required_capabilities: &REQUIRED_CAPABILITIES,
+            },
+            &approved_environment,
+            &workspace,
+        )
+        .unwrap();
+
+        println!("PASS immutable project and selected entry validated");
+
+        // ---------------------------------------------
+        // Construct the unified preparation owner.
+        // ---------------------------------------------
+
+        let mut attempt = OwnedScriptAttempt::new(
+            &specification,
+            &approved_environment,
+            &base_reference,
+            &engine_id,
+            &provisioner_image_id,
+        )
+        .unwrap();
+
+        let cancellation = AtomicBool::new(false);
+
+        assert!(!attempt.preparation_requested(),);
+
+        assert!(!attempt.execution_claimed(),);
+
+        assert!(attempt.source().receipt().is_none(),);
+
+        let source_name = attempt.source().plan().name().to_owned();
+
+        println!("SOURCE_VOLUME={source_name}");
+
+        require_volume_absence(
+            &transport,
+            attempt.source().plan(),
+            Instant::now() + Duration::from_secs(30),
+        )
+        .await;
+
+        // Execution cannot be obtained before
+        // successful source preparation.
+        assert!(matches!(
+            attempt.claim_execution(),
+            Err(ScriptAttemptError::SourceNotPrepared),
+        ),);
+
+        assert!(!attempt.execution_claimed(),);
+
+        println!("PASS execution denied before source preparation");
+
+        // ---------------------------------------------
+        // Automatically provision the source.
+        //
+        // No manually prepared volume.
+        // No manually constructed staging receipt.
+        // ---------------------------------------------
+
+        let preparation = attempt
+            .prepare(
+                &transport,
+                metadata_bytes,
+                archive_bytes,
+                &cancellation,
+                Instant::now() + Duration::from_secs(120),
+            )
+            .await;
+
+        if let Err(error) = preparation {
+            panic!(
+                "Preparation failed: case={case_name}; \
+                 phase={:?}; \
+                 operation={}; \
+                 stage-id={:?}; \
+                 verify-id={:?}; \
+                 error={error}",
+                attempt.source().phase(),
+                attempt.source().last_operation(),
+                attempt.source().staging_helper_id(),
+                attempt.source().verification_helper_id(),
+            );
+        }
+
+        assert!(attempt.preparation_requested(),);
+
+        let receipt = attempt.source().receipt().unwrap();
+
+        assert_eq!(receipt.attempt, identity,);
+
+        assert_eq!(receipt.volume_name, source_name,);
+
+        assert_eq!(receipt.archive_digest, workspace.digest(),);
+
+        assert_eq!(receipt.entry_point_file_id, entry_id,);
+
+        assert_eq!(receipt.entry_point_path, entry_path,);
+
+        assert!(attempt.source().staging_helper_removed(),);
+
+        assert!(attempt.source().verification_helper_removed(),);
+
+        println!("PASS automatically issued source staging receipt");
+
+        // Preparation is single-use.
+        assert!(matches!(
+            attempt
+                .prepare(
+                    &transport,
+                    metadata_bytes,
+                    archive_bytes,
+                    &cancellation,
+                    Instant::now() + Duration::from_secs(30),
+                )
+                .await,
+            Err(ScriptAttemptError::PreparationAlreadyRequested),
+        ),);
+
+        // ---------------------------------------------
+        // Hand off to the existing native supervisor.
+        // ---------------------------------------------
+
+        {
+            let mut execution = attempt.claim_execution().unwrap();
+
+            assert_eq!(
+                execution.supervisor().lifecycle().phase(),
+                SandboxPhase::Reserved,
+            );
+
+            assert_eq!(execution.source_disposition(), SourceDisposition::Retained,);
+
+            assert!(!execution.can_dispose_source(),);
+
+            // Explicitly reject premature source
+            // disposal before sandbox execution.
+            assert!(matches!(
+                execution
+                    .dispose_source(&transport, Instant::now() + Duration::from_secs(30),)
+                    .await,
+                Err(ScriptAttemptError::SourceDisposalNotPermitted),
+            ),);
+
+            assert_eq!(execution.source_disposition(), SourceDisposition::Retained,);
+
+            println!("PASS premature source disposal rejected");
+
+            // -----------------------------------------
+            // Execute real researcher Python source.
+            // -----------------------------------------
+
+            let started = Instant::now();
+
+            let result = execution
+                .run(
+                    &transport,
+                    // Trusted cgroup infrastructure owner.
+                    0,
+                    &cancellation,
+                    started + Duration::from_secs(60),
+                    started + Duration::from_secs(120),
+                )
+                .await;
+
+            let outcome = match result {
+                Ok(outcome) => outcome,
+
+                Err(error) => {
+                    panic!(
+                        "Native execution failed: \
+                         case={case_name}; \
+                         phase={:?}; \
+                         reconciliation={}; \
+                         source={source_name}; \
+                         error={error}",
+                        execution.supervisor().lifecycle().phase(),
+                        execution.requires_reconciliation(),
+                    );
+                }
+            };
+
+            assert_eq!(outcome.exit_code, expected_exit,);
+
+            assert!(!outcome.oom_killed,);
+
+            println!("PYTHON_EXIT_CODE={}", outcome.exit_code,);
+
+            println!("PASS genuine selected Python entry point executed");
+
+            // -----------------------------------------
+            // Verify execution lifecycle closure.
+            // -----------------------------------------
+
+            let lifecycle = execution.supervisor().lifecycle();
+
+            assert_eq!(lifecycle.phase(), SandboxPhase::Removed,);
+
+            assert_eq!(lifecycle.attempt(), &identity,);
+
+            assert_eq!(lifecycle.exit_code(), Some(expected_exit),);
+
+            assert_eq!(
+                lifecycle.quiescence(),
+                Some(QuiescenceEvidence::AllProcessesStopped,),
+            );
+
+            assert!(lifecycle.launch_requested(),);
+
+            assert!(lifecycle.launch_observed(),);
+
+            assert!(!execution.requires_reconciliation(),);
+
+            println!("PASS native process quiescence and sandbox removal");
+
+            // Independently establish that the native
+            // attempt parent directory is absent.
+            let cgroup_plan = execution.supervisor().attempt().cgroup_plan();
+
+            let parent_path = format!("/sys/fs/cgroup{}", cgroup_plan.kernel_parent().as_str(),);
+
+            match fs::symlink_metadata(&parent_path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // Expected verified absence.
+                }
+
+                other => {
+                    panic!("Unexpected native parent state: {other:?}",);
+                }
+            }
+
+            println!("PASS independent native cgroup absence");
+
+            // -----------------------------------------
+            // The supervisor must preserve source.
+            // -----------------------------------------
+
+            let preserved = execution.supervisor().source_preservation().unwrap();
+
+            assert_eq!(preserved.plan().name(), source_name,);
+
+            assert_eq!(preserved.plan().archive_digest(), workspace.digest(),);
+
+            verify_volume_metadata(
+                &transport,
+                execution.source().plan(),
+                Instant::now() + Duration::from_secs(30),
+            )
+            .await;
+
+            require_no_volume_consumers(
+                &transport,
+                execution.source().plan(),
+                Instant::now() + Duration::from_secs(30),
+            )
+            .await;
+
+            assert_eq!(execution.source_disposition(), SourceDisposition::Retained,);
+
+            println!("PASS source preserved after sandbox removal");
+
+            // -----------------------------------------
+            // Independent acceptance-only content
+            // verification after researcher execution.
+            // -----------------------------------------
+
+            let mut frame = Vec::new();
+
+            write_source_input(&mut frame, metadata_bytes, archive_bytes).unwrap();
+
+            invoke_helper(
+                &transport,
+                execution.source().plan(),
+                &provisioner_image_id,
+                &frame,
+                HelperMode::Verify,
+                Instant::now() + Duration::from_secs(30),
+            )
+            .await;
+
+            println!("PASS exact original source contents preserved");
+
+            // -----------------------------------------
+            // Explicit production source disposal.
+            // -----------------------------------------
+
+            assert!(execution.can_dispose_source(),);
+
+            execution
+                .dispose_source(&transport, Instant::now() + Duration::from_secs(30))
+                .await
+                .unwrap();
+
+            assert_eq!(execution.source_disposition(), SourceDisposition::Removed,);
+
+            assert!(!execution.requires_reconciliation(),);
+
+            assert!(!execution.can_dispose_source(),);
+
+            require_volume_absence(
+                &transport,
+                execution.source().plan(),
+                Instant::now() + Duration::from_secs(30),
+            )
+            .await;
+
+            println!("PASS explicit verified source volume disposal");
+
+            // Source removal is also single-use.
+            assert!(matches!(
+                execution
+                    .dispose_source(&transport, Instant::now() + Duration::from_secs(30),)
+                    .await,
+                Err(ScriptAttemptError::SourceDisposalAlreadyRequested),
+            ),);
+
+            println!("PASS repeated source disposal rejected");
+        }
+
+        // ---------------------------------------------
+        // Releasing the execution owner must never
+        // restore the consumed execution authority.
+        // ---------------------------------------------
+
+        assert!(attempt.execution_claimed(),);
+
+        assert!(matches!(
+            attempt.claim_execution(),
+            Err(ScriptAttemptError::ExecutionAlreadyClaimed),
+        ),);
+
+        println!("PASS duplicate execution handoff rejected");
+
+        println!("M05_SOURCE_TO_EXECUTION_CASE_OK={case_name}");
+    }
+
+    fs::remove_dir(configuration).unwrap();
+
+    println!("M05_E54_SOURCE_TO_EXECUTION_ACCEPTANCE_OK");
+}

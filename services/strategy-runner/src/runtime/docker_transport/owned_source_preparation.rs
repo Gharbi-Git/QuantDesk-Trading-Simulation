@@ -1266,3 +1266,69 @@ impl OwnedSourcePreparation {
         Ok(())
     }
 }
+
+/// Removes a prepared source volume after the
+/// execution owner has established sandbox closure.
+///
+/// The caller must possess exclusive trusted ownership
+/// of the attempt and independently establish that
+/// its execution lifecycle permits source disposal.
+///
+/// No forced removal, mutation retry or container
+/// removal is performed.
+///
+/// Any unsuccessful result must be treated as an
+/// unresolved source disposal obligation.
+pub(in crate::runtime) async fn dispose_verified_prepared_volume(
+    transport: &DockerTransport,
+    plan: &SourceVolumePlan,
+    deadline: Instant,
+) -> PreparationResult<()> {
+    verify_engine(transport, plan.engine_id(), deadline).await?;
+
+    // Verify original immutable volume metadata.
+    verify_volume(transport, plan, deadline).await?;
+
+    // No running or stopped container may
+    // reference the source volume.
+    require_volume_consumers(transport, plan, None, deadline).await?;
+
+    // Both original provisioning helpers
+    // must be absent.
+    for mode in [HelperMode::Stage, HelperMode::Verify] {
+        require_helper_listings(transport, plan, mode, None, deadline).await?;
+    }
+
+    verify_engine(transport, plan.engine_id(), deadline).await?;
+
+    // Remove only the exact dedicated volume.
+    // Never use --force or resource pruning.
+    let removed = call(
+        transport,
+        &strings(&["volume", "rm", plan.name()]),
+        None,
+        deadline,
+    )
+    .await?;
+
+    require(
+        text(&removed)? == format!("{}\n", plan.name()),
+        "Unexpected source volume removal acknowledgement.",
+    )?;
+
+    // Independently establish volume absence.
+    require_volume_absent(transport, plan, deadline).await?;
+
+    require_volume_consumers(transport, plan, None, deadline).await?;
+
+    verify_engine(transport, plan.engine_id(), deadline).await?;
+
+    // Repeat the absence observation.
+    require_volume_absent(transport, plan, deadline).await?;
+
+    if Instant::now() >= deadline {
+        return Err(TransportError::DeadlineExceeded.into());
+    }
+
+    Ok(())
+}
