@@ -35,6 +35,7 @@ pub mod owned_reference_supervisor;
 #[cfg(target_os = "linux")]
 pub mod reference_binding;
 
+pub mod cgroup_resources;
 #[cfg(target_os = "linux")]
 pub mod owned_script_attempt;
 #[cfg(target_os = "linux")]

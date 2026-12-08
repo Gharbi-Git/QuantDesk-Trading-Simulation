@@ -1,6 +1,8 @@
 //! Phase 6.4F.2B — Native Linux cgroup observation
 //! and trusted attempt parent provisioning.
 //!
+//! E6.1 — Native cgroup resource accounting.
+//!
 //! Uses safe Rust syscall wrappers.
 //!
 //! Observation establishes the state of a cgroup directory,
@@ -15,6 +17,7 @@ use std::error::Error;
 use std::fmt;
 
 use super::cgroup_events::CgroupEventsError;
+use super::cgroup_resources::CgroupResourceError;
 
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_COMPONENTS: usize = 16;
@@ -29,6 +32,7 @@ pub enum CgroupObserverError {
     WrongObjectType,
     IdentityChanged,
     Events(CgroupEventsError),
+    Resources(CgroupResourceError),
 }
 
 impl fmt::Display for CgroupObserverError {
@@ -42,6 +46,12 @@ impl Error for CgroupObserverError {}
 impl From<CgroupEventsError> for CgroupObserverError {
     fn from(error: CgroupEventsError) -> Self {
         Self::Events(error)
+    }
+}
+
+impl From<CgroupResourceError> for CgroupObserverError {
+    fn from(error: CgroupResourceError) -> Self {
+        Self::Resources(error)
     }
 }
 
@@ -102,6 +112,7 @@ pub use native::{AttemptParent, CgroupObserver, ParentError, ParentResult};
 mod native {
     use std::fs::File;
     use std::os::unix::fs::MetadataExt;
+    use std::time::Instant;
 
     use rustix::fs::{AtFlags, Mode, OFlags, fstatfs, mkdirat, open, openat, unlinkat};
 
@@ -112,6 +123,11 @@ mod native {
     use crate::runtime::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver};
 
     use crate::runtime::cgroup_events::{CgroupEvents, read_cgroup_events};
+
+    use crate::runtime::cgroup_resources::{
+        ResourceCounters, ResourceSnapshot, parse_cpu_stat, parse_current_value,
+        parse_memory_events, parse_pids_events, read_resource_document,
+    };
 
     const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
@@ -187,6 +203,101 @@ mod native {
             self.ensure_current_directory()?;
 
             Ok(observation)
+        }
+
+        // -------------------------------------------------
+        // E6.1 — Native resource accounting
+        // -------------------------------------------------
+
+        /// Reads native resource accounting from the
+        /// original pinned cgroup directory.
+        ///
+        /// Every required controller document must be
+        /// available and valid. Missing files are errors,
+        /// not implicit zero-valued counters.
+        ///
+        /// This operation never enables controllers,
+        /// modifies limits or changes cgroup membership.
+        ///
+        /// The observations are sequential, not atomic.
+        ///
+        /// The caller must establish that this observer
+        /// is bound to the authorized execution cgroup.
+        pub fn observe_resources(&self) -> ObserverResult<ResourceSnapshot> {
+            let observed_from = Instant::now();
+
+            self.ensure_current_directory()?;
+
+            let cpu = parse_cpu_stat(&self.read_resource_file("cpu.stat")?)?;
+
+            let memory_current_bytes =
+                parse_current_value(&self.read_resource_file("memory.current")?)?;
+
+            let memory_events = parse_memory_events(&self.read_resource_file("memory.events")?)?;
+
+            let pids_current = parse_current_value(&self.read_resource_file("pids.current")?)?;
+
+            let pids_events = parse_pids_events(&self.read_resource_file("pids.events")?)?;
+
+            // Re-establish the original directory
+            // identity after the complete observation.
+            self.ensure_current_directory()?;
+
+            let observed_until = Instant::now();
+
+            Ok(ResourceSnapshot {
+                observed_from,
+                observed_until,
+
+                counters: ResourceCounters {
+                    cpu,
+                    memory_current_bytes,
+                    memory_events,
+                    pids_current,
+                    pids_events,
+                },
+            })
+        }
+
+        /// Reads one fixed resource document relative
+        /// to the original pinned directory descriptor.
+        ///
+        /// Only allowlisted kernel resource filenames
+        /// are accepted.
+        ///
+        /// The read is bounded by document size.
+        /// This does not establish an I/O deadline.
+        fn read_resource_file(&self, name: &'static str) -> ObserverResult<Vec<u8>> {
+            if !matches!(
+                name,
+                "cpu.stat" | "memory.current" | "memory.events" | "pids.current" | "pids.events"
+            ) {
+                return Err(CgroupObserverError::InvalidPath);
+            }
+
+            self.ensure_current_directory()?;
+
+            let file = open_child(&self.directory, name, false)?;
+
+            ensure_cgroup2(&file)?;
+
+            let metadata = file
+                .metadata()
+                .map_err(|_| CgroupObserverError::MetadataFailed)?;
+
+            if !metadata.is_file() {
+                return Err(CgroupObserverError::WrongObjectType);
+            }
+
+            if metadata.dev() != self.identity.device {
+                return Err(CgroupObserverError::IdentityChanged);
+            }
+
+            let bytes = read_resource_document(file)?;
+
+            self.ensure_current_directory()?;
+
+            Ok(bytes)
         }
 
         fn ensure_current_directory(&self) -> ObserverResult<()> {
@@ -659,7 +770,7 @@ mod native {
     }
 
     // -------------------------------------------------
-    // New parent provisioning tests
+    // Existing parent provisioning tests
     // -------------------------------------------------
 
     #[cfg(test)]
@@ -713,6 +824,7 @@ mod native {
             let initial = parent.observe().unwrap();
 
             assert!(!initial.populated());
+
             assert!(!initial.frozen());
 
             println!("PASS exclusively allocated empty parent");
