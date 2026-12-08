@@ -418,8 +418,7 @@ fn verify_identity_response(bytes: &[u8], expected_identity: &str) -> RuntimeBin
 
     Ok(())
 }
-
-fn verify_mutation_response(
+pub(super) fn verify_mutation_response(
     output: &CapturedOutput,
     creation: &ContainerCreationReceipt,
 ) -> RuntimeBindingResult<()> {

@@ -44,4 +44,6 @@ pub mod owned_script_attempt;
 pub mod reference_binding;
 
 #[cfg(target_os = "linux")]
+pub mod owned_termination;
+#[cfg(target_os = "linux")]
 pub mod workspace_materialization;
