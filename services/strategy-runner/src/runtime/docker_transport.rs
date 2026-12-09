@@ -1533,6 +1533,8 @@ mod tests {
 mod owned_source_preparation;
 #[cfg(all(test, target_os = "linux"))]
 mod source_input_acceptance;
+#[cfg(all(test, target_os = "linux"))]
+mod termination_acceptance;
 
 #[cfg(target_os = "linux")]
 pub use owned_source_preparation::{
