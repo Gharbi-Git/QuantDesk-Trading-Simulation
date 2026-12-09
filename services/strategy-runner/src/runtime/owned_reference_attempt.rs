@@ -560,6 +560,10 @@ impl OwnedReferenceAttempt {
             Ok(exit) => exit,
 
             Err(error) => {
+                // Do not leave a detached reader alive after uncertain execution.
+                if let Some(binding) = self.runtime_binding.as_mut() {
+                    binding.finalize_output(Instant::now(), false).await;
+                }
                 if self.lifecycle.launch_requested() {
                     let _ = self.lifecycle.mark_uncertain();
                 }
@@ -712,6 +716,9 @@ impl OwnedReferenceAttempt {
             // Any contradictory or uncertain evidence
             // requires reconciliation.
             Err(error) => {
+                if let Some(binding) = self.runtime_binding.as_mut() {
+                    binding.finalize_output(Instant::now(), false).await;
+                }
                 let _ = self.lifecycle.mark_uncertain();
 
                 Err(error)
@@ -867,6 +874,15 @@ impl OwnedReferenceAttempt {
             return Err(OwnedAttemptError::InvalidLifecycle);
         }
 
+        // Drain only after independently verified quiescence and before
+        // removing the original container. Reserve time for required cleanup.
+        // Missing output is explicit evidence, never removal authority.
+        if let Some(binding) = self.runtime_binding.as_mut() {
+            let drain_deadline = deadline
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(Instant::now);
+            binding.finalize_output(drain_deadline, true).await;
+        }
         let result = self
             .request_container_removal_inner(transport, deadline)
             .await;

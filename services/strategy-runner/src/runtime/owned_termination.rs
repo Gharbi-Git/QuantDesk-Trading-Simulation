@@ -583,8 +583,9 @@ async fn terminate_inner(
     })
 }
 
-/// Requests termination for an already released
-/// and independently bound execution.
+/// Requests termination for an independently bound execution.
+/// Also supports stopping the original verified gate without releasing
+/// researcher code when output admission fails.
 ///
 /// This function owns the complete graceful-to-
 /// native termination sequence.

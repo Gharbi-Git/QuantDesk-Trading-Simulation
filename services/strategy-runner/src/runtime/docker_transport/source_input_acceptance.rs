@@ -1360,6 +1360,28 @@ async fn completes_immutable_source_to_native_execution() {
 
             println!("PASS genuine selected Python entry point executed");
 
+            // E7 regression through the actual unified source-to-execution owner.
+            let local = execution.execution_result();
+            use crate::runtime::execution_output::CaptureStatus;
+            use crate::runtime::local_execution_result::LocalOutcome;
+            assert_eq!(local.capture_status, CaptureStatus::Complete);
+            assert_eq!(
+                local.outcome,
+                if expected_exit == 0 {
+                    LocalOutcome::Succeeded
+                } else {
+                    LocalOutcome::Failed
+                }
+            );
+            let output = local.output.expect("missing native output evidence");
+            match case_name {
+                "portable-root" => assert_eq!(output.stdout().bytes(), b"QuantDesk\n"),
+                "portable-nested-unicode" => assert_eq!(output.captured_bytes(), 0),
+                "compressible-nonzero" => assert!(!output.stderr().bytes().is_empty()),
+                _ => panic!("unexpected case"),
+            }
+            println!("PASS verified selected-entry output capture");
+
             // -----------------------------------------
             // Verify execution lifecycle closure.
             // -----------------------------------------

@@ -174,6 +174,8 @@ pub struct DockerTransport {
     config_directory: PathBuf,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) termination_fault: std::sync::atomic::AtomicU8,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) output_fault: std::sync::atomic::AtomicU8,
 }
 
 impl DockerTransport {
@@ -183,6 +185,8 @@ impl DockerTransport {
             config_directory,
             #[cfg(all(test, target_os = "linux"))]
             termination_fault: Default::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            output_fault: Default::default(),
         };
 
         transport.validate_configuration()?;
@@ -1054,6 +1058,8 @@ mod tests {
             config_directory: std::env::temp_dir(),
             #[cfg(all(test, target_os = "linux"))]
             termination_fault: Default::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            output_fault: Default::default(),
         }
     }
 

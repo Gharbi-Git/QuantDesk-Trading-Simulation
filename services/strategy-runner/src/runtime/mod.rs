@@ -48,3 +48,9 @@ pub mod reference_binding;
 pub mod owned_termination;
 #[cfg(target_os = "linux")]
 pub mod workspace_materialization;
+
+pub mod execution_output;
+#[cfg(target_os = "linux")]
+pub mod local_execution_result;
+#[cfg(target_os = "linux")]
+mod native_output;

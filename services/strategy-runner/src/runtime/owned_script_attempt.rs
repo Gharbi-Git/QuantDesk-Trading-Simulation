@@ -327,6 +327,15 @@ impl OwnedScriptExecution<'_> {
         &self.supervisor
     }
 
+    pub fn execution_result(&self) -> super::local_execution_result::LocalExecutionResult<'_> {
+        let mut result = self.supervisor.execution_result();
+        if self.requires_reconciliation() {
+            result.requires_reconciliation = true;
+            result.outcome = super::local_execution_result::LocalOutcome::ReconciliationRequired;
+        }
+        result
+    }
+
     pub fn source_disposition(&self) -> SourceDisposition {
         self.source_disposition
     }

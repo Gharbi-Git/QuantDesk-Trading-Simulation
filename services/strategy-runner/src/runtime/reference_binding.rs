@@ -37,6 +37,8 @@ use super::docker_inspection::{
 use super::docker_start::{ReferenceExit, StartError};
 
 use super::docker_transport::{CapturedOutput, DockerTransport};
+use super::execution_output::OutputEvidence;
+use super::native_output::CaptureSession;
 
 use super::reference_gate::{
     GATE_EXIT_CANCELLED, GATE_EXIT_FAILURE, GATE_EXIT_TIMEOUT, GateError, MAX_COMMAND_LINE_BYTES,
@@ -165,9 +167,37 @@ pub struct RuntimeBinding {
     watchdog_report: Option<NativeWatchdogReport>,
     watchdog_failure: Option<NativeWatchdogError>,
     termination_report: Option<TerminationReport>,
+    capture: Option<CaptureSession>,
+    output: Option<OutputEvidence>,
+    release_requested: bool,
+    release_acknowledged: bool,
+    verified_exit: Option<ReferenceExit>,
 }
 
 impl RuntimeBinding {
+    pub fn output(&self) -> Option<&OutputEvidence> {
+        self.output.as_ref()
+    }
+    pub fn release_requested(&self) -> bool {
+        self.release_requested
+    }
+    pub fn release_acknowledged(&self) -> bool {
+        self.release_acknowledged
+    }
+    pub fn verified_exit(&self) -> Option<&ReferenceExit> {
+        self.verified_exit.as_ref()
+    }
+
+    pub(super) async fn finalize_output(&mut self, deadline: Instant, verified: bool) {
+        if let Some(capture) = self.capture.take() {
+            self.output = Some(
+                capture
+                    .finish(deadline, verified && self.release_acknowledged)
+                    .await,
+            );
+        }
+    }
+
     pub fn identity(&self) -> &SandboxIdentity {
         &self.identity
     }
@@ -655,6 +685,7 @@ fn pending_stop(
     watchdog: &NativeExecutionWatchdog,
     cancellation: &AtomicBool,
     deadline: Instant,
+    capture: Option<&CaptureSession>,
 ) -> Option<StopReason> {
     match watchdog.stop_reason() {
         Ok(Some(reason)) => return Some(reason),
@@ -672,7 +703,23 @@ fn pending_stop(
         return Some(StopReason::UserCancelled);
     }
 
-    None
+    capture.and_then(|capture| latch_capture_stop(watchdog, capture))
+}
+
+fn latch_capture_stop(
+    watchdog: &NativeExecutionWatchdog,
+    capture: &CaptureSession,
+) -> Option<StopReason> {
+    let reason = capture.stop_reason()?;
+    match watchdog.note_output_stop(reason) {
+        Ok((accepted, newly_latched)) => {
+            if newly_latched && reason == StopReason::ResourceLimit {
+                capture.record_output_stop();
+            }
+            accepted
+        }
+        Err(_) => Some(StopReason::InfrastructureFailure),
+    }
 }
 
 /// Wait for a stop decision without issuing Docker mutations.
@@ -680,9 +727,10 @@ async fn wait_for_stop_request(
     watchdog: &NativeExecutionWatchdog,
     cancellation: &AtomicBool,
     deadline: Instant,
+    capture: Option<&CaptureSession>,
 ) -> StopReason {
     loop {
-        if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
+        if let Some(reason) = pending_stop(watchdog, cancellation, deadline, capture) {
             return reason;
         }
 
@@ -739,7 +787,7 @@ async fn observe_released_execution(
                         RuntimeBindingError::TransportFailed
                         | RuntimeBindingError::EngineVerificationFailed,
                     ) => {
-                        let reason = pending_stop(watchdog, cancellation, deadline)
+                        let reason = pending_stop(watchdog, cancellation, deadline, binding.capture.as_ref())
                             .unwrap_or(StopReason::InfrastructureFailure);
                         return Ok(ReleasedOutcome::Stop(reason));
                     }
@@ -750,7 +798,7 @@ async fn observe_released_execution(
                 }
             }
 
-            reason = wait_for_stop_request(watchdog, cancellation, deadline) => {
+            reason = wait_for_stop_request(watchdog, cancellation, deadline, binding.capture.as_ref()) => {
                 return Ok(ReleasedOutcome::Stop(reason));
             }
         };
@@ -771,7 +819,9 @@ async fn observe_released_execution(
             ProcessObservation::Running { oom_killed, .. } => {
                 require_same_launch(&observation, binding.pid(), binding.started_at())?;
 
-                if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
+                if let Some(reason) =
+                    pending_stop(watchdog, cancellation, deadline, binding.capture.as_ref())
+                {
                     return Ok(ReleasedOutcome::Stop(reason));
                 }
 
@@ -792,8 +842,9 @@ async fn observe_released_execution(
                         return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
                     }
 
-                    let reason = pending_stop(watchdog, cancellation, deadline)
-                        .unwrap_or(StopReason::InfrastructureFailure);
+                    let reason =
+                        pending_stop(watchdog, cancellation, deadline, binding.capture.as_ref())
+                            .unwrap_or(StopReason::InfrastructureFailure);
 
                     return Ok(ReleasedOutcome::Stop(reason));
                 }
@@ -809,14 +860,16 @@ async fn observe_released_execution(
                     }
                 }
 
-                if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
+                if let Some(reason) =
+                    pending_stop(watchdog, cancellation, deadline, binding.capture.as_ref())
+                {
                     return Ok(ReleasedOutcome::Stop(reason));
                 }
             }
         }
 
         tokio::select! {
-            reason = wait_for_stop_request(watchdog, cancellation, deadline) => {
+            reason = wait_for_stop_request(watchdog, cancellation, deadline, binding.capture.as_ref()) => {
                 return Ok(ReleasedOutcome::Stop(reason));
             }
 
@@ -1062,6 +1115,11 @@ pub(super) async fn execute_bound_reference(
                     watchdog_report: None,
                     watchdog_failure: None,
                     termination_report: None,
+                    capture: None,
+                    output: None,
+                    release_requested: false,
+                    release_acknowledged: false,
+                    verified_exit: None,
                 };
             }
         }
@@ -1139,47 +1197,114 @@ pub(super) async fn execute_bound_reference(
     // Retain the binding before the one permitted release mutation.
     let binding = binding_slot.insert(binding);
 
-    let release = transport
-        .release_created_container(creation, deadline)
-        .await
-        .map_err(|_| RuntimeBindingError::TransportFailed);
-
-    // An uncertain release still requires reconciliation. Retain watchdog
-    // evidence rather than dropping it when release acknowledgement fails.
-    let outcome = match release.and_then(|output| verify_mutation_response(&output, creation)) {
-        Ok(()) => {
-            drop(process);
-
-            // Only the isolated native acceptance child can enable this
-            // failpoint. Release was acknowledged, and no further daemon
-            // mutations are in flight when its worker process exits.
-            #[cfg(test)]
-            if super::owned_termination::TerminationFault::CrashAfterVerifiedRelease
-                .is_set(transport)
-            {
-                println!("M05_E64_WORKER_EXIT_AFTER_VERIFIED_RELEASE");
-                std::process::exit(73);
+    // Attach to the exact running, verified, silent gate before authorizing
+    // researcher source. The log driver remains disabled. An unavailable
+    // capture channel cannot authorize release.
+    let capture = CaptureSession::start(
+        transport,
+        creation,
+        binding.identity(),
+        request.specification.limits().max_output_bytes as usize,
+        deadline,
+    )
+    .await;
+    let pre_release_stop: RuntimeBindingResult<Option<StopReason>> = async {
+        match capture {
+            Ok(capture) => {
+                binding.capture = Some(capture);
+                // Recheck the launch, native placement and gate readiness after
+                // attaching; a successful HTTP upgrade is not launch authority.
+                let observation = inspect_process(transport, creation, &image, deadline).await?;
+                require_healthy_gate_launch(&observation, pid, &started_at)?;
+                let (membership, ready) =
+                    observe_gate_membership(&process, creation, parent, &expected_gate)?;
+                if &membership != binding.process_path() || !ready {
+                    return Err(RuntimeBindingError::InvalidBinding);
+                }
+                Ok(pending_stop(
+                    &watchdog,
+                    cancellation,
+                    deadline,
+                    binding.capture.as_ref(),
+                ))
             }
-
-            observe_released_execution(
-                transport,
-                creation,
-                &image,
-                binding,
-                &watchdog,
-                cancellation,
-                deadline,
-            )
-            .await
+            Err(issue) => {
+                binding.output = Some(OutputEvidence::unavailable(issue));
+                let reason =
+                    pending_stop(&watchdog, cancellation, deadline, None).unwrap_or_else(|| {
+                        watchdog
+                            .note_output_stop(StopReason::InfrastructureFailure)
+                            .ok()
+                            .and_then(|(reason, _)| reason)
+                            .unwrap_or(StopReason::InfrastructureFailure)
+                    });
+                Ok(Some(reason))
+            }
         }
+    }
+    .await;
+
+    let outcome = match pre_release_stop {
         Err(error) => Err(error),
+        Ok(Some(reason)) => {
+            // The original gate was bound, so the owned termination coordinator
+            // can stop it without releasing researcher source.
+            Ok(ReleasedOutcome::Stop(reason))
+        }
+        Ok(None) => {
+            binding.release_requested = true;
+            binding
+                .capture
+                .as_ref()
+                .expect("capture established before release")
+                .authorize_release();
+            let release = transport
+                .release_created_container(creation, deadline)
+                .await
+                .map_err(|_| RuntimeBindingError::TransportFailed);
+
+            match release.and_then(|output| verify_mutation_response(&output, creation)) {
+                Ok(()) => {
+                    binding.release_acknowledged = true;
+                    drop(process);
+
+                    #[cfg(test)]
+                    if super::owned_termination::TerminationFault::CrashAfterVerifiedRelease
+                        .is_set(transport)
+                    {
+                        println!("M05_E64_WORKER_EXIT_AFTER_VERIFIED_RELEASE");
+                        std::process::exit(73);
+                    }
+
+                    observe_released_execution(
+                        transport,
+                        creation,
+                        &image,
+                        binding,
+                        &watchdog,
+                        cancellation,
+                        deadline,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            }
+        }
     };
 
     // Capture the stop decision before awaiting watchdog finalization, so
     // a later deadline tick cannot replace an accepted decision.
     let decision = match &outcome {
         Ok(ReleasedOutcome::Stop(reason)) => Some(*reason),
-        Ok(ReleasedOutcome::Terminal(_)) => watchdog.stop_reason().unwrap_or(None),
+        Ok(ReleasedOutcome::Terminal(_)) => {
+            let existing = watchdog.stop_reason().unwrap_or(None);
+            existing.or_else(|| {
+                binding
+                    .capture
+                    .as_ref()
+                    .and_then(|capture| latch_capture_stop(&watchdog, capture))
+            })
+        }
         Err(_) => None,
     };
 
@@ -1215,6 +1340,7 @@ pub(super) async fn execute_bound_reference(
         .await?;
 
         let exit = report.exit.clone();
+        binding.verified_exit = Some(exit.clone());
         binding.termination_report = Some(report);
 
         // Verified exit evidence allows the existing owner to perform
@@ -1226,6 +1352,7 @@ pub(super) async fn execute_bound_reference(
         ReleasedOutcome::Terminal(observation) => {
             let exit = record_exit(lifecycle, creation, observation, Some(binding.started_at()))?;
 
+            binding.verified_exit = Some(exit.clone());
             verify_released_exit(exit, false)
         }
         ReleasedOutcome::Stop(_) => Err(RuntimeBindingError::InvalidLifecycle),

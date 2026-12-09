@@ -976,3 +976,5 @@ async fn recovers_after_real_worker_exit() {
     fs::remove_dir(directory).unwrap();
     println!("M05_E64_REAL_WORKER_EXIT_RECOVERY_OK");
 }
+
+mod e7_output_acceptance;

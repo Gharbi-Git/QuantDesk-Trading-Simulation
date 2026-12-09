@@ -406,6 +406,12 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         self.attempt.lifecycle()
     }
 
+    /// Local execution evidence only. The .NET API will later establish the
+    /// authoritative public outcome from fenced, durable worker reports.
+    pub fn execution_result(&self) -> super::local_execution_result::LocalExecutionResult<'_> {
+        super::local_execution_result::LocalExecutionResult::from_supervisor(self)
+    }
+
     /// Provides read-only access to retained native
     /// resource and process evidence.
     pub fn attempt(&self) -> &OwnedReferenceAttempt {

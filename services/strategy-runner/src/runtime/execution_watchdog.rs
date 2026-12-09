@@ -368,6 +368,27 @@ impl ExecutionWatchdog {
         Ok(state.stop_reason)
     }
 
+    /// Latch a trusted external output-policy decision without replacing the
+    /// first accepted watchdog stop. Not accessible to researcher output text.
+    #[cfg(target_os = "linux")]
+    pub(super) fn note_output_stop(
+        &self,
+        reason: StopReason,
+    ) -> WatchdogResult<(Option<StopReason>, bool)> {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| WatchdogError::StatePoisoned)?;
+        state.tick(Instant::now(), self.cancellation.load(Ordering::Acquire));
+        let accepted_output = !state.is_terminal();
+        state.latch(reason);
+        let accepted = state.stop_reason;
+        drop(state);
+        self.shared.wake.notify_all();
+        Ok((accepted, accepted_output))
+    }
+
     /// Returns the last accepted resource snapshot.
     ///
     /// Missing evidence is preserved as None.
@@ -883,6 +904,47 @@ mod tests {
 
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn output_stop_preserves_first_accepted_reason() {
+        let watchdog = ExecutionWatchdog::start(
+            Instant::now() + Duration::from_secs(5),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert_eq!(
+            watchdog
+                .note_output_stop(StopReason::ResourceLimit)
+                .unwrap(),
+            (Some(StopReason::ResourceLimit), true)
+        );
+        assert_eq!(
+            watchdog
+                .note_output_stop(StopReason::InfrastructureFailure)
+                .unwrap(),
+            (Some(StopReason::ResourceLimit), false)
+        );
+        assert_eq!(
+            watchdog.finish().unwrap().stop_reason,
+            Some(StopReason::ResourceLimit)
+        );
+        let watchdog = ExecutionWatchdog::start(
+            Instant::now() + Duration::from_secs(5),
+            Arc::new(AtomicBool::new(true)),
+        )
+        .unwrap();
+        assert_eq!(
+            watchdog
+                .note_output_stop(StopReason::ResourceLimit)
+                .unwrap(),
+            (Some(StopReason::UserCancelled), false)
+        );
+        assert_eq!(
+            watchdog.finish().unwrap().stop_reason,
+            Some(StopReason::UserCancelled)
+        );
     }
 
     #[test]

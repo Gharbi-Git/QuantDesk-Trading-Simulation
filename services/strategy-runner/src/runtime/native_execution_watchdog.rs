@@ -199,6 +199,13 @@ impl NativeExecutionWatchdog {
         Ok(self.watchdog.stop_reason()?)
     }
 
+    pub(super) fn note_output_stop(
+        &self,
+        reason: StopReason,
+    ) -> NativeWatchdogResult<(Option<StopReason>, bool)> {
+        Ok(self.watchdog.note_output_stop(reason)?)
+    }
+
     /// Forwards cancellation already observed by the supervisor.
     pub(super) fn note_cancellation(&self) {
         self.cancellation.store(true, Ordering::Release);
