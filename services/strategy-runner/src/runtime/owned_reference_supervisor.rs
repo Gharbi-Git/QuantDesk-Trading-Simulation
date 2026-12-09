@@ -412,6 +412,11 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         &self.attempt
     }
 
+    #[cfg(test)]
+    pub(in crate::runtime) fn assert_uncertain_kill_guards(&mut self) {
+        self.attempt.assert_uncertain_kill_guards();
+    }
+
     /// Returns independently verified post-removal
     /// source-volume metadata evidence.
     ///

@@ -16,9 +16,7 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use serde_json::{Map, Number, Value, json};
 
-use super::docker_container::{
-    ContainerCreationReceipt, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_SIZE_BYTES,
-};
+use super::docker_container::{ContainerCreationReceipt, DockerContainerPlan, SHM_SIZE_BYTES};
 
 use super::docker_engine::verify_engine;
 
@@ -677,9 +675,10 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
         .and_then(Value::as_object)
         .ok_or(InspectionError::PolicyMismatch("/HostConfig/Tmpfs"))?;
 
-    require(tmpfs.len() == 2, "/HostConfig/Tmpfs")?;
+    let definitions = expected.plan.tmpfs_definitions();
+    require(tmpfs.len() == definitions.len(), "/HostConfig/Tmpfs")?;
 
-    for definition in [OUTPUT_TMPFS, SCRATCH_TMPFS] {
+    for &definition in definitions {
         let (target, options) = definition
             .split_once(':')
             .ok_or(InspectionError::InvalidBinding)?;
@@ -730,10 +729,15 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
             // Some Docker versions expose tmpfs
             // mount entries here; others expose
             // them only through HostConfig.Tmpfs.
-            "/outputs" | "/scratch" => {
+            other
+                if definitions.iter().any(|definition| {
+                    definition
+                        .split_once(':')
+                        .is_some_and(|(target, _)| target == other)
+                }) =>
+            {
                 exact(mount, "/Type", json!("tmpfs"))?;
-
-                exact(mount, "/RW", json!(true))?;
+                exact(mount, "/RW", json!(other != "/dev/mqueue"))?;
             }
 
             _ => {
@@ -1123,6 +1127,9 @@ pub enum ProcessObservation {
     Running {
         pid: u32,
         started_at: String,
+        /// Docker may report an OOM event before the main process exits.
+        /// This is resource evidence, not proof of termination.
+        oom_killed: bool,
     },
 
     Exited {
@@ -1193,8 +1200,6 @@ pub fn verify_container_observation(
 
             exact(&document, "/State/FinishedAt", json!(ZERO_TIMESTAMP))?;
 
-            require(!oom_killed, "/State/OOMKilled")?;
-
             let pid = document
                 .pointer("/State/Pid")
                 .and_then(Value::as_u64)
@@ -1204,6 +1209,7 @@ pub fn verify_container_observation(
             Ok(ProcessObservation::Running {
                 pid: pid as u32,
                 started_at,
+                oom_killed,
             })
         }
 
@@ -1248,7 +1254,7 @@ fn observed_timestamp(document: &Value, path: &'static str) -> InspectionResult<
 
 /// Accepts Docker's UTC RFC3339-style representation,
 /// including optional nanosecond precision.
-fn valid_utc_timestamp(value: &str) -> bool {
+pub(super) fn valid_utc_timestamp(value: &str) -> bool {
     let bytes = value.as_bytes();
 
     if !(20..=30).contains(&bytes.len()) || bytes.last() != Some(&b'Z') {

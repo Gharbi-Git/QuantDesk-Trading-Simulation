@@ -983,3 +983,5 @@ async fn terminates_real_isolated_python_workloads() {
 
     println!("M05_E63C1_NATIVE_TERMINATION_ACCEPTANCE_OK");
 }
+// Remaining Phase E6 acceptance suites, sharing the validated test fixtures.
+mod e6_remaining;

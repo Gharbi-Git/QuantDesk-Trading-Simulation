@@ -284,3 +284,105 @@ pub fn parse_pids_events(bytes: &[u8]) -> ResourceResult<PidEvents> {
 pub fn parse_current_value(bytes: &[u8]) -> ResourceResult<u64> {
     parse_unsigned(document_body(bytes)?)
 }
+
+/// Effective kernel ceilings. Unlimited controller values are rejected,
+/// rather than treated as an ordinary finite limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeResourceLimits {
+    pub cpu_quota_usec: u64,
+    pub cpu_period_usec: u64,
+    pub memory_bytes: u64,
+    pub swap_bytes: u64,
+    pub max_tasks: u64,
+}
+
+impl NativeResourceLimits {
+    pub fn matches_standard(self) -> bool {
+        let expected = super::sandbox_specification::STANDARD_SCRIPT_LIMITS;
+        self.cpu_period_usec > 0
+            && u128::from(self.cpu_quota_usec) * 1000
+                == u128::from(self.cpu_period_usec) * u128::from(expected.cpu_millicores)
+            && self.memory_bytes == expected.memory_bytes
+            && self.swap_bytes == 0
+            && self.max_tasks == u64::from(expected.max_processes)
+    }
+}
+
+/// Strict finite cpu.max quota/period grammar.
+pub fn parse_cpu_max(bytes: &[u8]) -> ResourceResult<(u64, u64)> {
+    let body = document_body(bytes)?;
+    let (quota, period) = body
+        .split_once(' ')
+        .ok_or(CgroupResourceError::InvalidRecord)?;
+    let quota = parse_unsigned(quota)?;
+    let period = parse_unsigned(period)?;
+    if quota == 0 || period == 0 {
+        return Err(CgroupResourceError::InvalidValue);
+    }
+    Ok((quota, period))
+}
+
+#[cfg(test)]
+mod native_limit_tests {
+    use super::*;
+    #[test]
+    fn accepts_only_finite_positive_cpu_ceiling() {
+        assert_eq!(parse_cpu_max(b"100000 100000\n").unwrap(), (100000, 100000));
+        for invalid in [
+            b"max 100000\n".as_slice(),
+            b"0 100000\n",
+            b"100000 0\n",
+            b"100000  100000\n",
+            b"100000 100000 1\n",
+        ] {
+            assert!(parse_cpu_max(invalid).is_err());
+        }
+    }
+    #[test]
+    fn compares_exact_standard_limits_without_overflow() {
+        let limits = NativeResourceLimits {
+            cpu_quota_usec: 100000,
+            cpu_period_usec: 100000,
+            memory_bytes: 1073741824,
+            swap_bytes: 0,
+            max_tasks: 32,
+        };
+        assert!(limits.matches_standard());
+        assert!(
+            NativeResourceLimits {
+                cpu_quota_usec: u64::MAX,
+                cpu_period_usec: u64::MAX,
+                ..limits
+            }
+            .matches_standard()
+        );
+        assert!(
+            !NativeResourceLimits {
+                cpu_quota_usec: 200000,
+                ..limits
+            }
+            .matches_standard()
+        );
+        assert!(
+            !NativeResourceLimits {
+                swap_bytes: 1,
+                ..limits
+            }
+            .matches_standard()
+        );
+        assert!(
+            !NativeResourceLimits {
+                max_tasks: 33,
+                ..limits
+            }
+            .matches_standard()
+        );
+        assert!(
+            !NativeResourceLimits {
+                memory_bytes: limits.memory_bytes + 1,
+                ..limits
+            }
+            .matches_standard()
+        );
+    }
+}

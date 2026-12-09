@@ -35,6 +35,7 @@ pub enum NativeWatchdogError {
     CgroupNotPopulated,
     CgroupFrozen,
     UnexpectedBaselineOom,
+    ResourcePolicyMismatch,
     JoinFailed,
 
     Observation(CgroupObserverError),
@@ -122,7 +123,9 @@ impl NativeExecutionWatchdog {
             .map_err(|_| NativeWatchdogError::InvalidBinding)?;
 
         let observer = CgroupObserver::open(observed_path.clone())?;
-
+        if !observer.observe_limits()?.matches_standard() {
+            return Err(NativeWatchdogError::ResourcePolicyMismatch);
+        }
         Self::arm_observer(observer, deadline)
     }
 

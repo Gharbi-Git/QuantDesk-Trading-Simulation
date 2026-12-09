@@ -617,8 +617,8 @@ mod container_creation {
     use quantdesk_strategy_runner::runtime::attempt_cgroup::{AttemptCgroupPlan, CgroupDriver};
 
     use quantdesk_strategy_runner::runtime::docker_container::{
-        CONTAINER_PURPOSE, CreationError, DockerContainerPlan, OUTPUT_TMPFS, SCRATCH_TMPFS,
-        expected_container_name,
+        CONTAINER_PURPOSE, CreationError, DockerContainerPlan, MQUEUE_TMPFS, OUTPUT_TMPFS,
+        SCRATCH_TMPFS, SHM_TMPFS, expected_container_name,
     };
 
     fn container_plan() -> DockerContainerPlan {
@@ -809,7 +809,7 @@ mod container_creation {
 
         assert_eq!(
             option_values(arguments, "--tmpfs",),
-            vec![OUTPUT_TMPFS, SCRATCH_TMPFS,],
+            vec![OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_TMPFS, MQUEUE_TMPFS],
         );
     }
 
@@ -1216,7 +1216,11 @@ mod container_creation {
                             "rw,nosuid,nodev,noexec,size=64m,nr_inodes=256,uid=65532,gid=65532,mode=0700",
 
                         "/scratch":
-                            "rw,nosuid,nodev,noexec,size=128m,nr_inodes=512,uid=65532,gid=65532,mode=0700"
+                            "rw,nosuid,nodev,noexec,size=128m,nr_inodes=512,uid=65532,gid=65532,mode=0700",
+                        "/dev/shm":
+                            "rw,nosuid,nodev,noexec,size=1m,nr_inodes=128,uid=65532,gid=65532,mode=0700",
+                        "/dev/mqueue":
+                            "ro,nosuid,nodev,noexec,size=4k,nr_inodes=1,uid=0,gid=0,mode=0555"
                     }
                 });
 
@@ -1890,6 +1894,27 @@ mod container_creation {
         }
 
         #[test]
+        fn rejects_legacy_or_unbounded_shared_memory_configuration() {
+            let fixture = Fixture::new();
+            let mut document = fixture.document();
+            document["HostConfig"]["Tmpfs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("/dev/shm");
+            document["HostConfig"]["Tmpfs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("/dev/mqueue");
+            assert!(fixture.verify(&document).is_err());
+            let mut document = fixture.document();
+            document["HostConfig"]["Tmpfs"]["/dev/shm"] = json!("rw,nosuid,nodev,noexec,size=1m");
+            assert!(fixture.verify(&document).is_err());
+            let mut document = fixture.document();
+            document["HostConfig"]["Tmpfs"]["/dev/mqueue"] = json!("rw,size=4k");
+            assert!(fixture.verify(&document).is_err());
+        }
+
+        #[test]
         fn rejects_extra_host_access_and_networking() {
             let fixture = Fixture::new();
 
@@ -2107,10 +2132,30 @@ mod container_creation {
                 observe_process(&fixture, &running_document(&fixture),).unwrap(),
                 ProcessObservation::Running {
                     pid: 1234,
-
                     started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
+                    oom_killed: false,
                 },
             );
+        }
+
+        #[test]
+        fn preserves_running_oom_without_claiming_exit() {
+            let fixture = Fixture::new();
+            let mut document = running_document(&fixture);
+            document["State"]["OOMKilled"] = json!(true);
+
+            assert_eq!(
+                observe_process(&fixture, &document).unwrap(),
+                ProcessObservation::Running {
+                    pid: 1234,
+                    started_at: "2026-12-04T12:00:00.123456789Z".to_owned(),
+                    oom_killed: true,
+                }
+            );
+
+            // OOM is not an exemption from any ownership or state checks.
+            document["State"]["Pid"] = json!(0);
+            assert!(observe_process(&fixture, &document).is_err());
         }
 
         #[test]
@@ -2158,7 +2203,7 @@ mod container_creation {
                 ("/State/Paused", json!(true)),
                 ("/State/Restarting", json!(true)),
                 ("/State/Dead", json!(true)),
-                ("/State/OOMKilled", json!(true)),
+                ("/State/OOMKilled", json!("true")),
                 ("/State/ExitCode", json!(1)),
                 ("/RestartCount", json!(1)),
                 ("/State/FinishedAt", json!("2026-12-04T12:00:01Z")),

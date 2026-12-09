@@ -264,7 +264,15 @@ async fn start_reference_inner(
         }
 
         match observation {
-            ProcessObservation::Running { pid, .. } => {
+            ProcessObservation::Running {
+                pid, oom_killed, ..
+            } => {
+                // The legacy reference-only path has no owned watchdog or
+                // termination coordinator. Preserve its fail-closed OOM policy.
+                if oom_killed {
+                    return Err(StartError::InvalidObservation);
+                }
+
                 if observed_pid.is_some_and(|previous| previous != pid) {
                     return Err(StartError::LaunchIdentityChanged);
                 }

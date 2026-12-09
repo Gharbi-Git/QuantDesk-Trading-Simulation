@@ -172,6 +172,8 @@ fn valid_container_runtime_id(runtime_id: &str) -> bool {
 pub struct DockerTransport {
     executable: PathBuf,
     config_directory: PathBuf,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) termination_fault: std::sync::atomic::AtomicU8,
 }
 
 impl DockerTransport {
@@ -179,6 +181,8 @@ impl DockerTransport {
         let transport = Self {
             executable,
             config_directory,
+            #[cfg(all(test, target_os = "linux"))]
+            termination_fault: Default::default(),
         };
 
         transport.validate_configuration()?;
@@ -369,6 +373,9 @@ impl DockerTransport {
             return Err(TransportError::DeadlineExceeded);
         }
 
+        if !plan.permits_creation() {
+            return Err(TransportError::InvalidConfiguration);
+        }
         self.validate_configuration()?;
 
         let mut command = self.base_command();
@@ -1045,6 +1052,8 @@ mod tests {
             executable: std::env::current_exe().unwrap(),
 
             config_directory: std::env::temp_dir(),
+            #[cfg(all(test, target_os = "linux"))]
+            termination_fault: Default::default(),
         }
     }
 
@@ -1540,3 +1549,6 @@ mod termination_acceptance;
 pub use owned_source_preparation::{
     OwnedSourcePreparation, SourcePreparationError, SourcePreparationPhase,
 };
+
+#[cfg(target_os = "linux")]
+pub mod recovery;

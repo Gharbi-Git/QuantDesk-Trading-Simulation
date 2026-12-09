@@ -295,6 +295,27 @@ impl OwnedReferenceAttempt {
         self.runtime_binding.as_ref()
     }
 
+    /// Historical native kill acknowledgement, including uncertain failures.
+    pub fn tree_kill_state(&self) -> Option<super::cgroup_observer::TreeKillState> {
+        self.parent.as_ref().map(AttemptParent::tree_kill_state)
+    }
+
+    #[cfg(test)]
+    pub(in crate::runtime) fn assert_uncertain_kill_guards(&mut self) {
+        let parent = self
+            .parent
+            .as_mut()
+            .expect("Missing retained attempt parent");
+        assert!(matches!(
+            parent.request_tree_kill(Instant::now() + std::time::Duration::from_secs(1)),
+            Err(ParentError::KillAlreadyRequested)
+        ));
+        assert!(matches!(
+            parent.remove_empty(),
+            Err(ParentError::KillUnresolved)
+        ));
+    }
+
     // -----------------------------------------------------------------
     // Native preparation and Docker creation
     // -----------------------------------------------------------------
@@ -1289,6 +1310,7 @@ mod tests {
             ProcessObservation::NeverStarted,
             ProcessObservation::Running {
                 pid: 1234,
+                oom_killed: false,
                 started_at: "2026-12-06T12:00:00Z".to_owned(),
             },
         ] {

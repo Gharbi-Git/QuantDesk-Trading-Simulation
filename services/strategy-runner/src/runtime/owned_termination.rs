@@ -42,6 +42,34 @@ const NATIVE_ESCALATION_RESERVE: Duration = Duration::from_secs(3);
 
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Test-only, per-transport failure injection. No production code path or
+/// environment variable can enable these faults.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(in crate::runtime) enum TerminationFault {
+    None = 0,
+    ExpiredBudget = 1,
+    TerminalInspectionUnavailable = 2,
+    UncertainNativeAcknowledgement = 3,
+    CrashAfterVerifiedRelease = 4,
+}
+
+#[cfg(test)]
+impl TerminationFault {
+    pub(in crate::runtime) fn set(self, transport: &DockerTransport) {
+        transport
+            .termination_fault
+            .store(self as u8, std::sync::atomic::Ordering::Release);
+    }
+    pub(in crate::runtime) fn is_set(self, transport: &DockerTransport) -> bool {
+        transport
+            .termination_fault
+            .load(std::sync::atomic::Ordering::Acquire)
+            == self as u8
+    }
+}
+
 // -----------------------------------------------------
 // Termination errors
 // -----------------------------------------------------
@@ -235,7 +263,9 @@ fn classify_process(
     expected_started_at: &str,
 ) -> TerminationResult<Option<ReferenceExit>> {
     match observation {
-        ProcessObservation::Running { pid, started_at } => {
+        ProcessObservation::Running {
+            pid, started_at, ..
+        } => {
             if pid != expected_pid || started_at != expected_started_at {
                 return Err(TerminationError::LaunchChanged);
             }
@@ -474,7 +504,18 @@ async fn escalate_native(
     // was unable to complete graceful termination.
     context.parent.observe()?;
 
+    #[cfg(test)]
+    if TerminationFault::UncertainNativeAcknowledgement.is_set(context.transport) {
+        context.parent.inject_kill_acknowledgement_failure();
+    }
     context.parent.request_tree_kill(deadline)?;
+
+    #[cfg(test)]
+    if TerminationFault::TerminalInspectionUnavailable.is_set(context.transport) {
+        return Err(TerminationError::Observation(
+            RuntimeBindingError::TransportFailed,
+        ));
+    }
 
     wait_for_verified_terminal(context, deadline).await
 }
@@ -489,6 +530,11 @@ async fn terminate_inner(
     reason: StopReason,
 ) -> TerminationResult<TerminationReport> {
     let deadline = deadlines.termination();
+
+    #[cfg(test)]
+    if TerminationFault::ExpiredBudget.is_set(context.transport) {
+        return Err(TerminationError::DeadlineElapsed);
+    }
 
     check_deadline(deadline)?;
 
@@ -697,6 +743,7 @@ mod tests {
     fn accepts_original_running_process() {
         let observation = ProcessObservation::Running {
             pid: 123,
+            oom_killed: false,
 
             started_at: "original-launch".to_owned(),
         };
@@ -707,15 +754,30 @@ mod tests {
     }
 
     #[test]
+    fn running_oom_is_not_terminal_evidence() {
+        let observation = ProcessObservation::Running {
+            pid: 123,
+            started_at: "original-launch".to_owned(),
+            oom_killed: true,
+        };
+        assert_eq!(
+            classify_process(observation, 123, "original-launch").unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn rejects_changed_running_process_identity() {
         let observations = [
             ProcessObservation::Running {
                 pid: 124,
+                oom_killed: false,
 
                 started_at: "original-launch".to_owned(),
             },
             ProcessObservation::Running {
                 pid: 123,
+                oom_killed: false,
 
                 started_at: "different-launch".to_owned(),
             },

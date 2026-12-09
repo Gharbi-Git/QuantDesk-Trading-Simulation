@@ -84,6 +84,7 @@ pub enum RuntimeBindingError {
     LifecycleTransitionFailed,
     CancelledBeforeLaunch,
     CancelledBeforeRelease,
+    UnexpectedGateOom,
     GateExitedBeforeRelease(i32),
     GateOutcomeUncertain(i32),
     StillRunningAfterStop,
@@ -217,12 +218,12 @@ impl RuntimeBinding {
 // Pinned Linux process directory
 // ---------------------------------------------------------------------
 
-struct PinnedProcess {
+pub(super) struct PinnedProcess {
     directory: File,
 }
 
 impl PinnedProcess {
-    fn open(pid: u32) -> RuntimeBindingResult<Self> {
+    pub(super) fn open(pid: u32) -> RuntimeBindingResult<Self> {
         validate_pid(pid)?;
 
         let root = File::from(
@@ -285,7 +286,7 @@ impl PinnedProcess {
         Ok(bytes)
     }
 
-    fn membership(&self) -> RuntimeBindingResult<CgroupPath> {
+    pub(super) fn membership(&self) -> RuntimeBindingResult<CgroupPath> {
         let bytes = self.read_file("cgroup", MAX_MEMBERSHIP_BYTES)?;
 
         parse_unified_membership(&bytes).map_err(|_| RuntimeBindingError::InvalidMembership)
@@ -362,14 +363,34 @@ fn require_same_launch(
     expected_started_at: &str,
 ) -> RuntimeBindingResult<()> {
     match observation {
-        ProcessObservation::Running { pid, started_at }
-            if *pid == expected_pid && started_at == expected_started_at =>
-        {
-            Ok(())
-        }
+        ProcessObservation::Running {
+            pid, started_at, ..
+        } if *pid == expected_pid && started_at == expected_started_at => Ok(()),
 
         _ => Err(RuntimeBindingError::LaunchChanged),
     }
+}
+
+// The gate must remain healthy until release. An OOM observation can
+// identify the original running process but must never authorize release.
+fn require_healthy_gate_launch(
+    observation: &ProcessObservation,
+    expected_pid: u32,
+    expected_started_at: &str,
+) -> RuntimeBindingResult<()> {
+    require_same_launch(observation, expected_pid, expected_started_at)?;
+
+    if matches!(
+        observation,
+        ProcessObservation::Running {
+            oom_killed: true,
+            ..
+        }
+    ) {
+        return Err(RuntimeBindingError::UnexpectedGateOom);
+    }
+
+    Ok(())
 }
 
 fn check_deadline(deadline: Instant) -> RuntimeBindingResult<()> {
@@ -747,11 +768,21 @@ async fn observe_released_execution(
                 return Ok(ReleasedOutcome::Terminal(observation));
             }
 
-            ProcessObservation::Running { .. } => {
+            ProcessObservation::Running { oom_killed, .. } => {
                 require_same_launch(&observation, binding.pid(), binding.started_at())?;
 
                 if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
                     return Ok(ReleasedOutcome::Stop(reason));
+                }
+
+                if oom_killed {
+                    // Docker may observe OOM before updating its running state.
+                    // Retain a native sample if the original cgroup still exists,
+                    // but do not let its disappearance erase the verified OOM
+                    // observation. The owned coordinator must independently
+                    // establish exit and whole-subtree quiescence.
+                    let _ = watchdog.sample_running();
+                    return Ok(ReleasedOutcome::Stop(StopReason::ResourceLimit));
                 }
 
                 if sampling_failed {
@@ -905,10 +936,18 @@ pub(super) async fn execute_bound_reference(
     let initial = inspect_process(transport, creation, &image, deadline).await?;
 
     let (pid, started_at) = match initial {
-        ProcessObservation::Running { pid, started_at } => {
+        ProcessObservation::Running {
+            pid,
+            started_at,
+            oom_killed,
+        } => {
             lifecycle
                 .observe_started(creation.identity())
                 .map_err(|_| RuntimeBindingError::LifecycleTransitionFailed)?;
+
+            if oom_killed {
+                return Err(RuntimeBindingError::UnexpectedGateOom);
+            }
 
             (pid, started_at)
         }
@@ -955,7 +994,7 @@ pub(super) async fn execute_bound_reference(
             return Err(RuntimeBindingError::GateExitedBeforeRelease(exit.exit_code));
         }
 
-        require_same_launch(&observation, pid, &started_at)?;
+        require_healthy_gate_launch(&observation, pid, &started_at)?;
 
         if cancellation_requested(cancellation) {
             stop_and_record(
@@ -983,7 +1022,7 @@ pub(super) async fn execute_bound_reference(
         // two observations of the original process.
         let second_observation = inspect_process(transport, creation, &image, deadline).await?;
 
-        require_same_launch(&second_observation, pid, &started_at)?;
+        require_healthy_gate_launch(&second_observation, pid, &started_at)?;
 
         let (second_membership, second_ready) =
             observe_gate_membership(&process, creation, parent, &expected_gate)?;
@@ -1110,6 +1149,17 @@ pub(super) async fn execute_bound_reference(
     let outcome = match release.and_then(|output| verify_mutation_response(&output, creation)) {
         Ok(()) => {
             drop(process);
+
+            // Only the isolated native acceptance child can enable this
+            // failpoint. Release was acknowledged, and no further daemon
+            // mutations are in flight when its worker process exits.
+            #[cfg(test)]
+            if super::owned_termination::TerminationFault::CrashAfterVerifiedRelease
+                .is_set(transport)
+            {
+                println!("M05_E64_WORKER_EXIT_AFTER_VERIFIED_RELEASE");
+                std::process::exit(73);
+            }
 
             observe_released_execution(
                 transport,
@@ -1240,10 +1290,31 @@ mod tests {
 
         let observation = ProcessObservation::Running {
             pid: 1234,
+            oom_killed: false,
             started_at: started_at.to_owned(),
         };
 
         assert!(require_same_launch(&observation, 1234, started_at,).is_ok());
+    }
+
+    #[test]
+    fn running_oom_identifies_launch_but_cannot_authorize_gate_release() {
+        let started_at = "2026-12-05T12:00:00Z";
+        let observation = ProcessObservation::Running {
+            pid: 1234,
+            started_at: started_at.to_owned(),
+            oom_killed: true,
+        };
+
+        assert!(require_same_launch(&observation, 1234, started_at).is_ok());
+        assert!(matches!(
+            require_healthy_gate_launch(&observation, 1234, started_at),
+            Err(RuntimeBindingError::UnexpectedGateOom)
+        ));
+        assert!(matches!(
+            require_same_launch(&observation, 4321, started_at),
+            Err(RuntimeBindingError::LaunchChanged)
+        ));
     }
 
     #[test]
@@ -1253,10 +1324,12 @@ mod tests {
         for observation in [
             ProcessObservation::Running {
                 pid: 4321,
+                oom_killed: false,
                 started_at: started_at.to_owned(),
             },
             ProcessObservation::Running {
                 pid: 1234,
+                oom_killed: false,
                 started_at: "2026-12-05T12:00:01Z".to_owned(),
             },
             ProcessObservation::NeverStarted,

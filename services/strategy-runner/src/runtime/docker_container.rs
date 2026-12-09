@@ -35,6 +35,18 @@ pub const OUTPUT_TMPFS: &str =
 pub const SCRATCH_TMPFS: &str =
     "/scratch:rw,nosuid,nodev,noexec,size=128m,nr_inodes=512,uid=65532,gid=65532,mode=0700";
 
+// Keep the shared-memory byte ceiling but also bound its inode count.
+// Mask POSIX message-queue filesystem creation with a read-only mount.
+// The private IPC namespace remains mandatory. These are filesystem limits,
+// not a claim that every kernel IPC object is a regular file.
+pub const SHM_TMPFS: &str =
+    "/dev/shm:rw,nosuid,nodev,noexec,size=1m,nr_inodes=128,uid=65532,gid=65532,mode=0700";
+pub const MQUEUE_TMPFS: &str =
+    "/dev/mqueue:ro,nosuid,nodev,noexec,size=4k,nr_inodes=1,uid=0,gid=0,mode=0555";
+const BOUNDED_TMPFS: &[&str] = &[OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_TMPFS, MQUEUE_TMPFS];
+#[cfg(target_os = "linux")]
+const LEGACY_TMPFS: &[&str] = &[OUTPUT_TMPFS, SCRATCH_TMPFS];
+
 pub const SHM_SIZE_BYTES: u64 = 1_048_576;
 
 // ---------------------------------------------------------------------
@@ -177,6 +189,7 @@ pub struct DockerContainerPlan {
     arguments: Vec<String>,
     cgroup_plan: AttemptCgroupPlan,
     launch_mode: ContainerLaunchMode,
+    tmpfs: &'static [&'static str],
 }
 
 impl DockerContainerPlan {
@@ -206,13 +219,44 @@ impl DockerContainerPlan {
         source: &PreparedSourceBinding,
         launch_mode: ContainerLaunchMode,
     ) -> CreationResult<Self> {
-        if !source.matches_specification(specification) {
+        Self::from_expected_source(specification, source.plan(), launch_mode)
+    }
+
+    /// Reconstructs immutable configuration for read-only recovery inspection.
+    /// This does not issue a staging receipt or authorize container creation.
+    pub(super) fn from_expected_source(
+        specification: &SandboxSpecification,
+        source_plan: &SourceVolumePlan,
+        launch_mode: ContainerLaunchMode,
+    ) -> CreationResult<Self> {
+        Self::from_source_with_mounts(specification, source_plan, launch_mode, BOUNDED_TMPFS)
+    }
+
+    /// Legacy configuration is recognized only for abandoned-attempt cleanup.
+    /// It must never be used to create or start a new researcher container.
+    #[cfg(target_os = "linux")]
+    pub(super) fn legacy_recovery_plan(
+        specification: &SandboxSpecification,
+        source_plan: &SourceVolumePlan,
+    ) -> CreationResult<Self> {
+        Self::from_source_with_mounts(
+            specification,
+            source_plan,
+            ContainerLaunchMode::GatedReference,
+            LEGACY_TMPFS,
+        )
+    }
+
+    fn from_source_with_mounts(
+        specification: &SandboxSpecification,
+        source_plan: &SourceVolumePlan,
+        launch_mode: ContainerLaunchMode,
+        tmpfs: &'static [&'static str],
+    ) -> CreationResult<Self> {
+        if !source_plan.matches_specification(specification) {
             return Err(CreationError::InvalidBinding);
         }
-
         launch_mode.validate(specification)?;
-
-        let source_plan = source.plan();
 
         let cgroup_plan = AttemptCgroupPlan::new(source_plan, CgroupDriver::CgroupFs)
             .map_err(|_| CreationError::InvalidBinding)?;
@@ -252,10 +296,11 @@ impl DockerContainerPlan {
         let arguments = build_arguments(
             &name,
             specification,
-            source,
+            source_plan,
             &labels,
             cgroup_plan.docker_parent(),
             launch_mode,
+            tmpfs,
         )?;
 
         Ok(Self {
@@ -265,7 +310,16 @@ impl DockerContainerPlan {
             arguments,
             cgroup_plan,
             launch_mode,
+            tmpfs,
         })
+    }
+
+    pub(super) fn permits_creation(&self) -> bool {
+        self.tmpfs == BOUNDED_TMPFS
+    }
+
+    pub(super) fn tmpfs_definitions(&self) -> &[&str] {
+        self.tmpfs
     }
 
     pub fn name(&self) -> &str {
@@ -299,10 +353,11 @@ impl DockerContainerPlan {
 fn build_arguments(
     name: &str,
     specification: &SandboxSpecification,
-    source: &PreparedSourceBinding,
+    source: &SourceVolumePlan,
     labels: &BTreeMap<String, String>,
     cgroup_parent: &str,
     launch_mode: ContainerLaunchMode,
+    tmpfs: &[&str],
 ) -> CreationResult<Vec<String>> {
     let limits = specification.limits();
     let isolation = specification.isolation();
@@ -371,10 +426,11 @@ fn build_arguments(
 
     push_option(&mut arguments, "--shm-size", SHM_SIZE_BYTES.to_string());
 
-    push_option(&mut arguments, "--mount", source.mount_argument());
+    push_option(&mut arguments, "--mount", source.expected_mount_argument());
 
-    push_option(&mut arguments, "--tmpfs", OUTPUT_TMPFS);
-    push_option(&mut arguments, "--tmpfs", SCRATCH_TMPFS);
+    for &definition in tmpfs {
+        push_option(&mut arguments, "--tmpfs", definition);
+    }
 
     for &(key, value) in specification.environment_variables() {
         push_option(&mut arguments, "--env", format!("{key}={value}"));

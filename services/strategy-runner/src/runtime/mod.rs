@@ -15,6 +15,7 @@ pub mod docker_source;
 pub mod docker_start;
 pub mod docker_transport;
 pub mod execution_watchdog;
+pub mod reconciliation;
 pub mod reference_gate;
 pub mod sandbox_lifecycle;
 pub mod sandbox_runtime;

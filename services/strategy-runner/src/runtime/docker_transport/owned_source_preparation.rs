@@ -145,7 +145,7 @@ fn valid_image_id(value: &str) -> bool {
 // ---------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HelperMode {
+pub(super) enum HelperMode {
     Stage,
 
     Verify,
@@ -173,7 +173,7 @@ impl HelperMode {
     }
 }
 
-fn helper_name(plan: &SourceVolumePlan, mode: HelperMode) -> String {
+pub(super) fn helper_name(plan: &SourceVolumePlan, mode: HelperMode) -> String {
     format!("{}-{}", plan.name(), mode.argument(),)
 }
 
@@ -183,7 +183,7 @@ fn source_labels(plan: &SourceVolumePlan) -> PreparationResult<BTreeMap<String, 
         .map_err(|_| SourcePreparationError::InvalidInput)
 }
 
-fn helper_labels(
+pub(super) fn helper_labels(
     plan: &SourceVolumePlan,
     mode: HelperMode,
 ) -> PreparationResult<BTreeMap<String, String>> {
@@ -226,7 +226,7 @@ fn strings(arguments: &[&str]) -> Vec<String> {
     arguments.iter().map(|value| (*value).to_owned()).collect()
 }
 
-fn create_helper_arguments(
+pub(super) fn create_helper_arguments(
     plan: &SourceVolumePlan,
     image_id: &str,
     mode: HelperMode,
@@ -300,7 +300,7 @@ fn create_helper_arguments(
 // Restricted internal Docker transport
 // ---------------------------------------------------------
 
-async fn call(
+pub(super) async fn call(
     transport: &DockerTransport,
     arguments: &[String],
     input: Option<&[u8]>,
@@ -378,7 +378,7 @@ async fn require_volume_absent(
     )
 }
 
-async fn create_volume(
+pub(super) async fn create_volume(
     transport: &DockerTransport,
     plan: &SourceVolumePlan,
     deadline: Instant,
@@ -463,7 +463,7 @@ async fn require_helper_listings(
     require_container_listing(transport, &filters, expected_id, deadline).await
 }
 
-async fn inspect_helper(
+pub(super) async fn inspect_helper(
     transport: &DockerTransport,
     id: &str,
     deadline: Instant,
@@ -485,7 +485,7 @@ async fn inspect_helper(
 // Approved provisioner image
 // ---------------------------------------------------------
 
-struct ApprovedHelperImage {
+pub(super) struct ApprovedHelperImage {
     id: String,
 
     environment: Vec<String>,
@@ -493,7 +493,7 @@ struct ApprovedHelperImage {
     labels: BTreeMap<String, String>,
 }
 
-async fn verify_helper_image(
+pub(super) async fn verify_helper_image(
     transport: &DockerTransport,
     plan: &SourceVolumePlan,
     image_id: &str,
@@ -579,6 +579,17 @@ fn verify_helper_configuration(
     mode: HelperMode,
     id: &str,
     exited: bool,
+) -> PreparationResult<()> {
+    verify_helper_static_configuration(document, plan, image, mode, id)?;
+    verify_helper_state(document, exited)
+}
+
+pub(super) fn verify_helper_static_configuration(
+    document: &Value,
+    plan: &SourceVolumePlan,
+    image: &ApprovedHelperImage,
+    mode: HelperMode,
+    id: &str,
 ) -> PreparationResult<()> {
     let arguments = helper_arguments(plan, mode);
 
@@ -730,8 +741,6 @@ fn verify_helper_configuration(
     require(actual == expected, "Helper environment differs.")?;
 
     verify_helper_mount(document, plan, mode)?;
-
-    verify_helper_state(document, exited)?;
 
     Ok(())
 }

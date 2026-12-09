@@ -127,8 +127,8 @@ mod native {
     use crate::runtime::cgroup_events::{CgroupEvents, read_cgroup_events};
 
     use crate::runtime::cgroup_resources::{
-        ResourceCounters, ResourceSnapshot, parse_cpu_stat, parse_current_value,
-        parse_memory_events, parse_pids_events, read_resource_document,
+        NativeResourceLimits, ResourceCounters, ResourceSnapshot, parse_cpu_max, parse_cpu_stat,
+        parse_current_value, parse_memory_events, parse_pids_events, read_resource_document,
     };
 
     const CGROUP_ROOT: &str = "/sys/fs/cgroup";
@@ -261,6 +261,22 @@ mod native {
             })
         }
 
+        /// Observe finite effective controller ceilings on the pinned child.
+        pub fn observe_limits(&self) -> ObserverResult<NativeResourceLimits> {
+            self.ensure_current_directory()?;
+            let (cpu_quota_usec, cpu_period_usec) =
+                parse_cpu_max(&self.read_resource_file("cpu.max")?)?;
+            let limits = NativeResourceLimits {
+                cpu_quota_usec,
+                cpu_period_usec,
+                memory_bytes: parse_current_value(&self.read_resource_file("memory.max")?)?,
+                swap_bytes: parse_current_value(&self.read_resource_file("memory.swap.max")?)?,
+                max_tasks: parse_current_value(&self.read_resource_file("pids.max")?)?,
+            };
+            self.ensure_current_directory()?;
+            Ok(limits)
+        }
+
         /// Reads one fixed resource document relative
         /// to the original pinned directory descriptor.
         ///
@@ -272,7 +288,15 @@ mod native {
         fn read_resource_file(&self, name: &'static str) -> ObserverResult<Vec<u8>> {
             if !matches!(
                 name,
-                "cpu.stat" | "memory.current" | "memory.events" | "pids.current" | "pids.events"
+                "cpu.stat"
+                    | "memory.current"
+                    | "memory.events"
+                    | "pids.current"
+                    | "pids.events"
+                    | "cpu.max"
+                    | "memory.max"
+                    | "memory.swap.max"
+                    | "pids.max"
             ) {
                 return Err(CgroupObserverError::InvalidPath);
             }
@@ -487,6 +511,8 @@ mod native {
         owner_uid: u32,
         removal_requested: bool,
         tree_kill_state: TreeKillState,
+        #[cfg(test)]
+        fail_kill_acknowledgement: bool,
     }
 
     impl AttemptParent {
@@ -511,6 +537,52 @@ mod native {
             }
 
             Self::provision_named(leaf, owner_uid)
+        }
+
+        /// Pins an existing exact attempt parent, without allocating it.
+        /// Recovery callers must separately establish exclusive fenced authority
+        /// before using any mutation method on the returned object.
+        pub(in crate::runtime) fn pin_for_recovery(
+            plan: &AttemptCgroupPlan,
+            owner_uid: u32,
+        ) -> ParentResult<Option<Self>> {
+            let leaf = plan.attempt_digest();
+            let expected = format!("{ATTEMPT_ROOT}/{leaf}");
+            if plan.driver() != CgroupDriver::CgroupFs
+                || !valid_attempt_leaf(leaf)
+                || plan.kernel_parent().as_str() != expected
+                || plan.docker_parent() != expected
+            {
+                return Err(ParentError::InvalidParentPlan);
+            }
+            let root = CgroupObserver::open(CgroupPath::new(ATTEMPT_ROOT)?)?;
+            root.ensure_current_directory()?;
+            verify_trusted_owner(&root.directory, owner_uid)?;
+            let child = match open_child(&root.directory, leaf, true) {
+                Ok(child) => child,
+                Err(CgroupObserverError::OpenFailed(std::io::ErrorKind::NotFound)) => {
+                    root.ensure_current_directory()?;
+                    return Ok(None);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            ensure_cgroup2(&child)?;
+            let parent = CgroupObserver::open(plan.kernel_parent().clone())?;
+            if directory_identity(&child)? != parent.identity {
+                return Err(CgroupObserverError::IdentityChanged.into());
+            }
+            let pinned = Self {
+                root,
+                parent,
+                leaf: leaf.to_owned(),
+                owner_uid,
+                removal_requested: false,
+                tree_kill_state: TreeKillState::NotRequested,
+                #[cfg(test)]
+                fail_kill_acknowledgement: false,
+            };
+            pinned.verify_identity()?;
+            Ok(Some(pinned))
         }
 
         /// Internal allocation operation.
@@ -591,6 +663,8 @@ mod native {
                     owner_uid,
                     removal_requested: false,
                     tree_kill_state: TreeKillState::NotRequested,
+                    #[cfg(test)]
+                    fail_kill_acknowledgement: false,
                 })
             })();
 
@@ -685,6 +759,11 @@ mod native {
             Ok(())
         }
 
+        #[cfg(test)]
+        pub(in crate::runtime) fn inject_kill_acknowledgement_failure(&mut self) {
+            self.fail_kill_acknowledgement = true;
+        }
+
         /// Requests native SIGKILL delivery to the
         /// complete exclusively owned attempt subtree.
         ///
@@ -776,6 +855,11 @@ mod native {
                 }
 
                 drop(kill_file);
+
+                #[cfg(test)]
+                if self.fail_kill_acknowledgement {
+                    return Err(ParentError::MutationFailed(std::io::ErrorKind::Other));
+                }
 
                 self.verify_identity()?;
 

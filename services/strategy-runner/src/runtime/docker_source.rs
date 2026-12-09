@@ -264,6 +264,16 @@ impl SourceVolumePlan {
         &self.labels.entry_point_path
     }
 
+    /// Deterministic mount expectation; not evidence of a prepared volume.
+    pub(super) fn expected_mount_argument(&self) -> String {
+        format!(
+            "type=volume,source={},target={},volume-subpath={},readonly,volume-nocopy",
+            self.name(),
+            WORKSPACE_PATH,
+            self.subpath()
+        )
+    }
+
     pub fn matches_specification(&self, specification: &SandboxSpecification) -> bool {
         self.attempt() == specification.attempt()
             && self.archive_digest() == specification.source_digest()
@@ -331,13 +341,7 @@ impl PreparedSourceBinding {
     /// Mount only the prepared workspace subdirectory,
     /// never the root of the source volume.
     pub fn mount_argument(&self) -> String {
-        format!(
-            "type=volume,source={},target={},\
-             volume-subpath={},readonly,volume-nocopy",
-            self.plan.name(),
-            WORKSPACE_PATH,
-            self.plan.subpath(),
-        )
+        self.plan.expected_mount_argument()
     }
 }
 
