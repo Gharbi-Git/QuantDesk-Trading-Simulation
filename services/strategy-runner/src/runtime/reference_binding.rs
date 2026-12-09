@@ -46,6 +46,10 @@ use super::reference_gate::{
 use super::native_execution_watchdog::{
     NativeExecutionWatchdog, NativeWatchdogError, NativeWatchdogReport,
 };
+use super::owned_termination::{
+    TerminationContext, TerminationDeadlines, TerminationError, TerminationReport,
+    terminate_owned_execution,
+};
 use super::sandbox_lifecycle::{SandboxIdentity, SandboxLifecycle, SandboxPhase, StopReason};
 use super::script_gate::ScriptGateCommand;
 
@@ -84,7 +88,7 @@ pub enum RuntimeBindingError {
     GateOutcomeUncertain(i32),
     StillRunningAfterStop,
     DeadlineExceeded,
-
+    Termination(Box<TerminationError>),
     Watchdog(NativeWatchdogError),
     Gate(GateError),
     Parent(ParentError),
@@ -130,6 +134,12 @@ impl From<NativeWatchdogError> for RuntimeBindingError {
     }
 }
 
+impl From<TerminationError> for RuntimeBindingError {
+    fn from(error: TerminationError) -> Self {
+        Self::Termination(Box::new(error))
+    }
+}
+
 pub type RuntimeBindingResult<T> = Result<T, RuntimeBindingError>;
 
 // ---------------------------------------------------------------------
@@ -139,8 +149,8 @@ pub type RuntimeBindingResult<T> = Result<T, RuntimeBindingError>;
 /// Membership established while the trusted launcher
 /// was waiting for authorization.
 ///
-/// Returned to the owner only after release has been
-/// acknowledged and terminal process state observed.
+/// Retained by the owner before release, including on
+/// subsequent observation or termination failures.
 ///
 /// Does not independently prove continuous placement,
 /// successful script execution or quiescence.
@@ -152,6 +162,8 @@ pub struct RuntimeBinding {
     pid: u32,
     started_at: String,
     watchdog_report: Option<NativeWatchdogReport>,
+    watchdog_failure: Option<NativeWatchdogError>,
+    termination_report: Option<TerminationReport>,
 }
 
 impl RuntimeBinding {
@@ -185,10 +197,19 @@ impl RuntimeBinding {
                 .verify_membership_path(creation.identity().runtime_id(), &self.process_path)
                 .is_ok()
     }
-    /// Returns historical watchdog evidence retained
-    /// following verified terminal process observation.
+    /// Returns historical watchdog evidence retained after observation.
     pub fn watchdog_report(&self) -> Option<&NativeWatchdogReport> {
         self.watchdog_report.as_ref()
+    }
+
+    /// Historical failure to finalize watchdog evidence.
+    pub fn watchdog_failure(&self) -> Option<&NativeWatchdogError> {
+        self.watchdog_failure.as_ref()
+    }
+
+    /// Historical coordinated termination evidence, not removal authority.
+    pub fn termination_report(&self) -> Option<&TerminationReport> {
+        self.termination_report.as_ref()
     }
 }
 
@@ -601,122 +622,175 @@ fn observe_gate_membership(
 // ---------------------------------------------------------------------
 // Post-release process observation
 // ---------------------------------------------------------------------
-struct ReleasedExecutionContext<'a> {
-    binding: &'a RuntimeBinding,
-    watchdog: &'a NativeExecutionWatchdog,
+/// Read-only execution observation, without removal authority.
+#[derive(Debug)]
+enum ReleasedOutcome {
+    Terminal(ProcessObservation),
+    Stop(StopReason),
 }
-async fn observe_released_execution(
-    transport: &DockerTransport,
-    lifecycle: &mut SandboxLifecycle,
-    creation: &ContainerCreationReceipt,
-    image: &VerifiedImage,
-    context: ReleasedExecutionContext<'_>,
+
+/// Check the watchdog first, then the supervisor's deadline and cancellation.
+fn pending_stop(
+    watchdog: &NativeExecutionWatchdog,
     cancellation: &AtomicBool,
     deadline: Instant,
-) -> RuntimeBindingResult<ReferenceExit> {
-    let ReleasedExecutionContext { binding, watchdog } = context;
-    loop {
-        check_deadline(deadline)?;
+) -> Option<StopReason> {
+    match watchdog.stop_reason() {
+        Ok(Some(reason)) => return Some(reason),
+        Ok(None) => {}
+        Err(_) => return Some(StopReason::InfrastructureFailure),
+    }
 
-        let observation = inspect_process(transport, creation, image, deadline).await?;
+    if Instant::now() >= deadline {
+        return Some(StopReason::DeadlineExceeded);
+    }
+
+    if cancellation_requested(cancellation) {
+        watchdog.note_cancellation();
+
+        return Some(StopReason::UserCancelled);
+    }
+
+    None
+}
+
+/// Wait for a stop decision without issuing Docker mutations.
+async fn wait_for_stop_request(
+    watchdog: &NativeExecutionWatchdog,
+    cancellation: &AtomicBool,
+    deadline: Instant,
+) -> StopReason {
+    loop {
+        if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
+            return reason;
+        }
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        tokio::time::sleep(POLL_INTERVAL.min(remaining)).await;
+    }
+}
+
+/// Preserve the accepted watchdog decision. Independently verified Docker
+/// OOM evidence is also sufficient to classify a resource-limit stop.
+fn select_stop_reason(
+    outcome: &ReleasedOutcome,
+    watchdog_reason: Option<StopReason>,
+) -> Option<StopReason> {
+    if let Some(reason) = watchdog_reason {
+        return Some(reason);
+    }
+
+    match outcome {
+        ReleasedOutcome::Stop(reason) => Some(*reason),
+        ReleasedOutcome::Terminal(ProcessObservation::Exited {
+            oom_killed: true, ..
+        }) => Some(StopReason::ResourceLimit),
+        ReleasedOutcome::Terminal(_) => None,
+    }
+}
+
+/// Observes a released execution and returns terminal evidence or a stop
+/// decision. Only read-only Docker inspection is raced against cancellation.
+async fn observe_released_execution(
+    transport: &DockerTransport,
+    creation: &ContainerCreationReceipt,
+    image: &VerifiedImage,
+    binding: &RuntimeBinding,
+    watchdog: &NativeExecutionWatchdog,
+    cancellation: &AtomicBool,
+    deadline: Instant,
+) -> RuntimeBindingResult<ReleasedOutcome> {
+    let mut sampling_failed = false;
+
+    loop {
+        let observation = tokio::select! {
+            biased;
+
+            result = inspect_process(transport, creation, image, deadline) => {
+                match result {
+                    Ok(observation) => observation,
+
+                    Err(RuntimeBindingError::DeadlineExceeded) => {
+                        return Ok(ReleasedOutcome::Stop(StopReason::DeadlineExceeded));
+                    }
+
+                    Err(
+                        RuntimeBindingError::TransportFailed
+                        | RuntimeBindingError::EngineVerificationFailed,
+                    ) => {
+                        let reason = pending_stop(watchdog, cancellation, deadline)
+                            .unwrap_or(StopReason::InfrastructureFailure);
+                        return Ok(ReleasedOutcome::Stop(reason));
+                    }
+
+                    // Contradictory identity or configuration evidence is not
+                    // silently converted into a verified termination.
+                    Err(error) => return Err(error),
+                }
+            }
+
+            reason = wait_for_stop_request(watchdog, cancellation, deadline) => {
+                return Ok(ReleasedOutcome::Stop(reason));
+            }
+        };
 
         match observation {
             ProcessObservation::NeverStarted => {
                 return Err(RuntimeBindingError::LaunchChanged);
             }
 
-            ProcessObservation::Exited { .. } => {
-                // Preserve existing natural exit
-                // precedence over later cancellation.
-                let exit =
-                    record_exit(lifecycle, creation, observation, Some(binding.started_at()))?;
+            ProcessObservation::Exited { ref started_at, .. } => {
+                require_terminal_launch(started_at, Some(binding.started_at()))?;
 
-                return verify_released_exit(exit, false);
+                // Cgroup disappearance alone does not establish an observation
+                // failure: the original process may have exited naturally.
+                return Ok(ReleasedOutcome::Terminal(observation));
             }
 
             ProcessObservation::Running { .. } => {
                 require_same_launch(&observation, binding.pid(), binding.started_at())?;
 
-                if cancellation_requested(cancellation) {
-                    watchdog.note_cancellation();
-
-                    // Existing supervisor remains
-                    // the only termination owner.
-                    let exit = stop_and_record(
-                        transport,
-                        lifecycle,
-                        creation,
-                        image,
-                        binding.started_at(),
-                        deadline,
-                    )
-                    .await?;
-
-                    return verify_released_exit(exit, true);
+                if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
+                    return Ok(ReleasedOutcome::Stop(reason));
                 }
 
-                // Observe resource accounting from
-                // the original pinned child cgroup.
-                //
-                // No Docker command is issued by
-                // the native watchdog.
-                let sampling_failure = watchdog.sample_running()?;
-
-                if sampling_failure.is_some() {
-                    // The process may have exited
-                    // between Docker inspection and
-                    // native resource observation.
-                    //
-                    // Confirm its actual state
-                    // before recording a failure.
-                    let current = inspect_process(transport, creation, image, deadline).await?;
-
-                    match current {
-                        ProcessObservation::Exited { .. } => {
-                            let exit = record_exit(
-                                lifecycle,
-                                creation,
-                                current,
-                                Some(binding.started_at()),
-                            )?;
-
-                            return verify_released_exit(exit, false);
-                        }
-
-                        ProcessObservation::Running { .. } => {
-                            require_same_launch(&current, binding.pid(), binding.started_at())?;
-
-                            if cancellation_requested(cancellation) {
-                                watchdog.note_cancellation();
-
-                                let exit = stop_and_record(
-                                    transport,
-                                    lifecycle,
-                                    creation,
-                                    image,
-                                    binding.started_at(),
-                                    deadline,
-                                )
-                                .await?;
-
-                                return verify_released_exit(exit, true);
-                            }
-
-                            // Genuine observation failure
-                            // for an independently observed
-                            // still-running execution.
-                            watchdog.record_sampling_failure()?;
-                        }
-
-                        ProcessObservation::NeverStarted => {
-                            return Err(RuntimeBindingError::LaunchChanged);
-                        }
+                if sampling_failed {
+                    // A second inspection confirms that the original process
+                    // remains active after a native sampling failure.
+                    if watchdog.record_sampling_failure().is_err() {
+                        return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
                     }
+
+                    let reason = pending_stop(watchdog, cancellation, deadline)
+                        .unwrap_or(StopReason::InfrastructureFailure);
+
+                    return Ok(ReleasedOutcome::Stop(reason));
+                }
+
+                match watchdog.sample_running() {
+                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        sampling_failed = true;
+                        continue;
+                    }
+                    Err(_) => {
+                        return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
+                    }
+                }
+
+                if let Some(reason) = pending_stop(watchdog, cancellation, deadline) {
+                    return Ok(ReleasedOutcome::Stop(reason));
                 }
             }
         }
 
-        wait_for_next_observation(deadline).await?;
+        tokio::select! {
+            reason = wait_for_stop_request(watchdog, cancellation, deadline) => {
+                return Ok(ReleasedOutcome::Stop(reason));
+            }
+
+            _ = tokio::time::sleep(POLL_INTERVAL) => {}
+        }
     }
 }
 
@@ -735,10 +809,17 @@ pub(super) async fn execute_bound_reference(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     request: VerificationRequest<'_>,
-    parent: &AttemptParent,
+    parent: &mut AttemptParent,
     cancellation: &AtomicBool,
-    deadline: Instant,
-) -> RuntimeBindingResult<(ReferenceExit, RuntimeBinding)> {
+    deadlines: TerminationDeadlines,
+    binding_slot: &mut Option<RuntimeBinding>,
+) -> RuntimeBindingResult<ReferenceExit> {
+    let deadline = deadlines.execution();
+
+    if binding_slot.is_some() {
+        return Err(RuntimeBindingError::InvalidLifecycle);
+    }
+
     if lifecycle.phase() != SandboxPhase::Created
         || lifecycle.launch_requested()
         || lifecycle.stop_reason().is_some()
@@ -852,7 +933,7 @@ pub(super) async fn execute_bound_reference(
             creation,
             &image,
             &started_at,
-            deadline,
+            deadlines.termination(),
         )
         .await?;
 
@@ -863,7 +944,7 @@ pub(super) async fn execute_bound_reference(
     // throughout all readiness checks and release.
     let process = PinnedProcess::open(pid)?;
 
-    let mut binding = loop {
+    let binding = loop {
         check_deadline(deadline)?;
 
         let observation = inspect_process(transport, creation, &image, deadline).await?;
@@ -883,7 +964,7 @@ pub(super) async fn execute_bound_reference(
                 creation,
                 &image,
                 &started_at,
-                deadline,
+                deadlines.termination(),
             )
             .await?;
 
@@ -925,7 +1006,7 @@ pub(super) async fn execute_bound_reference(
                     creation,
                     &image,
                     &started_at,
-                    deadline,
+                    deadlines.termination(),
                 )
                 .await?;
 
@@ -940,6 +1021,8 @@ pub(super) async fn execute_bound_reference(
                     pid,
                     started_at: started_at.clone(),
                     watchdog_report: None,
+                    watchdog_failure: None,
+                    termination_report: None,
                 };
             }
         }
@@ -960,7 +1043,7 @@ pub(super) async fn execute_bound_reference(
             creation,
             &image,
             binding.started_at(),
-            deadline,
+            deadlines.termination(),
         )
         .await?;
 
@@ -1007,56 +1090,96 @@ pub(super) async fn execute_bound_reference(
             creation,
             &image,
             binding.started_at(),
-            deadline,
+            deadlines.termination(),
         )
         .await?;
 
         return Err(RuntimeBindingError::CancelledBeforeRelease);
     }
 
-    // One release command, outside the readiness
-    // loop. Never retry an uncertain signal delivery.
+    // Retain the binding before the one permitted release mutation.
+    let binding = binding_slot.insert(binding);
+
     let release = transport
         .release_created_container(creation, deadline)
         .await
-        .map_err(|_| RuntimeBindingError::TransportFailed)?;
+        .map_err(|_| RuntimeBindingError::TransportFailed);
 
-    verify_mutation_response(&release, creation)?;
+    // An uncertain release still requires reconciliation. Retain watchdog
+    // evidence rather than dropping it when release acknowledgement fails.
+    let outcome = match release.and_then(|output| verify_mutation_response(&output, creation)) {
+        Ok(()) => {
+            drop(process);
 
-    // The original process descriptor was retained
-    // across authorization. No subsequent launcher
-    // command-line check is expected after execv().
-    drop(process);
+            observe_released_execution(
+                transport,
+                creation,
+                &image,
+                binding,
+                &watchdog,
+                cancellation,
+                deadline,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
 
-    // Membership is already established, so even
-    // an immediately exiting reference script can
-    // be observed through its terminal state.
+    // Capture the stop decision before awaiting watchdog finalization, so
+    // a later deadline tick cannot replace an accepted decision.
+    let decision = match &outcome {
+        Ok(ReleasedOutcome::Stop(reason)) => Some(*reason),
+        Ok(ReleasedOutcome::Terminal(_)) => watchdog.stop_reason().unwrap_or(None),
+        Err(_) => None,
+    };
 
-    let exit = observe_released_execution(
-        transport,
-        lifecycle,
-        creation,
-        &image,
-        ReleasedExecutionContext {
-            binding: &binding,
-            watchdog: &watchdog,
-        },
-        cancellation,
-        deadline,
-    )
-    .await?;
+    match watchdog.finish().await {
+        Ok(report) => binding.watchdog_report = Some(report),
+        Err(error) => binding.watchdog_failure = Some(error),
+    }
 
-    // Terminal process state has been established.
-    //
-    // Closing the watchdog does not authorize
-    // container removal or source disposal.
-    // Those remain the existing supervisor's
-    // responsibility.
-    let report = watchdog.finish().await?;
+    // Contradictory or uncertain release evidence remains a reconciliation
+    // obligation. The owner retains the original binding and available report.
+    let outcome = outcome?;
 
-    binding.watchdog_report = Some(report);
+    let requested_reason = select_stop_reason(&outcome, decision).or_else(|| {
+        binding
+            .watchdog_failure
+            .as_ref()
+            .map(|_| StopReason::InfrastructureFailure)
+    });
 
-    Ok((exit, binding))
+    if let Some(reason) = requested_reason {
+        let report = terminate_owned_execution(
+            TerminationContext {
+                transport,
+                lifecycle,
+                creation,
+                image: &image,
+                binding,
+                parent,
+            },
+            deadlines,
+            reason,
+        )
+        .await?;
+
+        let exit = report.exit.clone();
+        binding.termination_report = Some(report);
+
+        // Verified exit evidence allows the existing owner to perform
+        // independent cleanup. The lifecycle retains the stop classification.
+        return Ok(exit);
+    }
+
+    match outcome {
+        ReleasedOutcome::Terminal(observation) => {
+            let exit = record_exit(lifecycle, creation, observation, Some(binding.started_at()))?;
+
+            verify_released_exit(exit, false)
+        }
+        ReleasedOutcome::Stop(_) => Err(RuntimeBindingError::InvalidLifecycle),
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -1293,5 +1416,65 @@ mod tests {
         println!("PASS corresponding live cgroup");
 
         println!("M05_PINNED_PROCESS_MEMBERSHIP_OK");
+    }
+
+    #[test]
+    fn natural_exit_without_stop_remains_unclassified() {
+        let outcome = ReleasedOutcome::Terminal(ProcessObservation::Exited {
+            exit_code: 0,
+            oom_killed: false,
+            started_at: "original-launch".to_owned(),
+        });
+
+        assert_eq!(select_stop_reason(&outcome, None), None);
+    }
+
+    #[test]
+    fn ordinary_nonzero_exit_is_not_a_resource_violation() {
+        let outcome = ReleasedOutcome::Terminal(ProcessObservation::Exited {
+            exit_code: 1,
+            oom_killed: false,
+            started_at: "original-launch".to_owned(),
+        });
+
+        assert_eq!(select_stop_reason(&outcome, None), None);
+    }
+
+    #[test]
+    fn independently_observed_oom_establishes_resource_stop() {
+        let outcome = ReleasedOutcome::Terminal(ProcessObservation::Exited {
+            exit_code: 137,
+            oom_killed: true,
+            started_at: "original-launch".to_owned(),
+        });
+
+        assert_eq!(
+            select_stop_reason(&outcome, None),
+            Some(StopReason::ResourceLimit),
+        );
+    }
+
+    #[test]
+    fn preserves_first_latched_watchdog_stop() {
+        let outcome = ReleasedOutcome::Stop(StopReason::DeadlineExceeded);
+
+        assert_eq!(
+            select_stop_reason(&outcome, Some(StopReason::UserCancelled)),
+            Some(StopReason::UserCancelled),
+        );
+    }
+
+    #[test]
+    fn preserves_explicit_stop_without_watchdog_report() {
+        for reason in [
+            StopReason::UserCancelled,
+            StopReason::DeadlineExceeded,
+            StopReason::ResourceLimit,
+            StopReason::InfrastructureFailure,
+        ] {
+            let outcome = ReleasedOutcome::Stop(reason);
+
+            assert_eq!(select_stop_reason(&outcome, None), Some(reason));
+        }
     }
 }

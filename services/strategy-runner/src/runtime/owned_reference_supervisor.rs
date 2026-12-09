@@ -33,9 +33,39 @@ use super::owned_reference_attempt::{
     OwnedAttemptError, OwnedReferenceAttempt, ReferenceRunRequest,
 };
 
+use super::owned_termination::TerminationDeadlines;
 use super::sandbox_lifecycle::{SandboxLifecycle, SandboxPhase};
 
 const QUIESCENCE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const MAX_TERMINATION_RESERVE: Duration = Duration::from_secs(15);
+
+/// Split the caller's post-execution budget without extending either
+/// absolute deadline.
+fn split_termination_deadlines(
+    execution_deadline: Instant,
+    cleanup_deadline: Instant,
+) -> ReferenceSupervisionResult<TerminationDeadlines> {
+    let available = cleanup_deadline
+        .checked_duration_since(execution_deadline)
+        .ok_or(ReferenceSupervisionError::InvalidCleanupDeadline)?;
+
+    let reserve = (available / 2).min(MAX_TERMINATION_RESERVE);
+
+    if reserve.is_zero() {
+        return Err(ReferenceSupervisionError::InvalidCleanupDeadline);
+    }
+
+    let termination_deadline = execution_deadline
+        .checked_add(reserve)
+        .ok_or(ReferenceSupervisionError::InvalidCleanupDeadline)?;
+
+    if termination_deadline >= cleanup_deadline {
+        return Err(ReferenceSupervisionError::InvalidCleanupDeadline);
+    }
+
+    TerminationDeadlines::new(execution_deadline, termination_deadline)
+        .map_err(|_| ReferenceSupervisionError::InvalidCleanupDeadline)
+}
 
 // ---------------------------------------------------------------------
 // Supervision stages
@@ -425,7 +455,7 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         cancellation: &AtomicBool,
         execution_deadline: Instant,
         cleanup_deadline: Instant,
-    ) -> ReferenceSupervisionResult<CreationRequest<'a>> {
+    ) -> ReferenceSupervisionResult<(CreationRequest<'a>, TerminationDeadlines)> {
         if self.request.is_none() {
             return Err(ReferenceSupervisionError::AlreadyInvoked);
         }
@@ -438,15 +468,15 @@ impl<'a> OwnedReferenceSupervisor<'a> {
             return Err(ReferenceSupervisionError::ExecutionDeadlineElapsed);
         }
 
-        if cleanup_deadline <= execution_deadline {
-            return Err(ReferenceSupervisionError::InvalidCleanupDeadline);
-        }
+        // Reserve termination and cleanup time before consuming authority.
+        let deadlines = split_termination_deadlines(execution_deadline, cleanup_deadline)?;
 
-        // Consume the request before any external
-        // operation can be performed.
-        self.request
+        let request = self
+            .request
             .take()
-            .ok_or(ReferenceSupervisionError::AlreadyInvoked)
+            .ok_or(ReferenceSupervisionError::AlreadyInvoked)?;
+
+        Ok((request, deadlines))
     }
 
     // -----------------------------------------------------------------
@@ -461,8 +491,8 @@ impl<'a> OwnedReferenceSupervisor<'a> {
     /// execution_deadline bounds preparation and
     /// reference execution.
     ///
-    /// cleanup_deadline provides a separate absolute
-    /// deadline for quiescence, resource removal and
+    /// cleanup_deadline bounds the termination reserve,
+    /// independent quiescence, resource removal and
     /// source-volume verification.
     ///
     /// The cancellation flag must remain monotonic
@@ -523,7 +553,8 @@ impl<'a> OwnedReferenceSupervisor<'a> {
     where
         F: FnOnce(&SandboxLifecycle),
     {
-        let request = self.claim_request(cancellation, execution_deadline, cleanup_deadline)?;
+        let (request, deadlines) =
+            self.claim_request(cancellation, execution_deadline, cleanup_deadline)?;
 
         // Retain the immutable trusted references
         // needed throughout the execution lifecycle.
@@ -580,12 +611,7 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         // -------------------------------------------------------------
         let execution = self
             .attempt
-            .execute_reference(
-                transport,
-                reference_request(),
-                cancellation,
-                execution_deadline,
-            )
+            .execute_reference(transport, reference_request(), cancellation, deadlines)
             .await;
 
         // Preserve the original execution result separately
@@ -1178,5 +1204,44 @@ mod tests {
             SandboxPhase::AbortedBeforeCreation,
             false,
         ));
+    }
+
+    #[test]
+    fn reserves_fifteen_seconds_for_standard_termination() {
+        let now = Instant::now();
+        let execution = now + Duration::from_secs(60);
+        let cleanup = now + Duration::from_secs(120);
+
+        let deadlines = split_termination_deadlines(execution, cleanup).unwrap();
+
+        assert_eq!(deadlines.execution(), execution);
+        assert_eq!(deadlines.termination(), now + Duration::from_secs(75));
+        assert_eq!(
+            cleanup.duration_since(deadlines.termination()),
+            Duration::from_secs(45),
+        );
+    }
+
+    #[test]
+    fn divides_short_post_execution_budget() {
+        let execution = Instant::now();
+        let cleanup = execution + Duration::from_secs(8);
+
+        let deadlines = split_termination_deadlines(execution, cleanup).unwrap();
+
+        assert_eq!(deadlines.termination(), execution + Duration::from_secs(4));
+        assert!(deadlines.termination() < cleanup);
+    }
+
+    #[test]
+    fn rejects_budget_without_separate_deadline_reserves() {
+        let now = Instant::now();
+
+        for cleanup in [now, now + Duration::from_nanos(1)] {
+            assert!(matches!(
+                split_termination_deadlines(now, cleanup),
+                Err(ReferenceSupervisionError::InvalidCleanupDeadline),
+            ));
+        }
     }
 }

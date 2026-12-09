@@ -23,6 +23,7 @@ use super::cgroup_resources::ResourceSnapshot;
 use super::docker_container::{ContainerCreationReceipt, ContainerLaunchMode};
 
 use super::execution_watchdog::{ExecutionWatchdog, WatchdogError, WatchdogReport};
+use super::sandbox_lifecycle::StopReason;
 
 // -----------------------------------------------------
 // Errors
@@ -188,12 +189,14 @@ impl NativeExecutionWatchdog {
             baseline,
         })
     }
-
-    /// Forwards cancellation already observed by
-    /// the existing execution supervisor.
+    /// Returns the first latched watchdog stop decision.
     ///
-    /// The original cancellation flag remains
-    /// authoritative for the existing stop path.
+    /// Reading the decision does not authorize a mutation.
+    pub(super) fn stop_reason(&self) -> NativeWatchdogResult<Option<StopReason>> {
+        Ok(self.watchdog.stop_reason()?)
+    }
+
+    /// Forwards cancellation already observed by the supervisor.
     pub(super) fn note_cancellation(&self) {
         self.cancellation.store(true, Ordering::Release);
     }
@@ -252,15 +255,10 @@ impl NativeExecutionWatchdog {
             Err(error) => Err(error.into()),
         }
     }
-
-    /// Closes the watchdog following verified
-    /// terminal process observation.
+    /// Closes the watchdog after terminal observation or an accepted stop decision.
     ///
-    /// Joining the native thread is delegated
-    /// to Tokio's blocking execution pool.
-    ///
-    /// This operation does not establish
-    /// native process-tree quiescence.
+    /// Joining the native thread is delegated to Tokio's blocking pool.
+    /// Historical evidence does not establish process termination or quiescence.
     pub(super) async fn finish(self) -> NativeWatchdogResult<NativeWatchdogReport> {
         let Self {
             watchdog, baseline, ..

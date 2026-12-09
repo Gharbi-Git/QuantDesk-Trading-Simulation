@@ -27,6 +27,7 @@ use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt};
 
 use super::docker_start::{ReferenceExit, StartError};
 
+use super::owned_termination::TerminationDeadlines;
 use super::reference_binding::{RuntimeBinding, RuntimeBindingError, execute_bound_reference};
 
 use super::docker_transport::{DockerTransport, TransportError};
@@ -468,13 +469,15 @@ impl OwnedReferenceAttempt {
         transport: &DockerTransport,
         request: ReferenceRunRequest<'_>,
         cancellation: &AtomicBool,
-        deadline: Instant,
+        deadlines: TerminationDeadlines,
     ) -> OwnedAttemptResult<ReferenceExit> {
+        let deadline = deadlines.execution();
+
         if self.launch_requested {
             return Err(OwnedAttemptError::AlreadyLaunched);
         }
 
-        if self.lifecycle.phase() != SandboxPhase::Created {
+        if self.lifecycle.phase() != SandboxPhase::Created || self.runtime_binding.is_some() {
             return Err(OwnedAttemptError::InvalidLifecycle);
         }
 
@@ -484,8 +487,6 @@ impl OwnedReferenceAttempt {
 
         check_deadline(deadline)?;
 
-        // Verify that the original pinned hierarchy
-        // still exists and remains empty.
         if let Err(error) = self.require_original_empty_parent() {
             let _ = self.lifecycle.mark_uncertain();
 
@@ -501,12 +502,9 @@ impl OwnedReferenceAttempt {
 
         let parent = self
             .parent
-            .as_ref()
+            .as_mut()
             .ok_or(OwnedAttemptError::ParentUnavailable)?;
 
-        // Ensure the original native parent,
-        // immutable creation plan and execution
-        // attempt remain associated.
         if creation.plan().cgroup_plan() != &self.cgroup_plan
             || creation.identity().attempt() != self.lifecycle.attempt()
             || parent.path() != self.cgroup_plan.kernel_parent()
@@ -516,43 +514,31 @@ impl OwnedReferenceAttempt {
             return Err(OwnedAttemptError::InvalidBinding);
         }
 
-        // The execution owner permits only one
-        // invocation of the launch operation.
+        // The owner permits one launch and retains the original native
+        // binding even when release or subsequent execution fails.
         self.launch_requested = true;
 
-        // Execute the approved reference script while
-        // independently observing native process
-        // membership in the original parent hierarchy.
         let result = execute_bound_reference(
             transport,
             &mut self.lifecycle,
             VerificationRequest {
                 creation,
-
                 specification: request.specification,
-
                 approved_environment: request.approved_environment,
-
                 expected_base_reference: request.expected_base_reference,
-
                 staging_receipt: request.staging_receipt,
             },
             parent,
             cancellation,
-            deadline,
+            deadlines,
+            &mut self.runtime_binding,
         )
         .await;
 
-        let (exit, binding) = match result {
-            Ok(result) => result,
+        let exit = match result {
+            Ok(exit) => exit,
 
             Err(error) => {
-                // Once launch intent exists, failed
-                // runtime binding must not be treated
-                // as a successfully finalized attempt.
-                //
-                // Pre-launch cancellation does not
-                // establish that execution occurred.
                 if self.lifecycle.launch_requested() {
                     let _ = self.lifecycle.mark_uncertain();
                 }
@@ -561,21 +547,16 @@ impl OwnedReferenceAttempt {
             }
         };
 
-        // Defensively verify that the returned runtime
-        // evidence belongs to this exact creation
-        // receipt and original attempt hierarchy.
-        if !binding.matches(creation) {
+        if !self
+            .runtime_binding
+            .as_ref()
+            .is_some_and(|binding| binding.matches(creation))
+        {
             let _ = self.lifecycle.mark_uncertain();
 
             return Err(OwnedAttemptError::InvalidBinding);
         }
 
-        // Retain verified membership evidence.
-        self.runtime_binding = Some(binding);
-
-        // The existing startup implementation must
-        // establish process exit before returning
-        // a successful ReferenceExit.
         if self.lifecycle.phase() != SandboxPhase::ProcessExited {
             let _ = self.lifecycle.mark_uncertain();
 
