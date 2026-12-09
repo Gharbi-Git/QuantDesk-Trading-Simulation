@@ -54,3 +54,5 @@ pub mod execution_output;
 pub mod local_execution_result;
 #[cfg(target_os = "linux")]
 mod native_output;
+
+pub mod dependency_environment;

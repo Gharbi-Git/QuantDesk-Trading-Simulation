@@ -15,6 +15,7 @@
 use std::error::Error;
 use std::fmt;
 
+use super::dependency_environment::DependencyBinding;
 use super::reference_gate::MAX_COMMAND_LINE_BYTES;
 
 use super::sandbox_specification::{PYTHON_EXECUTABLE, SandboxSpecification, WORKSPACE_PATH};
@@ -90,7 +91,10 @@ impl ScriptGateCommand {
     /// the archive digest, file identity and selected
     /// Python entry-point path.
     pub fn from_specification(specification: &SandboxSpecification) -> ScriptGateResult<Self> {
-        let command = Self::from_relative_entry_point(specification.entry_point_path())?;
+        let command = Self::from_relative_entry_point_with_dependencies(
+            specification.entry_point_path(),
+            specification.dependencies(),
+        )?;
 
         if command.absolute_entry_point() != specification.absolute_entry_point() {
             return Err(ScriptGateError::InvalidEntryPoint);
@@ -108,6 +112,13 @@ impl ScriptGateCommand {
     /// This function does not independently authorize
     /// a project or establish archive membership.
     pub fn from_relative_entry_point(relative_entry_point: &str) -> ScriptGateResult<Self> {
+        Self::from_relative_entry_point_with_dependencies(relative_entry_point, None)
+    }
+
+    pub(super) fn from_relative_entry_point_with_dependencies(
+        relative_entry_point: &str,
+        dependencies: Option<&DependencyBinding>,
+    ) -> ScriptGateResult<Self> {
         validate_relative_path(relative_entry_point)
             .map_err(|_| ScriptGateError::InvalidEntryPoint)?;
 
@@ -122,7 +133,7 @@ impl ScriptGateCommand {
 
         let absolute_entry_point = format!("{WORKSPACE_PATH}/{relative_entry_point}");
 
-        let arguments = vec![
+        let mut arguments = vec![
             "-I".to_owned(),
             "-S".to_owned(),
             "-B".to_owned(),
@@ -133,6 +144,28 @@ impl ScriptGateCommand {
             script_launcher_source(),
             absolute_entry_point.clone(),
         ];
+
+        if let Some(dependencies) = dependencies {
+            arguments[7] = concat!(
+                include_str!("dependency_integrity.py"),
+                "\n",
+                include_str!("dependency_gate.py")
+            )
+            .replace("\r\n", "\n")
+            .trim_end_matches(['\r', '\n'])
+            .to_owned();
+            arguments.push(dependencies.digest().to_owned());
+            arguments.push(dependencies.manifest_digest().to_owned());
+        }
+        let bytes = PYTHON_EXECUTABLE.len()
+            + 1
+            + arguments
+                .iter()
+                .map(|argument| argument.len() + 1)
+                .sum::<usize>();
+        if bytes > MAX_COMMAND_LINE_BYTES {
+            return Err(ScriptGateError::InvalidCommandLine);
+        }
 
         Ok(Self {
             relative_entry_point: relative_entry_point.to_owned(),

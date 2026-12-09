@@ -152,8 +152,7 @@ impl<'a> OwnedScriptAttempt<'a> {
         approved_provisioner_image_id: &str,
     ) -> ScriptAttemptResult<Self> {
         if specification.mode() != "SCRIPT"
-            || specification.environment() != approved_environment.identity()
-            || specification.image_id() != approved_environment.image_id()
+            || specification.approved_environment() != approved_environment
         {
             return Err(ScriptAttemptError::InvalidBinding);
         }

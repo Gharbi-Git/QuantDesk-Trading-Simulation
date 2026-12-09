@@ -7,6 +7,7 @@
 //! isolation. Runtime probes, durable ownership and
 //! independent watchdog enforcement remain required.
 
+use super::dependency_environment::DEPENDENCY_PATH;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
@@ -169,8 +170,7 @@ pub(super) async fn verify_unstarted_configuration_for_mode(
             && !lifecycle.launch_requested()
             && !lifecycle.launch_observed()
             && lifecycle.stop_reason().is_none()
-            && request.approved_environment.identity() == specification.environment()
-            && request.approved_environment.image_id() == specification.image_id(),
+            && request.approved_environment == specification.approved_environment(),
     )?;
 
     let engine_id = creation
@@ -203,6 +203,24 @@ pub(super) async fn verify_unstarted_configuration_for_mode(
     )
     .await
     .map_err(|_| InspectionError::ImageVerificationFailed)?;
+
+    if let Some(dependencies) = specification.dependencies() {
+        require_binding(
+            dependencies.engine_id() == engine.engine_id()
+                && dependencies.architecture() == engine.architecture().as_str(),
+        )?;
+        let output = transport
+            .inspect_dependency_volume(dependencies, deadline)
+            .await
+            .map_err(|_| InspectionError::TransportFailed)?;
+        if !output.stderr().is_empty()
+            || dependencies
+                .verify_volume_document(output.stdout())
+                .is_err()
+        {
+            return Err(InspectionError::PolicyMismatch("dependency volume"));
+        }
+    }
 
     // Independently reconstruct the source binding.
     let source_plan = SourceVolumePlan::new(specification, engine_id)
@@ -395,8 +413,11 @@ fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> Ins
             //
             // The observed Docker process arguments are
             // never used to select the expected entry point.
-            let gate = ScriptGateCommand::from_relative_entry_point(entry_path)
-                .map_err(|_| InspectionError::InvalidBinding)?;
+            let gate = ScriptGateCommand::from_relative_entry_point_with_dependencies(
+                entry_path,
+                expected.plan.dependencies(),
+            )
+            .map_err(|_| InspectionError::InvalidBinding)?;
 
             (gate.executable(), gate.arguments().to_vec())
         }
@@ -641,9 +662,18 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
         .and_then(Value::as_array)
         .ok_or(InspectionError::PolicyMismatch("/HostConfig/Mounts"))?;
 
-    require(mounts.len() == 1, "/HostConfig/Mounts")?;
+    let dependencies = expected.plan.dependencies();
+    require(
+        mounts.len() == (if dependencies.is_some() { 2 } else { 1 }),
+        "/HostConfig/Mounts",
+    )?;
 
-    let mount = &mounts[0];
+    let mount = mounts
+        .iter()
+        .find(|m| m.get("Target").and_then(Value::as_str) == Some(WORKSPACE_PATH))
+        .ok_or(InspectionError::PolicyMismatch(
+            "/HostConfig/Mounts workspace",
+        ))?;
 
     exact(mount, "/Type", json!("volume"))?;
 
@@ -666,6 +696,30 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
         "/VolumeOptions/Labels",
     ] {
         optional_empty(mount, path)?;
+    }
+
+    if let Some(dependencies) = dependencies {
+        let mount = mounts
+            .iter()
+            .find(|m| m.get("Target").and_then(Value::as_str) == Some(DEPENDENCY_PATH))
+            .ok_or(InspectionError::PolicyMismatch(
+                "/HostConfig/Mounts environment",
+            ))?;
+        exact(mount, "/Type", json!("volume"))?;
+        exact(mount, "/Source", json!(dependencies.volume()))?;
+        exact(mount, "/ReadOnly", json!(true))?;
+        exact(mount, "/VolumeOptions/NoCopy", json!(true))?;
+        for path in [
+            "/BindOptions",
+            "/TmpfsOptions",
+            "/ImageOptions",
+            "/ClusterOptions",
+            "/VolumeOptions/DriverConfig",
+            "/VolumeOptions/Labels",
+        ] {
+            optional_empty(mount, path)?;
+        }
+        optional_default(mount, "/VolumeOptions/Subpath", &json!(""))?;
     }
 
     // Compare exact sets of tmpfs options. Ordering
@@ -726,6 +780,14 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
                 exact(mount, "/RW", json!(false))?;
             }
 
+            DEPENDENCY_PATH if dependencies.is_some() => {
+                let binding = dependencies.ok_or(InspectionError::InvalidBinding)?;
+                exact(mount, "/Type", json!("volume"))?;
+                exact(mount, "/Name", json!(binding.volume()))?;
+                exact(mount, "/Driver", json!("local"))?;
+                exact(mount, "/RW", json!(false))?;
+            }
+
             // Some Docker versions expose tmpfs
             // mount entries here; others expose
             // them only through HostConfig.Tmpfs.
@@ -749,7 +811,8 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
     }
 
     require(
-        destinations.contains(WORKSPACE_PATH),
+        destinations.contains(WORKSPACE_PATH)
+            && (dependencies.is_none() || destinations.contains(DEPENDENCY_PATH)),
         "/Mounts missing workspace",
     )
 }

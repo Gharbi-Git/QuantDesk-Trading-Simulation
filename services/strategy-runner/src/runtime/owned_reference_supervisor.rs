@@ -369,6 +369,8 @@ pub struct OwnedReferenceSupervisor<'a> {
     attempt: OwnedReferenceAttempt,
 
     source_preservation: Option<PreparedSourceBinding>,
+    environment_digest: String,
+    runtime_image_id: String,
 }
 
 impl<'a> OwnedReferenceSupervisor<'a> {
@@ -392,6 +394,8 @@ impl<'a> OwnedReferenceSupervisor<'a> {
             .map_err(|error| operation_error(ReferenceSupervisionStage::Reservation, error))?;
 
         Ok(Self {
+            environment_digest: request.specification.environment().digest.clone(),
+            runtime_image_id: request.specification.image_id().to_owned(),
             request: Some(request),
 
             attempt,
@@ -402,6 +406,13 @@ impl<'a> OwnedReferenceSupervisor<'a> {
 
     /// Provides read-only access to the authoritative
     /// native sandbox lifecycle.
+    pub fn environment_digest(&self) -> &str {
+        &self.environment_digest
+    }
+    pub fn runtime_image_id(&self) -> &str {
+        &self.runtime_image_id
+    }
+
     pub fn lifecycle(&self) -> &SandboxLifecycle {
         self.attempt.lifecycle()
     }

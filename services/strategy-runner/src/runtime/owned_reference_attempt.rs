@@ -347,8 +347,7 @@ impl OwnedReferenceAttempt {
                 .source_plan
                 .matches_specification(request.specification)
             || !self.cgroup_plan.matches_source(&request.source_plan)
-            || request.approved_environment.identity() != request.specification.environment()
-            || request.approved_environment.image_id() != request.specification.image_id()
+            || request.approved_environment != request.specification.approved_environment()
         {
             return Err(OwnedAttemptError::InvalidBinding);
         }
@@ -756,8 +755,7 @@ impl OwnedReferenceAttempt {
             || binding.parent() != self.cgroup_plan.kernel_parent()
             || parent.path() != self.cgroup_plan.kernel_parent()
             || request.specification.attempt() != self.lifecycle.attempt()
-            || request.approved_environment.identity() != request.specification.environment()
-            || request.approved_environment.image_id() != request.specification.image_id()
+            || request.approved_environment != request.specification.approved_environment()
         {
             return Err(OwnedAttemptError::InvalidBinding);
         }

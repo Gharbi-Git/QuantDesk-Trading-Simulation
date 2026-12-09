@@ -978,3 +978,5 @@ async fn recovers_after_real_worker_exit() {
 }
 
 mod e7_output_acceptance;
+
+mod d_dependency_acceptance;

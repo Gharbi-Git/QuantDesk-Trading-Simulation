@@ -351,6 +351,24 @@ impl DockerTransport {
         .await
     }
 
+    pub(super) async fn inspect_dependency_volume(
+        &self,
+        binding: &super::dependency_environment::DependencyBinding,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+        self.validate_configuration()?;
+        run_command(
+            self.build_source_volume_inspect_command(binding.volume()),
+            deadline,
+            MAX_DOCKER_STDOUT_BYTES,
+            MAX_DOCKER_STDERR_BYTES,
+        )
+        .await
+    }
+
     fn build_source_volume_inspect_command(&self, volume_name: &str) -> Command {
         let mut command = self.base_command();
 

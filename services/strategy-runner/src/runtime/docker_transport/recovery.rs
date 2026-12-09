@@ -119,8 +119,7 @@ struct Expected<'a> {
 impl<'a> Expected<'a> {
     fn new(request: RecoveryRequest<'a>) -> RecoveryResult<Self> {
         require(
-            request.specification.environment() == request.approved_environment.identity()
-                && request.specification.image_id() == request.approved_environment.image_id(),
+            request.specification.approved_environment() == request.approved_environment,
             "Approved environment mismatch",
         )?;
         require(request.owner_uid != 65532, "Untrusted cgroup owner")?;

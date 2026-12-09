@@ -6,6 +6,7 @@
 //! Container creation does not authorize startup,
 //! gate release, quiescence or resource removal.
 
+use super::dependency_environment::DependencyBinding;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -66,7 +67,8 @@ pub enum ContainerLaunchMode {
 impl ContainerLaunchMode {
     fn validate(self, specification: &SandboxSpecification) -> CreationResult<()> {
         match self {
-            Self::DirectScript => Ok(()),
+            Self::DirectScript if specification.dependencies().is_none() => Ok(()),
+            Self::DirectScript => Err(CreationError::InvalidBinding),
 
             Self::GatedReference => {
                 // The historical GatedReference mode now
@@ -190,6 +192,7 @@ pub struct DockerContainerPlan {
     cgroup_plan: AttemptCgroupPlan,
     launch_mode: ContainerLaunchMode,
     tmpfs: &'static [&'static str],
+    dependencies: Option<DependencyBinding>,
 }
 
 impl DockerContainerPlan {
@@ -239,6 +242,9 @@ impl DockerContainerPlan {
         specification: &SandboxSpecification,
         source_plan: &SourceVolumePlan,
     ) -> CreationResult<Self> {
+        if specification.dependencies().is_some() {
+            return Err(CreationError::InvalidBinding);
+        }
         Self::from_source_with_mounts(
             specification,
             source_plan,
@@ -265,7 +271,7 @@ impl DockerContainerPlan {
         let attempt = specification.attempt();
         let fence = attempt.fence_generation().to_string();
 
-        let labels: BTreeMap<String, String> = [
+        let mut labels: BTreeMap<String, String> = [
             ("io.quantdesk.purpose", CONTAINER_PURPOSE),
             ("io.quantdesk.engine", source_plan.engine_id()),
             ("io.quantdesk.execution", attempt.execution_id()),
@@ -293,6 +299,20 @@ impl DockerContainerPlan {
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
 
+        if let Some(dependencies) = specification.dependencies() {
+            if dependencies.engine_id() != source_plan.engine_id() {
+                return Err(CreationError::InvalidBinding);
+            }
+            labels.insert(
+                "io.quantdesk.environment.volume".to_owned(),
+                dependencies.volume().to_owned(),
+            );
+            labels.insert(
+                "io.quantdesk.environment.manifest".to_owned(),
+                dependencies.manifest_digest().to_owned(),
+            );
+        }
+
         let arguments = build_arguments(
             &name,
             specification,
@@ -311,6 +331,7 @@ impl DockerContainerPlan {
             cgroup_plan,
             launch_mode,
             tmpfs,
+            dependencies: specification.dependencies().cloned(),
         })
     }
 
@@ -320,6 +341,10 @@ impl DockerContainerPlan {
 
     pub(super) fn tmpfs_definitions(&self) -> &[&str] {
         self.tmpfs
+    }
+
+    pub fn dependencies(&self) -> Option<&DependencyBinding> {
+        self.dependencies.as_ref()
     }
 
     pub fn name(&self) -> &str {
@@ -427,6 +452,9 @@ fn build_arguments(
     push_option(&mut arguments, "--shm-size", SHM_SIZE_BYTES.to_string());
 
     push_option(&mut arguments, "--mount", source.expected_mount_argument());
+    if let Some(dependencies) = specification.dependencies() {
+        push_option(&mut arguments, "--mount", dependencies.mount_argument());
+    }
 
     for &definition in tmpfs {
         push_option(&mut arguments, "--tmpfs", definition);
@@ -565,8 +593,7 @@ async fn create_unstarted_with_mode(
 
     if lifecycle.attempt() != specification.attempt()
         || !request.source_plan.matches_specification(specification)
-        || request.approved_environment.identity() != specification.environment()
-        || request.approved_environment.image_id() != specification.image_id()
+        || request.approved_environment != specification.approved_environment()
     {
         return Err(CreationError::InvalidBinding);
     }
@@ -597,6 +624,24 @@ async fn create_unstarted_with_mode(
 
     if image.image_id() != specification.image_id() {
         return Err(CreationError::InvalidBinding);
+    }
+
+    if let Some(dependencies) = specification.dependencies() {
+        if dependencies.engine_id() != engine.engine_id()
+            || dependencies.architecture() != engine.architecture().as_str()
+        {
+            return Err(CreationError::InvalidBinding);
+        }
+        let output = transport
+            .inspect_dependency_volume(dependencies, deadline)
+            .await?;
+        if !output.stderr().is_empty()
+            || dependencies
+                .verify_volume_document(output.stdout())
+                .is_err()
+        {
+            return Err(CreationError::InvalidBinding);
+        }
     }
 
     let source = verify_prepared_source(

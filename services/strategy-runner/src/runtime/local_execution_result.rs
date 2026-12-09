@@ -24,6 +24,8 @@ pub enum LocalOutcome {
 #[derive(Debug)]
 pub struct LocalExecutionResult<'a> {
     pub attempt: &'a AttemptIdentity,
+    pub environment_digest: &'a str,
+    pub runtime_image_id: &'a str,
     pub phase: SandboxPhase,
     pub outcome: LocalOutcome,
     pub stop_reason: Option<StopReason>,
@@ -134,6 +136,8 @@ impl<'a> LocalExecutionResult<'a> {
         });
         Self {
             attempt: lifecycle.attempt(),
+            environment_digest: supervisor.environment_digest(),
+            runtime_image_id: supervisor.runtime_image_id(),
             phase: lifecycle.phase(),
             outcome,
             stop_reason: lifecycle.stop_reason(),

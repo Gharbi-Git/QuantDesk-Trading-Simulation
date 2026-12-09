@@ -15,6 +15,7 @@ use std::fmt;
 
 use serde_json::Value;
 
+use super::dependency_environment::DependencyBinding;
 use super::sandbox_lifecycle::AttemptIdentity;
 use super::validated_workspace::ValidatedWorkspace;
 
@@ -185,6 +186,7 @@ pub struct EnvironmentIdentity {
 pub struct ApprovedEnvironment {
     identity: EnvironmentIdentity,
     image_id: String,
+    dependencies: Option<DependencyBinding>,
 }
 
 impl ApprovedEnvironment {
@@ -211,7 +213,24 @@ impl ApprovedEnvironment {
         Ok(Self {
             identity,
             image_id: image_id.to_owned(),
+            dependencies: None,
         })
+    }
+
+    /// Trusted administrator approval of a prepared, immutable dependency lock.
+    pub fn with_dependencies(mut self, binding: DependencyBinding) -> SpecificationResult<Self> {
+        if self.identity.digest != binding.digest()
+            || self.image_id != binding.image_id()
+            || self.identity.python_version != binding.python_version()
+        {
+            return Err(SpecificationError::EnvironmentMismatch);
+        }
+        self.dependencies = Some(binding);
+        Ok(self)
+    }
+
+    pub fn dependencies(&self) -> Option<&DependencyBinding> {
+        self.dependencies.as_ref()
     }
 
     pub fn identity(&self) -> &EnvironmentIdentity {
@@ -461,6 +480,14 @@ impl SandboxSpecification {
 
     pub fn absolute_entry_point(&self) -> &str {
         &self.absolute_entry_point
+    }
+
+    pub fn approved_environment(&self) -> &ApprovedEnvironment {
+        &self.environment
+    }
+
+    pub fn dependencies(&self) -> Option<&DependencyBinding> {
+        self.environment.dependencies()
     }
 
     pub fn environment(&self) -> &EnvironmentIdentity {
