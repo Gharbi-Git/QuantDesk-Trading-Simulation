@@ -28,7 +28,10 @@ use super::docker_source::{SourceVolumePlan, TrustedStagingReceipt};
 use super::docker_start::{ReferenceExit, StartError};
 
 use super::owned_termination::TerminationDeadlines;
-use super::reference_binding::{RuntimeBinding, RuntimeBindingError, execute_bound_reference};
+use super::reference_binding::{
+    GateControl, RuntimeBinding, RuntimeBindingError, execute_bound_reference,
+};
+use crate::worker::lease_guard::LeasePermit;
 
 use super::docker_transport::{DockerTransport, TransportError};
 
@@ -232,6 +235,7 @@ pub struct OwnedReferenceAttempt {
     preparation_requested: bool,
 
     launch_requested: bool,
+    gate_lease: Option<LeasePermit>,
 }
 
 impl OwnedReferenceAttempt {
@@ -265,7 +269,16 @@ impl OwnedReferenceAttempt {
             runtime_binding: None,
             preparation_requested: false,
             launch_requested: false,
+            gate_lease: None,
         })
+    }
+
+    pub(crate) fn bind_gate_lease(&mut self, permit: LeasePermit) -> OwnedAttemptResult<()> {
+        if self.preparation_requested || self.launch_requested || self.gate_lease.is_some() {
+            return Err(OwnedAttemptError::InvalidLifecycle);
+        }
+        self.gate_lease = Some(permit);
+        Ok(())
     }
 
     /// Read-only access to lifecycle state.
@@ -549,7 +562,10 @@ impl OwnedReferenceAttempt {
                 staging_receipt: request.staging_receipt,
             },
             parent,
-            cancellation,
+            GateControl {
+                cancellation,
+                lease: self.gate_lease.as_ref(),
+            },
             deadlines,
             &mut self.runtime_binding,
         )

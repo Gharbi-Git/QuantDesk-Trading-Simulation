@@ -889,16 +889,22 @@ async fn observe_released_execution(
 /// and previously established launcher membership.
 ///
 /// No automatic retries or resource removal occur.
+pub(super) struct GateControl<'a> {
+    pub cancellation: &'a AtomicBool,
+    pub lease: Option<&'a crate::worker::lease_guard::LeasePermit>,
+}
+
 pub(super) async fn execute_bound_reference(
     transport: &DockerTransport,
     lifecycle: &mut SandboxLifecycle,
     request: VerificationRequest<'_>,
     parent: &mut AttemptParent,
-    cancellation: &AtomicBool,
+    control: GateControl<'_>,
     deadlines: TerminationDeadlines,
     binding_slot: &mut Option<RuntimeBinding>,
 ) -> RuntimeBindingResult<ReferenceExit> {
     let deadline = deadlines.execution();
+    let cancellation = control.cancellation;
 
     if binding_slot.is_some() {
         return Err(RuntimeBindingError::InvalidLifecycle);
@@ -1244,14 +1250,26 @@ pub(super) async fn execute_bound_reference(
     }
     .await;
 
-    let outcome = match pre_release_stop {
-        Err(error) => Err(error),
-        Ok(Some(reason)) => {
+    let release_deadline = match control.lease {
+        Some(lease) => lease.deadline().map(|d| d.min(deadline)),
+        None => Some(deadline),
+    };
+    let outcome = match (
+        pre_release_stop.map(|stop| {
+            stop.or_else(|| {
+                pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
+            })
+        }),
+        release_deadline,
+    ) {
+        (Err(error), _) => Err(error),
+        (Ok(Some(reason)), _) => {
             // The original gate was bound, so the owned termination coordinator
             // can stop it without releasing researcher source.
             Ok(ReleasedOutcome::Stop(reason))
         }
-        Ok(None) => {
+        (Ok(None), None) => Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure)),
+        (Ok(None), Some(release_deadline)) => {
             binding.release_requested = true;
             binding
                 .capture
@@ -1259,7 +1277,7 @@ pub(super) async fn execute_bound_reference(
                 .expect("capture established before release")
                 .authorize_release();
             let release = transport
-                .release_created_container(creation, deadline)
+                .release_created_container(creation, cancellation, release_deadline)
                 .await
                 .map_err(|_| RuntimeBindingError::TransportFailed);
 

@@ -227,6 +227,86 @@ impl DockerTransport {
         .await
     }
 
+    /// Worker startup checks only; no mutation or ownership inference.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn verify_worker_dependency(
+        &self,
+        binding: &super::dependency_environment::DependencyBinding,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let output = self
+            .inspect_dependency_volume(binding, deadline)
+            .await
+            .map_err(|e| e.to_string())?;
+        binding
+            .verify_volume_document(output.stdout())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Dedicated host must not accept work with unknown attempt resources.
+    /// Shared dependency volumes are intentionally not included in this check.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn verify_worker_idle_inventory(
+        &self,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        for args in [
+            vec![
+                "container",
+                "ls",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                "label=io.quantdesk.execution",
+            ],
+            vec![
+                "volume",
+                "ls",
+                "--quiet",
+                "--filter",
+                "label=io.quantdesk.execution",
+            ],
+            vec![
+                "container",
+                "ls",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                "name=quantdesk-m05-dependency-helper-",
+            ],
+            vec![
+                "container",
+                "ls",
+                "--all",
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                "name=quantdesk-m05-dependency-smoke-",
+            ],
+        ] {
+            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            let output = owned_source_preparation::call(self, &args, None, deadline)
+                .await
+                .map_err(|e| e.to_string())?;
+            if !output.stdout().is_empty() {
+                return Err("unreconciled host resources; admissions blocked".into());
+            }
+        }
+        for entry in std::fs::read_dir("/sys/fs/cgroup/quantdesk/m05").map_err(|e| e.to_string())? {
+            if entry
+                .map_err(|e| e.to_string())?
+                .file_type()
+                .map_err(|e| e.to_string())?
+                .is_dir()
+            {
+                return Err("unreconciled attempt cgroup; admissions blocked".into());
+            }
+        }
+        Ok(())
+    }
+
     fn validate_configuration(&self) -> TransportResult<()> {
         if !cfg!(any(target_os = "linux", target_os = "windows")) {
             return Err(TransportError::InvalidConfiguration);
@@ -697,6 +777,7 @@ impl DockerTransport {
     pub(super) async fn release_created_container(
         &self,
         receipt: &ContainerCreationReceipt,
+        cancellation: &std::sync::atomic::AtomicBool,
         deadline: Instant,
     ) -> TransportResult<CapturedOutput> {
         if Instant::now() >= deadline {
@@ -719,6 +800,11 @@ impl DockerTransport {
             receipt.identity().runtime_id(),
         ]);
 
+        // Last local cancellation check before dispatch. An already dispatched
+        // Docker RPC remains uncertain and must be reconciled.
+        if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(TransportError::InvalidConfiguration);
+        }
         run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
     }
 }

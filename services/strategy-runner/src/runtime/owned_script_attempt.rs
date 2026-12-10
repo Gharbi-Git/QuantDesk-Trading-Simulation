@@ -326,6 +326,14 @@ impl OwnedScriptExecution<'_> {
         &self.supervisor
     }
 
+    pub(crate) fn bind_gate_lease(
+        &mut self,
+        permit: crate::worker::lease_guard::LeasePermit,
+    ) -> ScriptAttemptResult<()> {
+        self.supervisor.bind_gate_lease(permit)?;
+        Ok(())
+    }
+
     pub fn execution_result(&self) -> super::local_execution_result::LocalExecutionResult<'_> {
         let mut result = self.supervisor.execution_result();
         if self.requires_reconciliation() {

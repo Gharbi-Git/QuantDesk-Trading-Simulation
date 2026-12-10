@@ -404,6 +404,15 @@ impl<'a> OwnedReferenceSupervisor<'a> {
         })
     }
 
+    pub(crate) fn bind_gate_lease(
+        &mut self,
+        permit: crate::worker::lease_guard::LeasePermit,
+    ) -> ReferenceSupervisionResult<()> {
+        self.attempt
+            .bind_gate_lease(permit)
+            .map_err(|error| operation_error(ReferenceSupervisionStage::Reservation, error))
+    }
+
     /// Provides read-only access to the authoritative
     /// native sandbox lifecycle.
     pub fn environment_digest(&self) -> &str {

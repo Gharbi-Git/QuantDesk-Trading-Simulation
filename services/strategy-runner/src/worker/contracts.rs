@@ -1,0 +1,311 @@
+use crate::runtime::sandbox_lifecycle::AttemptIdentity;
+use crate::runtime::workspace_manifest::validate_identifier;
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+pub const MAX_SOURCE_HEX: usize = 16 * 1024 * 1024;
+pub const MAX_MESSAGE: usize = 24 * 1024 * 1024;
+pub const MAX_LEASE_MS: u64 = 120_000;
+
+pub fn digest(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|v| {
+        v.len() == 64
+            && v.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Key {
+    pub execution_id: String,
+    pub attempt_id: String,
+    pub worker_id: String,
+    pub fence_generation: u64,
+}
+impl Key {
+    pub fn identity(&self) -> Result<AttemptIdentity, String> {
+        AttemptIdentity::new(
+            &self.execution_id,
+            &self.attempt_id,
+            &self.worker_id,
+            self.fence_generation,
+        )
+        .map_err(|_| "invalid attempt identity".into())
+    }
+}
+
+/// Local coordinator adapter input, not an alternative public execution schema.
+/// The authority must map an authorized, resolved QEC job into these fields.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Job {
+    pub key: Key,
+    pub researcher_id: String,
+    pub revision_id: String,
+    pub source_digest: String,
+    pub environment_digest: String,
+    pub entry_id: String,
+    pub entry_path: String,
+    pub mode: String,
+    pub policy_version: String,
+    pub resource_profile_id: String,
+    pub metadata: String,
+    pub archive_hex: String,
+}
+impl Job {
+    pub fn validate(&self, worker: &str) -> Result<(), String> {
+        self.key.identity()?;
+        if self.key.worker_id != worker
+            || validate_identifier(&self.researcher_id).is_err()
+            || validate_identifier(&self.revision_id).is_err()
+            || validate_identifier(&self.entry_id).is_err()
+            || !digest(&self.source_digest)
+            || !digest(&self.environment_digest)
+            || self.entry_path.len() > 512
+            || self.mode != "SCRIPT"
+            || self.policy_version != "mvp-001"
+            || self.resource_profile_id != "standard"
+            || self.metadata.len() > 64 * 1024
+            || self.archive_hex.is_empty()
+            || self.archive_hex.len() > MAX_SOURCE_HEX
+            || !self.archive_hex.len().is_multiple_of(2)
+        {
+            return Err("invalid or unsupported assignment".into());
+        }
+        Ok(())
+    }
+    pub fn archive(&self) -> Result<Vec<u8>, String> {
+        if self.archive_hex.len() > MAX_SOURCE_HEX || !self.archive_hex.len().is_multiple_of(2) {
+            return Err("archive size".into());
+        }
+        fn nibble(b: u8) -> Result<u8, String> {
+            match b {
+                b'0'..=b'9' => Ok(b - b'0'),
+                b'a'..=b'f' => Ok(b - b'a' + 10),
+                _ => Err("invalid archive encoding".into()),
+            }
+        }
+        self.archive_hex
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| Ok(nibble(p[0])? * 16 + nibble(p[1])?))
+            .collect()
+    }
+    pub fn record(&self) -> Record {
+        Record {
+            key: self.key.clone(),
+            researcher_id: self.researcher_id.clone(),
+            revision_id: self.revision_id.clone(),
+            source_digest: self.source_digest.clone(),
+            environment_digest: self.environment_digest.clone(),
+            entry_id: self.entry_id.clone(),
+            entry_path: self.entry_path.clone(),
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Record {
+    pub key: Key,
+    pub researcher_id: String,
+    pub revision_id: String,
+    pub source_digest: String,
+    pub environment_digest: String,
+    pub entry_id: String,
+    pub entry_path: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Directive {
+    RunAllowed,
+    StopOnly,
+    FinalizeOnly,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StopDirective {
+    pub reason: String,
+    pub requested_at: String,
+    pub state_revision: u64,
+}
+impl StopDirective {
+    pub fn valid(&self) -> bool {
+        matches!(
+            self.reason.as_str(),
+            "USER_CANCELLED"
+                | "DEADLINE_EXCEEDED"
+                | "RESOURCE_LIMIT"
+                | "POLICY_REVOKED"
+                | "INFRASTRUCTURE_FAILURE"
+        ) && (1..=9_007_199_254_740_991).contains(&self.state_revision)
+            && (20..=40).contains(&self.requested_at.len())
+            && self.requested_at.ends_with('Z')
+            && self.requested_at.as_bytes().get(10) == Some(&b'T')
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Lease {
+    pub key: Key,
+    pub request_id: String,
+    /// Remaining validity at authority response creation, not a fresh TTL on receipt.
+    pub remaining_ms: u64,
+    pub directive: Directive,
+    #[serde(default)]
+    pub stop_directive: Option<StopDirective>,
+}
+impl Lease {
+    pub fn deadline(
+        &self,
+        key: &Key,
+        id: &str,
+        sent: Instant,
+        margin: Duration,
+    ) -> Result<Instant, String> {
+        if (self.directive == Directive::RunAllowed && self.stop_directive.is_some())
+            || (self.directive == Directive::StopOnly && self.stop_directive.is_none())
+            || self.stop_directive.as_ref().is_some_and(|d| !d.valid())
+            || &self.key != key
+            || self.request_id != id
+            || self.remaining_ms == 0
+            || self.remaining_ms > MAX_LEASE_MS
+        {
+            return Err("lease binding or duration invalid".into());
+        }
+        let usable = Duration::from_millis(self.remaining_ms)
+            .checked_sub(margin)
+            .ok_or("lease safety margin exhausted")?;
+        let deadline = sent.checked_add(usable).ok_or("lease overflow")?;
+        if deadline <= Instant::now() {
+            return Err("lease expired".into());
+        }
+        Ok(deadline)
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Evidence {
+    pub record: Record,
+    pub outcome: String,
+    pub stop_reason: Option<String>,
+    pub control_signal: Option<String>,
+    #[serde(default)]
+    pub stop_directive: Option<StopDirective>,
+    pub process_exit_code: Option<i32>,
+    pub oom_killed: Option<bool>,
+    pub gate_released: bool,
+    pub never_allocated: Option<bool>,
+    pub sandbox_removed: bool,
+    pub source_disposed: bool,
+    pub requires_reconciliation: bool,
+    pub capture_status: String,
+    pub stdout: String,
+    pub stderr: String,
+    pub observed_bytes: u64,
+    pub captured_bytes: usize,
+    pub cpu_usage_usec: Option<u64>,
+    pub memory_last_bytes: Option<u64>,
+    pub stdout_observed_bytes: u64,
+    pub stderr_observed_bytes: u64,
+    pub stdout_captured_bytes: usize,
+    pub stderr_captured_bytes: usize,
+    pub capture_issue: Option<String>,
+    pub runtime_image_id: Option<String>,
+}
+impl Evidence {
+    pub fn unlaunched(record: Record, outcome: &str, uncertain: bool) -> Self {
+        Self {
+            record,
+            outcome: outcome.into(),
+            stop_reason: None,
+            control_signal: None,
+            stop_directive: None,
+            process_exit_code: None,
+            oom_killed: None,
+            gate_released: false,
+            never_allocated: if uncertain { None } else { Some(true) },
+            sandbox_removed: false,
+            source_disposed: false,
+            requires_reconciliation: uncertain,
+            capture_status: if uncertain {
+                "Unavailable"
+            } else {
+                "NotApplicable"
+            }
+            .into(),
+            stdout: String::new(),
+            stderr: String::new(),
+            observed_bytes: 0,
+            captured_bytes: 0,
+            cpu_usage_usec: None,
+            memory_last_bytes: None,
+            stdout_observed_bytes: 0,
+            stderr_observed_bytes: 0,
+            stdout_captured_bytes: 0,
+            stderr_captured_bytes: 0,
+            capture_issue: None,
+            runtime_image_id: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn key() -> Key {
+        Key {
+            execution_id: "e".into(),
+            attempt_id: "a".into(),
+            worker_id: "w".into(),
+            fence_generation: 1,
+        }
+    }
+    #[test]
+    fn rejects_stale_lease_and_wrong_echo() {
+        let l = Lease {
+            key: key(),
+            request_id: "r".into(),
+            remaining_ms: 1000,
+            directive: Directive::RunAllowed,
+            stop_directive: None,
+        };
+        assert!(
+            l.deadline(&key(), "x", Instant::now(), Duration::ZERO)
+                .is_err()
+        );
+        assert!(
+            l.deadline(
+                &key(),
+                "r",
+                Instant::now() - Duration::from_secs(2),
+                Duration::ZERO
+            )
+            .is_err()
+        );
+        let mut wrong = key();
+        wrong.fence_generation = 2;
+        assert!(
+            l.deadline(&wrong, "r", Instant::now(), Duration::ZERO)
+                .is_err()
+        );
+    }
+    #[test]
+    fn delay_does_not_extend_lease() {
+        let sent = Instant::now() - Duration::from_millis(100);
+        let l = Lease {
+            key: key(),
+            request_id: "r".into(),
+            remaining_ms: 1000,
+            directive: Directive::RunAllowed,
+            stop_directive: None,
+        };
+        assert_eq!(
+            l.deadline(&key(), "r", sent, Duration::from_millis(50))
+                .unwrap(),
+            sent + Duration::from_millis(950)
+        );
+    }
+}

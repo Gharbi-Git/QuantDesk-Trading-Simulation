@@ -7,6 +7,7 @@
 //! are implemented in later milestones.
 
 pub mod runtime;
+pub mod worker;
 
 pub fn runner_component_name() -> &'static str {
     "quantdesk-strategy-runner"

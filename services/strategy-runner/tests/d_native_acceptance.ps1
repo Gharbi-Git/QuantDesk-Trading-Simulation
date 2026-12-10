@@ -8,7 +8,9 @@ param(
     [string]$StateDir = (Join-Path $env:LOCALAPPDATA 'QuantDesk\dependency-cache'),
     [string]$Wheelhouse,
     [string]$Catalog,
-    [string]$Request
+    [string]$Request,
+    [switch]$WorkerAcceptance,
+    [switch]$CleanHostServiceAcceptance
 )
 $ErrorActionPreference = 'Stop'
 $DockerHost = 'npipe:////./pipe/dockerDesktopLinuxEngine'
@@ -140,12 +142,22 @@ function Invoke-Native {
     }
 }
 Invoke-Native -Environment $Prepared -Test 'executes_shared_fixture_environment' -Marker 'M05_D7_FIXTURE_EXECUTION_OK'
+if ($WorkerAcceptance) {
+    Invoke-Native -Environment $Prepared -Test 'worker_acceptance::runs_native_worker_attempts_and_recovery' -Marker 'M05_W_NATIVE_ADAPTER_OK'
+}
+if ($CleanHostServiceAcceptance) {
+    Invoke-Native -Environment $Prepared -Test 'worker_acceptance::runs_permanent_service_on_clean_host' -Marker 'M05_W_PERMANENT_SERVICE_OK'
+    Invoke-Native -Environment $Prepared -Test 'worker_acceptance::restarts_actual_worker_after_live_process_loss' -Marker 'M05_W_ACTUAL_DAEMON_RESTART_OK'
+}
 if ($Checkpoint -in @('D7C','D7D')) {
     Invoke-Native -Environment $Prepared -Test 'denies_mismatched_dependency_manifest_before_release' -Marker 'M05_D7_MANIFEST_REJECTION_OK'
 }
 if ($HasNumerical) {
     $Numerical = Invoke-Admin -Arguments @('prepare','--wheelhouse',(Resolve-Path $Wheelhouse).Path,'--catalog',(Resolve-Path $Catalog).Path,'--request',(Resolve-Path $Request).Path)
     Invoke-Native -Environment $Numerical -Test 'executes_real_numerical_environment' -Marker 'M05_D7_REAL_NUMERICAL_OK'
+    if ($WorkerAcceptance) {
+        Invoke-Native -Environment $Numerical -Test 'worker_acceptance::runs_native_worker_numerical_attempt' -Marker 'M05_W_NATIVE_NUMERICAL_OK'
+    }
 }
 if ($Checkpoint -eq 'D7D') {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'e7_native_acceptance.ps1') -Checkpoint E75C
