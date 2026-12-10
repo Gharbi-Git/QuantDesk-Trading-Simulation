@@ -238,14 +238,14 @@ pub async fn run_attempt(
             let reply = tokio::select! {_=&mut completion=>break,r=tokio::time::timeout_at(tokio::time::Instant::from_std(deadline),renew(coordinator,&job.key,&request_id,margin))=>r};
             match reply {
                 Ok(Ok((lease, next))) => {
+                    if lease.directive != Directive::RunAllowed {
+                        guard.stop();
+                    }
                     if guard.renew(next).is_err() {
                         guard.lose();
                         break;
                     }
                     deadline = next;
-                    if lease.directive != Directive::RunAllowed {
-                        guard.stop();
-                    }
                     if let Some(d) = lease.stop_directive {
                         if let Some(old) = &stop {
                             if old != &d {
@@ -341,11 +341,18 @@ async fn send_delivery(coordinator: &dyn Coordinator, d: &Delivery) -> Result<()
     deliver(coordinator, &d.operation, &d.request_id, &d.evidence).await
 }
 
+struct CacheMaintenance {
+    plan: super::maintenance::Maintenance,
+    engine: String,
+    docker_config: std::path::PathBuf,
+    registered: Vec<String>,
+}
 pub struct Worker {
     settings: Settings,
     runtime: Rc<NativeRuntime>,
     coordinator: Rc<dyn Coordinator>,
     journal: Arc<Journal>,
+    maintenance: Option<CacheMaintenance>,
 }
 impl Worker {
     pub fn new(
@@ -360,7 +367,23 @@ impl Worker {
             runtime: Rc::new(runtime),
             coordinator,
             journal: Arc::new(journal),
+            maintenance: None,
         })
+    }
+    pub fn with_maintenance(
+        mut self,
+        plan: super::maintenance::Maintenance,
+        engine: String,
+        docker_config: std::path::PathBuf,
+        registered: Vec<String>,
+    ) -> Self {
+        self.maintenance = Some(CacheMaintenance {
+            plan,
+            engine,
+            docker_config,
+            registered,
+        });
+        self
     }
     async fn recovery(&self, session: &str) -> Result<(), String> {
         if let Some(claim) = self.journal.pending_claim()? {
@@ -471,6 +494,7 @@ impl Worker {
         let mut sequence = 0u64;
         let mut drain = None;
         let mut fault = false;
+        let mut wanted: Option<String> = None;
         let mut tick = tokio::time::interval(Duration::from_millis(self.settings.poll_ms));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         eprintln!("worker state=Ready capacity={}", reservations.free());
@@ -496,6 +520,18 @@ impl Worker {
                 },
                 _=tick.tick()=>{
                     if drain.is_some()||shutdown.load(Ordering::Acquire)||reservations.free()==0{continue;}
+                    // Pause new claims until every admitted attempt has a durable acknowledgement.
+                    // No cache mutation overlaps a source reservation, sandbox or uncertain claim.
+                    if let Some(digest)=wanted.as_ref(){
+                        if !tasks.is_empty() || reservations.active()!=0 || reservations.environment_users(digest)!=0{continue;}
+                        let Some(m)=self.maintenance.as_ref() else{fault=true;continue;};
+                        if !self.journal.pending()?.is_empty() || self.journal.pending_claim()?.is_some(){fault=true;continue;}
+                        self.runtime.verify_idle_inventory().await?;
+                        m.plan.run_selected(&m.engine,&m.docker_config,&m.registered,Some(digest)).await?;
+                        self.runtime.verify_environment(digest).await?;
+                        self.runtime.verify_idle_inventory().await?;
+                        eprintln!("worker cache ready digest={digest}");wanted=None;continue;
+                    }
                     sequence+=1;let id=format!("{session}-claim-{sequence}");
                     let request=message("claim",&id,json!({"workerId":self.settings.worker_id,"freeSlots":reservations.free(),"capabilities":["python-entrypoint","process-output","cancellation"]}));
                     if self.journal.begin_claim(&request).is_err(){fault=true;continue;}
@@ -507,12 +543,16 @@ impl Worker {
                     if key.identity().is_err()||key.worker_id!=self.settings.worker_id{fault=true;continue;}
                     let seen=match self.journal.seen(&key){Ok(v)=>v,Err(_)=>{fault=true;continue;}};
                     if seen{fault=true;continue;}
-                    let reason=if job.validate(&self.settings.worker_id).is_err(){Some("InvalidAssignment")}else if !self.runtime.has_environment(&job.environment_digest){Some("EnvironmentNotReady")}else if !reservations.reserve(&key,&job.researcher_id){Some("CapacityUnavailable")}else{None};
+                    let reason=if shutdown.load(Ordering::Acquire){Some("WorkerDraining")}else if job.validate(&self.settings.worker_id).is_err(){Some("InvalidAssignment")}else if !self.runtime.has_environment(&job.environment_digest){
+                        if self.maintenance.is_some()&&self.runtime.registered(&job.environment_digest){wanted=Some(job.environment_digest.clone());}
+                        Some("EnvironmentNotReady")
+                    }else if !reservations.reserve_environment(&key,&job.researcher_id,&job.environment_digest){Some("CapacityUnavailable")}else{None};
                     if let Some(reason)=reason{if ack(self.coordinator.as_ref(),"decline",&format!("{id}-decline"),&key,json!({"key":key,"reason":reason})).await.is_err() || self.journal.clear_claim().is_err(){fault=true;}continue;}
                     if self.journal.begin(&job.record()).is_err()||self.journal.clear_claim().is_err(){reservations.finish(&key,false);fault=true;continue;}
                     eprintln!("worker admitted execution={} attempt={} fence={}",key.execution_id,key.attempt_id,key.fence_generation);
                     let runtime=self.runtime.clone();let coordinator=self.coordinator.clone();let journal=self.journal.clone();let shutdown=shutdown.clone();let settings=self.settings.clone();
                     tasks.spawn_local(async move{
+                        let admitted_at=Instant::now();
                         let progress=ack(coordinator.as_ref(),"progress",&format!("{id}-preparing"),&key,json!({"key":key,"phase":"Preparing"})).await;
                         let evidence=if progress.is_ok(){run_attempt(&runtime,coordinator.as_ref(),&settings,&job,&id,&shutdown).await}else{Evidence::unlaunched(job.record(),"ProgressAuthorityUnavailable",true)};
                         eprintln!("worker finished execution={} attempt={} outcome={}",key.execution_id,key.attempt_id,evidence.outcome);
@@ -524,6 +564,7 @@ impl Worker {
                         let accepted=saved&&send_delivery(coordinator.as_ref(),&delivery).await.is_ok();
                         let completed_key=key.clone();
                         let verified=accepted&&!reconciliation&&matches!(tokio::task::spawn_blocking(move||journal.complete(&completed_key)).await,Ok(Ok(())));
+                        eprintln!("worker attempt_elapsed_ms={} verified={verified}",admitted_at.elapsed().as_millis());
                         (key,verified)
                     });
                 }

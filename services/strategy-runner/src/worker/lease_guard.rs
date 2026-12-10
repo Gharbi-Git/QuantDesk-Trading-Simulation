@@ -29,6 +29,9 @@ pub(crate) struct LeasePermit {
 }
 #[cfg(target_os = "linux")]
 impl LeasePermit {
+    pub(crate) fn acknowledgement_valid(&self, dispatched_deadline: Instant) -> bool {
+        Instant::now() < dispatched_deadline && self.deadline().is_some()
+    }
     pub(crate) fn deadline(&self) -> Option<Instant> {
         let state = self.shared.state.lock().ok()?;
         if state.closed
@@ -181,10 +184,13 @@ mod tests {
         let later = first + Duration::from_secs(4);
         guard.renew(later).unwrap();
         assert_eq!(permit.deadline(), Some(later));
+        assert!(permit.acknowledgement_valid(first));
+        assert!(!permit.acknowledgement_valid(Instant::now()));
         guard.stop();
         assert_eq!(permit.deadline(), None);
         guard.renew(later + Duration::from_secs(1)).unwrap();
         assert_eq!(permit.deadline(), None);
+        assert!(!permit.acknowledgement_valid(later));
     }
     #[test]
     fn valid_renewal_extends_and_stop_is_sticky() {

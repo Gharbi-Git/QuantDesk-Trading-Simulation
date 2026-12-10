@@ -1,0 +1,25 @@
+# REVIEW TEMPLATE ONLY; do not install until real coordinator and security review.
+[Unit]
+Description=QuantDesk trusted native strategy worker
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Trusted control-plane process, not a researcher container. Requires host Docker/cgroup access.
+User=root
+Group=root
+UMask=0077
+WorkingDirectory=/opt/quantdesk/strategy-runner
+ExecStart=/opt/quantdesk/bin/quantdesk-strategy-runner --config /etc/quantdesk/worker.json
+KillSignal=SIGTERM
+TimeoutStopSec=330
+Restart=no
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

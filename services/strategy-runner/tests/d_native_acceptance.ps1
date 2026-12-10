@@ -10,7 +10,9 @@ param(
     [string]$Catalog,
     [string]$Request,
     [switch]$WorkerAcceptance,
-    [switch]$CleanHostServiceAcceptance
+    [switch]$CleanHostServiceAcceptance,
+    [switch]$W8Acceptance,
+    [switch]$WorkerBenchmark
 )
 $ErrorActionPreference = 'Stop'
 $DockerHost = 'npipe:////./pipe/dockerDesktopLinuxEngine'
@@ -144,6 +146,12 @@ function Invoke-Native {
 Invoke-Native -Environment $Prepared -Test 'executes_shared_fixture_environment' -Marker 'M05_D7_FIXTURE_EXECUTION_OK'
 if ($WorkerAcceptance) {
     Invoke-Native -Environment $Prepared -Test 'worker_acceptance::runs_native_worker_attempts_and_recovery' -Marker 'M05_W_NATIVE_ADAPTER_OK'
+}
+if ($W8Acceptance) {
+    Invoke-Native -Environment $Prepared -Test 'worker_acceptance::runs_lazy_environment_receipt_acceptance' -Marker 'M05_W8_LAZY_RECEIPT_OK'
+}
+if ($WorkerBenchmark) {
+    Invoke-Native -Environment $Prepared -Test 'worker_acceptance::benchmarks_worker_native_fixture' -Marker 'M05_W8_NATIVE_BENCHMARK_OK'
 }
 if ($CleanHostServiceAcceptance) {
     Invoke-Native -Environment $Prepared -Test 'worker_acceptance::runs_permanent_service_on_clean_host' -Marker 'M05_W_PERMANENT_SERVICE_OK'

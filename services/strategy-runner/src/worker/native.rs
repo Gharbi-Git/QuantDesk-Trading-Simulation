@@ -1,7 +1,7 @@
 //! Adapter over the E/D runtime. Never launches Docker directly.
 use super::contracts::{Evidence, Job, Record};
 use crate::runtime::{
-    dependency_environment::DependencyBinding,
+    dependency_environment::{DependencyBinding, DependencyLock},
     docker_engine::verify_engine,
     docker_image::verify_image,
     docker_transport::{
@@ -20,6 +20,7 @@ use crate::runtime::{
     workspace_manifest::validate_workspace_hierarchy,
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -55,12 +56,18 @@ pub struct EnvironmentConfig {
     pub lock_path: Option<PathBuf>,
     pub receipt_path: Option<PathBuf>,
 }
+struct RegisteredEnvironment {
+    base: ApprovedEnvironment,
+    reference: String,
+    paths: Option<(PathBuf, PathBuf)>,
+}
 pub struct NativeRuntime {
     transport: DockerTransport,
     engine_id: String,
     provisioner_image_id: String,
     owner_uid: u32,
-    environments: BTreeMap<String, (ApprovedEnvironment, String)>,
+    environments: BTreeMap<String, RegisteredEnvironment>,
+    lazy: bool,
     preparation: tokio::sync::Semaphore,
 }
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -74,6 +81,23 @@ impl NativeRuntime {
         owner_uid: u32,
         configs: Vec<EnvironmentConfig>,
     ) -> Result<Self, String> {
+        Self::new_with_lazy(
+            transport,
+            engine_id,
+            provisioner_image_id,
+            owner_uid,
+            configs,
+            false,
+        )
+    }
+    pub fn new_with_lazy(
+        transport: DockerTransport,
+        engine_id: String,
+        provisioner_image_id: String,
+        owner_uid: u32,
+        configs: Vec<EnvironmentConfig>,
+        lazy: bool,
+    ) -> Result<Self, String> {
         if configs.is_empty()
             || configs.len() > 64
             || !super::contracts::digest(&provisioner_image_id)
@@ -82,7 +106,7 @@ impl NativeRuntime {
         }
         let mut environments = BTreeMap::new();
         for config in configs {
-            let mut env = ApprovedEnvironment::new(
+            let env = ApprovedEnvironment::new(
                 EnvironmentIdentity {
                     profile_id: ENVIRONMENT_PROFILE_ID.into(),
                     environment_id: ENVIRONMENT_ID.into(),
@@ -93,23 +117,41 @@ impl NativeRuntime {
                 &config.image_id,
             )
             .map_err(err)?;
-            match (config.lock_path, config.receipt_path) {
+            let paths = match (config.lock_path, config.receipt_path) {
                 (Some(lock), Some(receipt)) if lock.is_absolute() && receipt.is_absolute() => {
-                    let binding = DependencyBinding::from_trusted_receipt(
-                        &read_bounded(&lock, 256 * 1024)?,
-                        &read_bounded(&receipt, 256 * 1024)?,
-                    )
-                    .map_err(err)?;
-                    if binding.engine_id() != engine_id {
-                        return Err("dependency receipt engine mismatch".into());
+                    let bytes = read_bounded(&lock, 256 * 1024)?;
+                    let parsed = DependencyLock::parse(&bytes).map_err(err)?;
+                    if format!("sha256:{:x}", Sha256::digest(&bytes)) != config.digest
+                        || parsed.image_id != config.image_id
+                        || parsed.python_version != env.identity().python_version
+                    {
+                        return Err("approved lock identity mismatch".into());
                     }
-                    env = env.with_dependencies(binding).map_err(err)?;
+                    if !lazy || receipt.try_exists().map_err(err)? {
+                        let binding = DependencyBinding::from_trusted_receipt(
+                            &bytes,
+                            &read_bounded(&receipt, 256 * 1024)?,
+                        )
+                        .map_err(err)?;
+                        if binding.engine_id() != engine_id {
+                            return Err("dependency receipt engine mismatch".into());
+                        }
+                        env.clone().with_dependencies(binding).map_err(err)?;
+                    }
+                    Some((lock, receipt))
                 }
-                (None, None) => {}
+                (None, None) => None,
                 _ => return Err("invalid dependency receipt paths".into()),
-            }
+            };
             if environments
-                .insert(config.digest, (env, config.base_reference))
+                .insert(
+                    config.digest,
+                    RegisteredEnvironment {
+                        base: env,
+                        reference: config.base_reference,
+                        paths,
+                    },
+                )
                 .is_some()
             {
                 return Err("duplicate environment".into());
@@ -121,11 +163,47 @@ impl NativeRuntime {
             provisioner_image_id,
             owner_uid,
             environments,
+            lazy,
             preparation: tokio::sync::Semaphore::new(1),
         })
     }
-    pub fn has_environment(&self, digest: &str) -> bool {
+    pub fn registered(&self, digest: &str) -> bool {
         self.environments.contains_key(digest)
+    }
+    pub fn has_environment(&self, digest: &str) -> bool {
+        self.load_environment(digest).is_ok()
+    }
+    fn load_environment(&self, digest: &str) -> Result<(ApprovedEnvironment, String), String> {
+        let registered = self
+            .environments
+            .get(digest)
+            .ok_or("environment not registered")?;
+        let mut env = registered.base.clone();
+        if let Some((lock, receipt)) = &registered.paths {
+            let binding = DependencyBinding::from_trusted_receipt(
+                &read_bounded(lock, 256 * 1024)?,
+                &read_bounded(receipt, 256 * 1024)?,
+            )
+            .map_err(err)?;
+            if binding.engine_id() != self.engine_id {
+                return Err("dependency receipt engine mismatch".into());
+            }
+            env = env.with_dependencies(binding).map_err(err)?;
+        }
+        Ok((env, registered.reference.clone()))
+    }
+    pub async fn verify_environment(&self, digest: &str) -> Result<(), String> {
+        let (env, base) = self.load_environment(digest)?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        verify_image(&self.transport, &self.engine_id, &env, &base, deadline)
+            .await
+            .map_err(err)?;
+        if let Some(binding) = env.dependencies() {
+            self.transport
+                .verify_worker_dependency(binding, deadline)
+                .await?;
+        }
+        Ok(())
     }
     pub async fn ready(&self) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -138,20 +216,22 @@ impl NativeRuntime {
         {
             return Err("required native cgroup hierarchy unavailable".into());
         }
-        for (environment, base) in self.environments.values() {
-            verify_image(
-                &self.transport,
-                &self.engine_id,
-                environment,
-                base,
-                deadline,
-            )
-            .await
-            .map_err(err)?;
-            if let Some(binding) = environment.dependencies() {
-                self.transport
-                    .verify_worker_dependency(binding, deadline)
-                    .await?;
+        for (digest, registered) in &self.environments {
+            if self.lazy
+                && let Some((_, receipt)) = &registered.paths
+                && !receipt.try_exists().map_err(err)?
+            {
+                verify_image(
+                    &self.transport,
+                    &self.engine_id,
+                    &registered.base,
+                    &registered.reference,
+                    deadline,
+                )
+                .await
+                .map_err(err)?;
+            } else {
+                self.verify_environment(digest).await?;
             }
         }
         Ok(())
@@ -207,11 +287,8 @@ impl NativeRuntime {
         Ok((spec, archive))
     }
     pub fn validate_job(&self, job: &Job) -> Result<(), String> {
-        let (env, _) = self
-            .environments
-            .get(&job.environment_digest)
-            .ok_or("environment not ready")?;
-        Self::specification(env, job).map(|_| ())
+        let (env, _) = self.load_environment(&job.environment_digest)?;
+        Self::specification(&env, job).map(|_| ())
     }
     pub async fn execute(
         &self,
@@ -224,7 +301,7 @@ impl NativeRuntime {
         if cancel.load(Ordering::Acquire) || Instant::now() >= hard_deadline {
             return Evidence::unlaunched(record, "StoppedBeforePreparation", false);
         }
-        let Some((env, base)) = self.environments.get(&job.environment_digest) else {
+        let Ok((env, base)) = self.load_environment(&job.environment_digest) else {
             return Evidence::unlaunched(record, "EnvironmentNotReady", false);
         };
         // One source preparation slot, distinct from execution reservations. Wait
@@ -253,8 +330,8 @@ impl NativeRuntime {
 
         let Ok(mut attempt) = OwnedScriptAttempt::new(
             &spec,
-            env,
-            base,
+            &env,
+            &base,
             &self.engine_id,
             &self.provisioner_image_id,
         ) else {
@@ -374,17 +451,14 @@ impl NativeRuntime {
         if job.record() != *record {
             return Err("recovery assignment substitution".into());
         }
-        let (environment, base) = self
-            .environments
-            .get(&job.environment_digest)
-            .ok_or("recovery environment not ready")?;
-        let (spec, _) = Self::specification(environment, job)?;
+        let (environment, base) = self.load_environment(&job.environment_digest)?;
+        let (spec, _) = Self::specification(&environment, job)?;
         let report = reconcile_attempt(
             &self.transport,
             RecoveryRequest {
                 specification: &spec,
-                approved_environment: environment,
-                expected_base_reference: base,
+                approved_environment: &environment,
+                expected_base_reference: &base,
                 provisioner_image_id: &self.provisioner_image_id,
                 engine_id: &self.engine_id,
                 owner_uid: self.owner_uid,

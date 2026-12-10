@@ -1,3 +1,5 @@
+> **W8 candidate:** read [W8.md](W8.md) for the current changes, validation and remaining integration boundaries. Earlier descriptions below are historical.
+
 > **Current hardening overlay:** see [HARDENING.md](HARDENING.md) for the newer implementation, protocol additions, test instructions and limitations. The original candidate description below is retained as baseline history.
 
 # QuantDesk M05 — Phase W implementation candidate

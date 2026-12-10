@@ -39,6 +39,39 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             maintenance.plan(self.cfg, {self.digest})
 
+    def test_dynamic_selection_and_reconstructible_eviction(self):
+        other = self.root / 'other.json'
+        other.write_bytes(maintenance.admin.canonical_json({'imageId': self.image, 'fixture': 2}))
+        digest2 = maintenance.admin.digest_bytes(other.read_bytes())
+        entry = dict(self.cfg['prepare'][0], digest=digest2, lock=str(other))
+        self.cfg['prepare'].append(entry)
+        self.cfg['cacheSlots'] = 1
+        self.cfg['evict'] = [self.digest, digest2]
+        registered={self.digest,digest2}
+        _, entries, evictions=maintenance.plan(self.cfg,registered,self.digest)
+        self.assertEqual([e[0] for e in entries],[self.digest])
+        self.assertEqual(evictions,[digest2])
+        _, entries, evictions=maintenance.plan(self.cfg,registered,digest2)
+        self.assertEqual([e[0] for e in entries],[digest2])
+        self.assertEqual(evictions,[self.digest])
+        with self.assertRaises(ValueError): maintenance.plan(self.cfg,registered,'sha256:'+'a'*64)
+
+    def test_dynamic_rejects_unreconstructible_registered_eviction(self):
+        other='sha256:'+'a'*64
+        self.cfg['evict']=[other]
+        with self.assertRaises(ValueError): maintenance.plan(self.cfg,{self.digest,other},self.digest)
+
+    def test_idle_verification_before_cache_mutation(self):
+        state,entries,evictions=maintenance.plan(self.cfg,{self.digest},self.digest)
+        class FakeDocker:
+            def engine(self): return 'fixture-engine'
+        with patch.object(maintenance.admin,'exclusive',return_value=contextlib.nullcontext()), \
+                patch.object(maintenance,'verify_idle',side_effect=ValueError('busy')), \
+                patch.object(maintenance.admin,'prepare') as prepare, \
+                patch.object(maintenance.admin,'evict') as evict:
+            with self.assertRaises(ValueError): maintenance.maintain(FakeDocker(),state,entries,evictions,'fixture-engine')
+            prepare.assert_not_called();evict.assert_not_called()
+
     def test_unpublished_recovery_requires_explicit_authorization(self):
         state, entries, evictions = maintenance.plan(self.cfg, {self.digest})
         class FakeDocker:

@@ -54,7 +54,8 @@ mod linux_worker {
             config.docker_config_directory.clone(),
         )
         .map_err(|e| e.to_string())?;
-        if let Some(maintenance) = config.dependency_maintenance
+        if let Some(maintenance) = config.dependency_maintenance.as_ref()
+            && !maintenance.on_demand
             && journal.pending()?.is_empty()
             && journal.pending_claim()?.is_none()
         {
@@ -77,19 +78,41 @@ mod linux_worker {
                 )
                 .await?;
         }
-        let runtime = NativeRuntime::new(
+        if let Some(m) = config.dependency_maintenance.as_ref() {
+            m.validate_registry(&config.environments)?;
+        }
+        let dynamic = config
+            .dependency_maintenance
+            .as_ref()
+            .is_some_and(|m| m.on_demand);
+        let registered = config
+            .environments
+            .iter()
+            .map(|e| e.digest.clone())
+            .collect::<Vec<_>>();
+        let engine = config.engine_id.clone();
+        let runtime = NativeRuntime::new_with_lazy(
             transport,
             config.engine_id,
             config.provisioner_image_id,
             config.owner_uid,
             config.environments,
+            dynamic,
         )?;
         let bridge = Bridge::new(
             config.bridge_executable,
             config.bridge_arguments,
             Duration::from_millis(config.bridge_timeout_ms),
         )?;
-        let worker = Worker::new(config.settings, runtime, Rc::new(bridge), journal)?;
+        let mut worker = Worker::new(config.settings, runtime, Rc::new(bridge), journal)?;
+        if let Some(maintenance) = config.dependency_maintenance.filter(|m| m.on_demand) {
+            worker = worker.with_maintenance(
+                maintenance,
+                engine,
+                config.docker_config_directory,
+                registered,
+            );
+        }
         let shutdown = Rc::new(AtomicBool::new(false));
         let flag = shutdown.clone();
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())

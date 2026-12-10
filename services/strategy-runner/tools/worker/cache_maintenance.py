@@ -29,7 +29,7 @@ def verify_idle(docker):
         raise ValueError('unreconciled cgroup; maintenance denied')
 
 
-def plan(cfg, registered):
+def plan(cfg, registered, selected=None):
     if set(cfg) != {'stateDir', 'cacheSlots', 'prepare', 'evict'}:
         raise ValueError('invalid maintenance configuration')
     state = trusted_path(cfg['stateDir'])
@@ -37,9 +37,9 @@ def plan(cfg, registered):
     if type(slots) is not int or not 1 <= slots <= 32:
         raise ValueError('invalid cache capacity')
     entries, evictions = cfg['prepare'], cfg['evict']
-    if not isinstance(entries, list) or not isinstance(evictions, list) or len(entries) > slots or len(evictions) > 32:
+    if not isinstance(entries, list) or not isinstance(evictions, list) or len(entries) > (64 if selected is not None else slots) or len(evictions) > 32:
         raise ValueError('maintenance plan exceeds bound')
-    if any(not isinstance(d, str) or not admin.DIGEST.fullmatch(d) or d in registered for d in evictions) or len(set(evictions)) != len(evictions):
+    if any(not isinstance(d, str) or not admin.DIGEST.fullmatch(d) or (d in registered and selected is None) for d in evictions) or len(set(evictions)) != len(evictions):
         raise ValueError('cannot evict registered or ambiguous environment')
     seen = set()
     result = []
@@ -56,6 +56,15 @@ def plan(cfg, registered):
             raise ValueError('approved lock identity mismatch')
         args = argparse.Namespace(image=entry['imageId'], wheelhouse=trusted_path(entry['wheelhouse']), catalog=trusted_path(entry['catalog']), request=trusted_path(entry['request']), lock=lock, cache_slots=slots)
         result.append((digest, entry['recoverUnpublished'], args))
+    if selected is not None:
+        if selected not in seen:
+            raise ValueError('requested environment missing from trusted plan')
+        # An explicit idle eviction may target a different registered environment.
+        # Only permit this if it is also reproducible from the approved plan.
+        if any(d in registered and d not in seen for d in evictions):
+            raise ValueError('registered eviction cannot be reconstructed')
+        result = [entry for entry in result if entry[0] == selected]
+        evictions = [d for d in evictions if d != selected]
     return state, result, evictions
 
 
@@ -65,6 +74,12 @@ def maintain(docker, state, entries, evictions, engine):
             raise ValueError('trusted engine mismatch')
         verify_idle(docker)
         for digest in evictions:
+            # A never-prepared candidate has no retained lock or Docker volume.
+            # Existing or uncertain objects must use the exact D eviction path.
+            if not (state / digest[7:] / 'lock.json').exists() and docker.volume('quantdesk-m05-env-' + digest[7:]) is None:
+                if docker.consumers('quantdesk-m05-env-' + digest[7:]):
+                    raise ValueError('unexpected cache consumer')
+                continue
             admin.evict(argparse.Namespace(digest=digest), docker, state)
         for digest, recover, args in entries:
             volume = 'quantdesk-m05-env-' + digest[7:]
@@ -82,10 +97,17 @@ def maintain(docker, state, entries, evictions, engine):
 
 
 def main():
-    if len(sys.argv) < 3 or len(sys.argv) > 67:
+    if len(sys.argv) < 3 or len(sys.argv) > 69:
         raise ValueError('expected trusted plan, engine and registered digests')
     cfg = admin.load_json(admin.read(trusted_path(sys.argv[1])))
-    state, entries, evictions = plan(cfg, set(sys.argv[3:]))
+    args = sys.argv[3:]
+    selected = None
+    if '--only' in args:
+        if len(args) < 2 or args[-2] != '--only' or args.count('--only') != 1:
+            raise ValueError('invalid maintenance selection')
+        selected = args[-1]
+        args = args[:-2]
+    state, entries, evictions = plan(cfg, set(args), selected)
     maintain(admin.Docker('unix:///var/run/docker.sock'), state, entries, evictions, sys.argv[2])
     print('M05_W_STARTUP_CACHE_MAINTENANCE_OK')
 

@@ -1282,6 +1282,21 @@ pub(super) async fn execute_bound_reference(
                 .map_err(|_| RuntimeBindingError::TransportFailed);
 
             match release.and_then(|output| verify_mutation_response(&output, creation)) {
+                Ok(())
+                    if control
+                        .lease
+                        .is_some_and(|lease| !lease.acknowledgement_valid(release_deadline)) =>
+                {
+                    // Verified Docker acknowledgement establishes the mutation,
+                    // not that it completed within the grant. Contain through the
+                    // existing owned termination path; never report normal success.
+                    binding.release_acknowledged = true;
+                    drop(process);
+                    let reason =
+                        pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
+                            .unwrap_or(StopReason::InfrastructureFailure);
+                    Ok(ReleasedOutcome::Stop(reason))
+                }
                 Ok(()) => {
                     binding.release_acknowledged = true;
                     drop(process);

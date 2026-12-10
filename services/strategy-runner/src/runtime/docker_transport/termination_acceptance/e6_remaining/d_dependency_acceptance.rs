@@ -489,6 +489,152 @@ mod worker_acceptance {
         fs::remove_dir(directory).unwrap();
         println!("M05_W_NATIVE_NUMERICAL_OK");
     }
+    /// Receipt availability is separate from registration. This test uses the
+    /// actual already-prepared D volume; no administrative cache mutation.
+    #[tokio::test]
+    #[ignore = "requires trusted host and prepared fixture environment"]
+    async fn runs_lazy_environment_receipt_acceptance() {
+        let (mut environment, directory, transport) = setup().await;
+        bind_environment(&mut environment, false);
+        let receipt_directory = directory.with_extension("lazy-receipt");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&receipt_directory)
+            .unwrap();
+
+        let receipt = receipt_directory.join("lazy-receipt.json");
+        let digest = environment.approved.identity().digest.clone();
+        let config = EnvironmentConfig {
+            digest: digest.clone(),
+            image_id: environment.approved.image_id().into(),
+            python_version: environment.approved.identity().python_version.clone(),
+            base_reference: environment.base_reference.clone(),
+            lock_path: Some(PathBuf::from("/qd-d-lock.json")),
+            receipt_path: Some(receipt.clone()),
+        };
+        let assignment = job(
+            &Fixture::new(&environment, "w8-lazy", FIXTURE_SCRIPT),
+            &environment,
+            "researcher-lazy",
+        );
+        let runtime = NativeRuntime::new_with_lazy(
+            transport,
+            environment.engine_id.clone(),
+            environment.provisioner_image_id.clone(),
+            0,
+            vec![config],
+            true,
+        )
+        .unwrap();
+        runtime.ready().await.unwrap();
+        assert!(runtime.registered(&digest));
+        assert!(!runtime.has_environment(&digest));
+        let guard =
+            crate::worker::lease_guard::LeaseGuard::new(Instant::now() + Duration::from_secs(60))
+                .unwrap();
+        let evidence = runtime
+            .execute(
+                &assignment,
+                &guard,
+                Instant::now() + Duration::from_secs(60),
+            )
+            .await;
+        assert_eq!(evidence.outcome, "EnvironmentNotReady");
+        assert_eq!(evidence.never_allocated, Some(true));
+        fs::copy("/qd-d-receipt.json", &receipt).unwrap();
+        runtime.verify_environment(&digest).await.unwrap();
+        let coordinator = CoordinatorFixture {
+            renewals: Cell::new(0),
+            revoke_after: None,
+        };
+        let evidence = run_attempt(
+            &runtime,
+            &coordinator,
+            &settings(),
+            &assignment,
+            "w8-lazy",
+            &AtomicBool::new(false),
+        )
+        .await;
+        assert_eq!(evidence.outcome, "Succeeded");
+        assert_eq!(evidence.stdout, "dependency-result: 2.5\n");
+        assert!(
+            evidence.source_disposed
+                && evidence.sandbox_removed
+                && !evidence.requires_reconciliation
+        );
+        fs::remove_file(receipt).unwrap();
+        assert!(!runtime.has_environment(&digest));
+        fs::remove_dir(receipt_directory).unwrap();
+        fs::remove_dir(directory).unwrap();
+        println!("M05_W8_LAZY_RECEIPT_OK");
+    }
+    /// Measure real native adapter throughput for fixed warm fixture workloads.
+    /// No speed target: Docker Desktop and dedicated Linux differ substantially.
+    #[tokio::test]
+    #[ignore = "requires trusted host and prepared fixture environment"]
+    async fn benchmarks_worker_native_fixture() {
+        let (mut environment, directory, transport) = setup().await;
+        bind_environment(&mut environment, false);
+        let runtime = runtime(&environment, transport);
+        runtime.ready().await.unwrap();
+        let settings = settings();
+        let shutdown = AtomicBool::new(false);
+        let check = |e: crate::worker::contracts::Evidence| {
+            assert_eq!(e.outcome, "Succeeded");
+            assert_eq!(e.stdout, "dependency-result: 2.5\n");
+            assert!(e.sandbox_removed && e.source_disposed && !e.requires_reconciliation);
+        };
+        let jobs = (0..4)
+            .map(|i| {
+                job(
+                    &Fixture::new(&environment, &format!("w8-benchmark-{i}"), FIXTURE_SCRIPT),
+                    &environment,
+                    &format!("researcher-{i}"),
+                )
+            })
+            .collect::<Vec<_>>();
+        let sequential = Instant::now();
+        for (i, assignment) in jobs[..2].iter().enumerate() {
+            let c = CoordinatorFixture {
+                renewals: Cell::new(0),
+                revoke_after: None,
+            };
+            check(
+                run_attempt(
+                    &runtime,
+                    &c,
+                    &settings,
+                    assignment,
+                    &format!("bench-seq-{i}"),
+                    &shutdown,
+                )
+                .await,
+            );
+        }
+        let sequential_ms = sequential.elapsed().as_millis();
+        let c = CoordinatorFixture {
+            renewals: Cell::new(0),
+            revoke_after: None,
+        };
+        let d = CoordinatorFixture {
+            renewals: Cell::new(0),
+            revoke_after: None,
+        };
+        let concurrent = Instant::now();
+        let (a, b) = tokio::join!(
+            run_attempt(&runtime, &c, &settings, &jobs[2], "bench-con-a", &shutdown),
+            run_attempt(&runtime, &d, &settings, &jobs[3], "bench-con-b", &shutdown)
+        );
+        check(a);
+        check(b);
+        let concurrent_ms = concurrent.elapsed().as_millis();
+        println!(
+            "M05_W8_BENCHMARK_METRICS sequential_jobs=2 sequential_ms={sequential_ms} concurrent_jobs=2 concurrent_ms={concurrent_ms}"
+        );
+        fs::remove_dir(directory).unwrap();
+        println!("M05_W8_NATIVE_BENCHMARK_OK");
+    }
     // Requires a dedicated clean host; intentionally refuses unknown old test resources.
     #[tokio::test]
     #[ignore = "requires clean dedicated host, no abandoned QuantDesk attempt resources"]
@@ -598,6 +744,7 @@ mod worker_acceptance {
         });
         let service = Worker::new(settings(), runtime, coordinator.clone(), journal).unwrap();
         let local = tokio::task::LocalSet::new();
+        let service_started = Instant::now();
         tokio::time::timeout(
             Duration::from_secs(240),
             local.run_until(service.run(shutdown)),
@@ -605,6 +752,10 @@ mod worker_acceptance {
         .await
         .unwrap()
         .unwrap();
+        println!(
+            "M05_W8_SERVICE_METRICS jobs=2 replayed_results=1 elapsed_ms={}",
+            service_started.elapsed().as_millis()
+        );
         let results = coordinator.results.borrow();
         assert_eq!(results.len(), 3);
         assert_eq!(results[0]["neverAllocated"], true);

@@ -35,7 +35,7 @@ impl Budget {
 #[derive(Debug)]
 pub struct Reservations {
     budget: Budget,
-    active: BTreeMap<Key, String>,
+    active: BTreeMap<Key, (String, String)>,
     uncertain: BTreeSet<Key>,
 }
 impl Reservations {
@@ -55,6 +55,9 @@ impl Reservations {
             .saturating_sub(self.active.len() as u32)
     }
     pub fn reserve(&mut self, key: &Key, researcher: &str) -> bool {
+        self.reserve_environment(key, researcher, "")
+    }
+    pub fn reserve_environment(&mut self, key: &Key, researcher: &str, environment: &str) -> bool {
         if self.free() == 0
             || self
                 .active
@@ -63,13 +66,14 @@ impl Reservations {
             || self
                 .active
                 .values()
-                .filter(|u| u.as_str() == researcher)
+                .filter(|(u, _)| u.as_str() == researcher)
                 .count()
                 >= self.budget.per_researcher as usize
         {
             return false;
         }
-        self.active.insert(key.clone(), researcher.into());
+        self.active
+            .insert(key.clone(), (researcher.into(), environment.into()));
         true
     }
     pub fn finish(&mut self, key: &Key, verified: bool) {
@@ -81,6 +85,12 @@ impl Reservations {
     }
     pub fn uncertain(&self) -> bool {
         !self.uncertain.is_empty()
+    }
+    pub fn environment_users(&self, digest: &str) -> usize {
+        self.active
+            .values()
+            .filter(|(_, env)| env == digest)
+            .count()
     }
     pub fn active(&self) -> usize {
         self.active.len()
@@ -110,7 +120,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(r.free(), 2);
-        assert!(r.reserve(&key("1"), "u"));
+        assert!(r.reserve_environment(&key("1"), "u", "env-a"));
+        assert_eq!(r.environment_users("env-a"), 1);
         assert!(!r.reserve(&key("2"), "u"));
         assert!(r.reserve(&key("2"), "v"));
         assert_eq!(r.free(), 0);
@@ -118,6 +129,7 @@ mod tests {
         r.finish(&key("1"), true);
         assert!(r.uncertain());
         assert_eq!(r.free(), 0);
+        assert_eq!(r.environment_users("env-a"), 1);
         r.finish(&key("2"), true);
         assert_eq!(r.free(), 1);
     }
