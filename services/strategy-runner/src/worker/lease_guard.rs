@@ -19,6 +19,8 @@ struct Shared {
     wake: Condvar,
     cancelled: AtomicBool,
     stopped: AtomicBool,
+    #[cfg(target_os = "linux")]
+    start: Mutex<Option<super::contracts::NativeProcessObservation>>,
 }
 
 /// Read-only native release authorization, incapable of renewing a lease.
@@ -29,6 +31,13 @@ pub(crate) struct LeasePermit {
 }
 #[cfg(target_os = "linux")]
 impl LeasePermit {
+    pub(crate) fn observe_start(&self, observation: super::contracts::NativeProcessObservation) {
+        if let Ok(mut slot) = self.shared.start.lock()
+            && slot.is_none()
+        {
+            *slot = Some(observation);
+        }
+    }
     pub(crate) fn acknowledgement_valid(&self, dispatched_deadline: Instant) -> bool {
         Instant::now() < dispatched_deadline && self.deadline().is_some()
     }
@@ -63,6 +72,8 @@ impl LeaseGuard {
             wake: Condvar::new(),
             cancelled: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            start: Mutex::new(None),
         });
         let timer = shared.clone();
         let handle = thread::Builder::new()
@@ -102,6 +113,10 @@ impl LeaseGuard {
         LeasePermit {
             shared: self.shared.clone(),
         }
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_observation(&self) -> Option<super::contracts::NativeProcessObservation> {
+        self.shared.start.lock().ok()?.clone()
     }
     pub fn cancellation(&self) -> &AtomicBool {
         &self.shared.cancelled

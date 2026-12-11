@@ -37,9 +37,8 @@ internal static class ResearchCoordinatorTransaction
         if (now < e.StateChangedAtUtc) throw new InvalidOperationException("Coordinator clock moved backwards.");
         // An already expired lease cannot be revived by a late renewal. If the
         // stage deadline came first, latch its stop reason before fencing.
-        var stage = a.CleanupDeadlineUtc ?? a.PreparationDeadlineUtc;
-        if (a.CleanupDeadlineUtc is null && a.AbsoluteDeadlineUtc < stage) stage = a.AbsoluteDeadlineUtc;
-        if (e.State == "PREPARING" && now >= stage && stage <= a.LeaseExpiresAtUtc &&
+        var stage = a.StageDeadline(e);
+        if (e.State is ("PREPARING" or "RUNNING") && now >= stage && stage <= a.LeaseExpiresAtUtc &&
             e.RequestClaimedStop("DEADLINE_EXCEEDED", now))
         {
             a.BeginStopping(now);

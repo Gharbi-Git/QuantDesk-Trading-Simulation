@@ -85,6 +85,55 @@ fn normal(e: &CapturedCase, exit: i32) {
 }
 #[tokio::test]
 #[ignore = "requires trusted native Docker and cgroup access"]
+async fn observes_pinned_python_launch_and_initial_exit() {
+    let (environment, directory, transport) = setup().await;
+    let fixture = Fixture::new(
+        &environment,
+        "observed-python",
+        "import time\nprint('observed')\ntime.sleep(3)\n",
+    );
+    let source = fixture.prepare(&transport, &environment).await;
+    let mut supervisor = fixture.supervisor(&environment, &source);
+    let cancellation = AtomicBool::new(false);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    supervisor
+        .run(
+            &transport,
+            0,
+            &cancellation,
+            deadline,
+            deadline + Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+    let result = supervisor.execution_result();
+    assert!(result.sandbox_removed && !result.requires_reconciliation);
+    assert_eq!(result.process_exit_code, Some(0));
+    let start = result
+        .process_start_observation
+        .expect("missing pinned released argv");
+    let exit = result
+        .process_exit_observation
+        .expect("missing verified initial exit");
+    assert_eq!(start.method, "PINNED_SCRIPT_ARGV");
+    assert_eq!(exit.method, "VERIFIED_INITIAL_EXIT");
+    assert_eq!(start.runtime_id, exit.runtime_id);
+    assert_eq!(start.pid, exit.pid);
+    assert!((start.unix_seconds, start.nanoseconds) <= (exit.unix_seconds, exit.nanoseconds));
+    assert_eq!(result.output.unwrap().stdout().text(), "observed\n");
+    dispose_verified_prepared_volume(
+        &transport,
+        source.plan(),
+        Instant::now() + Duration::from_secs(30),
+    )
+    .await
+    .unwrap();
+    drop(directory);
+    println!("M05_P9B_PINNED_PROCESS_OBSERVATION_OK");
+}
+
+#[tokio::test]
+#[ignore = "requires trusted native Docker and cgroup access"]
 async fn captures_functional_output() {
     let (environment, directory, transport) = setup().await;
     let e = run_case(

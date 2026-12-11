@@ -42,6 +42,7 @@ $Cases = @(
     @{ Group='E65D'; Test='runtime::docker_transport::source_input_acceptance::completes_immutable_source_to_native_execution'; Marker='M05_E54_SOURCE_TO_EXECUTION_ACCEPTANCE_OK' },
     @{ Group='E65D'; Test='runtime::cgroup_observer::native::provisioning_tests::terminates_owned_native_process_tree'; Marker='M05_E63A_NATIVE_TREE_TERMINATION_OK' },
     @{ Group='E75A'; Test=$OutputTests + 'captures_functional_output'; Marker='M05_E75A_FUNCTIONAL_OUTPUT_OK' },
+    @{ Group='E75A'; Test=$OutputTests + 'observes_pinned_python_launch_and_initial_exit'; Marker='M05_P9B_PINNED_PROCESS_OBSERVATION_OK' },
     @{ Group='E75B'; Test=$OutputTests + 'enforces_combined_output_budget'; Marker='M05_E75B_OUTPUT_BUDGET_OK' },
     @{ Group='E75B'; Test=$OutputTests + 'preserves_output_on_stops_and_collection_failure'; Marker='M05_E75B_STOP_OUTPUT_OK' },
     @{ Group='E75B'; Test=$OutputTests + 'concurrent_output_is_attempt_scoped'; Marker='M05_E75B_CONCURRENT_OUTPUT_OK' }

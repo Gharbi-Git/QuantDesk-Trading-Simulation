@@ -210,6 +210,35 @@ impl CleanupObservation {
     }
 }
 
+/// Host-observed proof of the original pinned process, never a researcher message.
+/// Times describe observations, not the unobservable exact execve/exit instant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeProcessObservation {
+    pub version: u32,
+    pub method: String,
+    pub runtime_id: String,
+    pub pid: u32,
+    pub unix_seconds: u64,
+    pub nanoseconds: u32,
+}
+impl NativeProcessObservation {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn now(method: &str, runtime_id: &str, pid: u32) -> Option<Self> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(Self {
+            version: 1,
+            method: method.into(),
+            runtime_id: runtime_id.into(),
+            pid,
+            unix_seconds: at.as_secs(),
+            nanoseconds: at.subsec_nanos(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Evidence {
@@ -241,6 +270,10 @@ pub struct Evidence {
     pub runtime_image_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_observation: Option<CleanupObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_start_observation: Option<NativeProcessObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_exit_observation: Option<NativeProcessObservation>,
 }
 impl Evidence {
     /// Call only on the trusted path that did not allocate any native resources.
@@ -291,6 +324,8 @@ impl Evidence {
             capture_issue: None,
             runtime_image_id: None,
             cleanup_observation: None,
+            process_start_observation: None,
+            process_exit_observation: None,
         }
     }
 }

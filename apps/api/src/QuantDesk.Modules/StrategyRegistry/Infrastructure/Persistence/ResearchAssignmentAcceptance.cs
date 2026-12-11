@@ -10,14 +10,15 @@ using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
-// Guarded transport acceptance, not production dispatch. The claim transaction
-// records STOPPING/POLICY_REVOKED before disclosing any archive; a worker can
-// exercise its actual assignment/journal/stop path but cannot get a run lease.
+// Guarded local transport acceptance, not production dispatch. The original
+// stop-only path remains the default; the observed-run pilot is separately
+// scoped to an explicit test worker, project and environment.
 public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceArchiveReader archives,
     TimeProvider clock, ResearchAssignmentAcceptanceOptions options,
     IReadOnlyList<ApprovedExecutionEnvironment> environments) : IResearchAssignmentAcceptance
 {
     private static readonly string[] Capabilities = ["cancellation", "process-output", "python-entrypoint"];
+    private static readonly string[] ObservedCapabilities = ["cancellation", "observed-process-v1", "process-output", "python-entrypoint"];
     private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     private static readonly string AbsentClaimHash = Hash("qd-assignment-acceptance-v1:abandoned-before-claim");
     private static bool ClaimId(string id)
@@ -27,8 +28,13 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         return parts.Length == 4 && parts[2] == "claim" && new[] { parts[0], parts[1], parts[3] }
             .All(p => p.Length > 0 && p.All(char.IsAsciiDigit));
     }
-    private string ClaimHash(int slots) => Hash(JsonSerializer.Serialize(new { protocol = "qd-assignment-acceptance-v1", options.ProjectId, options.EnvironmentDigest, slots, caps = Capabilities }, ExecutionWire.Json));
-    private bool PilotReceipt(ResearchWorkerClaimReceipt receipt) => ClaimId(receipt.RequestId) && Enumerable.Range(1,32).Any(slots => receipt.IntentHash == ClaimHash(slots));
+    private string ClaimHash(int slots) => ClaimHash(options, slots);
+    private static string ClaimHash(ResearchAssignmentAcceptanceOptions config, int slots) => config.EnableObservedRuns
+        ? Hash(JsonSerializer.Serialize(new { protocol = "qd-observed-run-acceptance-v1", config.ProjectId, config.EnvironmentDigest, config.RuntimeImageId, slots, caps = ObservedCapabilities }, ExecutionWire.Json))
+        : Hash(JsonSerializer.Serialize(new { protocol = "qd-assignment-acceptance-v1", config.ProjectId, config.EnvironmentDigest, slots, caps = Capabilities }, ExecutionWire.Json));
+    private bool PilotReceipt(ResearchWorkerClaimReceipt receipt) => MatchesReceipt(options,receipt);
+    internal static bool MatchesReceipt(ResearchAssignmentAcceptanceOptions config, ResearchWorkerClaimReceipt receipt) =>
+        config.Valid && config.WorkerId == receipt.WorkerId && ClaimId(receipt.RequestId) && Enumerable.Range(1,32).Any(slots => receipt.IntentHash == ClaimHash(config,slots));
     private static ExecutionReply Reject(int status) => new(status, new { accepted = false });
     private static ExecutionReply Ok(object body) => new(200, body);
 
@@ -90,8 +96,10 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             // Compute remaining validity AFTER the commit. Never replay a full TTL.
             var remaining = (long)Math.Floor((lease.ExpiresAtUtc - ResearchCoordinatorTransaction.Now(clock)).TotalMilliseconds);
             if (remaining <= 0 || remaining > 120000) return Reject(409);
-            return Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, directive = "STOP_ONLY",
-                stopDirective = new { reason = lease.StopReason, requestedAt = ExecutionWire.Utc(lease.StopRequestedAtUtc), stateRevision = lease.StateRevision } });
+            return lease.StopReason is { } reason
+                ? Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, directive = "STOP_ONLY",
+                    stopDirective = new { reason, requestedAt = ExecutionWire.Utc(lease.StopRequestedAtUtc!.Value), stateRevision = lease.StateRevision } })
+                : Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, directive = "RUN_ALLOWED" });
         }
         return response;
     }
@@ -141,7 +149,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
     {
         var slots = r.Payload.GetProperty("freeSlots").GetInt32();
         var caps = r.Payload.GetProperty("capabilities").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).ToArray();
-        if (!ClaimId(r.RequestId) || !caps.SequenceEqual(Capabilities)) return Reject(400);
+        if (!ClaimId(r.RequestId) || !caps.SequenceEqual(options.EnableObservedRuns ? ObservedCapabilities : Capabilities)) return Reject(400);
         if (await OtherReceiptAsync(r.WorkerId, r.RequestId, ct)) return Reject(409);
         var hash = ClaimHash(slots);
         var old = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct);
@@ -151,13 +159,14 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             if (old.AttemptId is not { } oldId) return Ok(new { requestId = r.RequestId, job = (ResearchWorkerAssignment?)null });
             var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == oldId, ct);
             var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);
-            if (e.ProjectId != options.ProjectId || !PilotReceipt(old)) return Reject(409);
+            if (e.ProjectId != options.ProjectId || !PilotReceipt(old) || (options.EnableObservedRuns &&
+                await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.AttemptId == a.Id && x.Directive == "RUN_ALLOWED",ct))) return Reject(409);
             ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
-            if (!CanStop(e, a, now)) return Reject(409);
+            if (!CanExchange(e, a, now)) return Reject(409);
             var replay = await BuildAssignmentAsync(e, a, ct);
             var afterRead = ResearchCoordinatorTransaction.Now(clock);
             ResearchCoordinatorTransaction.Advance(db, e, a, afterRead, true);
-            return replay is null || !CanStop(e, a, afterRead) ? Reject(409) : Ok(new { requestId = r.RequestId, job = replay });
+            return replay is null || !CanExchange(e, a, afterRead) ? Reject(409) : Ok(new { requestId = r.RequestId, job = replay });
         }
         ResearchWorkerAssignment? job = null;
         // Pilot is always one attempt per worker, independent of advertised slots.
@@ -175,8 +184,11 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                 var afterRead = ResearchCoordinatorTransaction.Now(clock);
                 if (afterRead >= a.LeaseExpiresAtUtc || afterRead >= e.QueueDeadlineUtc) { job = null; break; }
                 e.MarkClaimed(now); ResearchCoordinatorTransaction.StateEvent(db, e);
-                if (!e.RequestClaimedStop("POLICY_REVOKED", now)) throw new InvalidOperationException("Assignment acceptance must be stop-only.");
-                a.BeginStopping(now); ResearchCoordinatorTransaction.StateEvent(db, e);
+                if (!options.EnableObservedRuns)
+                {
+                    if (!e.RequestClaimedStop("POLICY_REVOKED", now)) throw new InvalidOperationException("Assignment acceptance must be stop-only.");
+                    a.BeginStopping(now); ResearchCoordinatorTransaction.StateEvent(db, e);
+                }
                 db.ResearchExecutionAttempts.Add(a);
                 break;
             }
@@ -212,11 +224,11 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         return Ok(new { requestId = r.RequestId, workerId = r.WorkerId, claimId, resolved });
     }
 
-    private bool CanStop(ResearchExecution e, ResearchExecutionAttempt a, DateTime now) =>
-        e.ProjectId == options.ProjectId && e.State == "STOPPING" && e.StopReason == "POLICY_REVOKED" &&
-        e.StopRequestedAtUtc.HasValue && !a.Quarantined && a.ReleasedAtUtc is null && a.FenceGeneration == 1 && now < a.LeaseExpiresAtUtc;
+    private bool CanExchange(ResearchExecution e, ResearchExecutionAttempt a, DateTime now) =>
+        e.ProjectId == options.ProjectId && !a.Quarantined && a.ReleasedAtUtc is null && a.FenceGeneration == 1 && now < a.LeaseExpiresAtUtc &&
+        (options.EnableObservedRuns ? e.State is ("PREPARING" or "RUNNING" or "STOPPING") : e.State == "STOPPING" && e.StopReason == "POLICY_REVOKED");
 
-    private sealed record PendingLease(DateTime ExpiresAtUtc, string StopReason, DateTime StopRequestedAtUtc, long StateRevision);
+    private sealed record PendingLease(DateTime ExpiresAtUtc, string? StopReason, DateTime? StopRequestedAtUtc, long StateRevision);
 
     private async Task<ExecutionReply> AttemptExchangeAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
     {
@@ -226,27 +238,43 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         if (a is null) return Reject(409);
         var e = await db.ResearchExecutions.SingleAsync(x => x.Id == execution, ct);
         var claim = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.AttemptId == a.Id, ct);
-        if (e.ProjectId != options.ProjectId || claim is null || !PilotReceipt(claim) ||
-            r.RequestId != claim.RequestId + (r.Operation == "progress" ? "-preparing" : "-lease-0")) return Reject(409);
+        if (e.ProjectId != options.ProjectId || claim is null || !PilotReceipt(claim)) return Reject(409);
+        if (r.Operation == "progress")
+        {
+            if (r.RequestId != claim.RequestId + "-preparing" || r.Payload.GetProperty("phase").GetString() != "Preparing") return Reject(409);
+        }
+        else
+        {
+            var prefix = claim.RequestId + "-lease-";
+            if (!r.RequestId.StartsWith(prefix,StringComparison.Ordinal) || !long.TryParse(r.RequestId.AsSpan(prefix.Length),out var sequence) ||
+                sequence < 0 || sequence > 2000 || r.RequestId != prefix + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
+                (!options.EnableObservedRuns && sequence != 0)) return Reject(409);
+        }
         ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
-        if (!CanStop(e, a, now) ||
+        if (!CanExchange(e, a, now) ||
             await db.ResearchWorkerClaimReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct) ||
             await db.ResearchWorkerDeliveries.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct)) return Reject(409);
         var old = await db.ResearchWorkerRenewalReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct);
         // Progress is a read-only readiness echo: no state change, no permission to launch.
         if (r.Operation == "progress") return old is not null ? Reject(409) : Ok(new { requestId = r.RequestId, key, accepted = true });
+        var directive = e.StopReason is null ? "RUN_ALLOWED" : "STOP_ONLY";
         DateTime cap;
         if (old is not null)
         {
-            if (old.AttemptId != a.Id || old.FenceGeneration != key.FenceGeneration || old.Directive != "STOP_ONLY") return Reject(409);
+            if (old.AttemptId != a.Id || old.FenceGeneration != key.FenceGeneration || old.Directive != directive) return Reject(409);
             cap = old.LeaseExpiresAtUtc < a.LeaseExpiresAtUtc ? old.LeaseExpiresAtUtc : a.LeaseExpiresAtUtc;
         }
         else
         {
-            if (!a.Renew(now)) return Reject(409);
+            if (options.EnableObservedRuns)
+            {
+                var expectedSequence = await db.ResearchWorkerRenewalReceipts.CountAsync(x => x.AttemptId == a.Id,ct);
+                if (r.RequestId != claim.RequestId + "-lease-" + expectedSequence.ToString(System.Globalization.CultureInfo.InvariantCulture)) return Reject(409);
+            }
+            if (!a.Renew(now,a.StageDeadline(e))) return Reject(409);
             cap = a.LeaseExpiresAtUtc;
-            db.ResearchWorkerRenewalReceipts.Add(ResearchWorkerRenewalReceipt.Record(a, r.RequestId, "STOP_ONLY"));
+            db.ResearchWorkerRenewalReceipts.Add(ResearchWorkerRenewalReceipt.Record(a, r.RequestId, directive));
         }
-        return cap <= now ? Reject(409) : Ok(new PendingLease(cap, e.StopReason!, e.StopRequestedAtUtc!.Value, e.StateRevision));
+        return cap <= now ? Reject(409) : Ok(new PendingLease(cap, e.StopReason, e.StopRequestedAtUtc, e.StateRevision));
     }
 }

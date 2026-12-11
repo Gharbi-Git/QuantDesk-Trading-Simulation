@@ -8,10 +8,9 @@ using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
-// Authenticated private candidates. Only verified never-allocated results may
-// settle; launched or uncertain workloads remain quarantined until process
-// evidence and recovery authority are implemented.
-public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProvider clock) : IResearchWorkerDeliveryIntake
+// Authenticated private candidates. Verified never-allocated results and
+// scoped local observed runs may settle. Uncertain workloads retain capacity.
+public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProvider clock, ResearchAssignmentAcceptanceOptions? options = null) : IResearchWorkerDeliveryIntake
 {
     private static ExecutionReply Reject(int status) => new(status, new { accepted = false });
     private static ExecutionReply Receipt(WorkerDeliveryRequest r, bool ack)
@@ -30,7 +29,7 @@ public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProv
         WorkerDeliveryRequest r;
         try { r = WorkerPrivateProtocol.Parse(envelope); }
         catch (JsonException) { return Reject(400); }
-        if (r.WorkerId != request.WorkerId || r.Operation is not ("outputReport" or "result" or "reconciliationRequired" or "stopAck") || r.Key is not { } key ||
+        if (r.WorkerId != request.WorkerId || r.Operation is not ("outputReport" or "result" or "reconciliationRequired" or "stopAck" or "progress") || r.Key is not { } key ||
             !Guid.TryParseExact(key.AttemptId,"D",out var attemptId) || !Guid.TryParseExact(key.ExecutionId,"D",out var executionId) ||
             key.AttemptId != attemptId.ToString("D") || key.ExecutionId != executionId.ToString("D")) return Reject(400);
         var payload = Encoding.UTF8.GetBytes(request.Payload.GetRawText());
@@ -55,7 +54,7 @@ public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProv
             await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId,ct)) return Reject(409);
         if (a.Quarantined || a.ReleasedAtUtc is not null || a.FenceGeneration != key.FenceGeneration) return Reject(409);
         var e = await db.ResearchExecutions.SingleAsync(x => x.Id == executionId,ct);
-        if (e.IsTerminal || e.State is not ("PREPARING" or "STOPPING")) return Reject(409);
+        if (e.IsTerminal || e.State is not ("PREPARING" or "RUNNING" or "STOPPING")) return Reject(409);
         var now = ResearchCoordinatorTransaction.Now(clock);
         ResearchCoordinatorTransaction.Advance(db,e,a,now,true);
         if (a.Quarantined)
@@ -74,7 +73,11 @@ public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProv
         }
         var ack = r.Operation != "result";
         string? qecReports = null;
-        if (r.Operation == "stopAck")
+        if (r.Operation == "progress")
+        {
+            if (r.Payload.GetProperty("phase").GetString() != "Running" || !await ResearchObservedRunSettlement.AcceptStartAsync(db,e,a,r,options,now,ct)) return Reject(409);
+        }
+        else if (r.Operation == "stopAck")
         {
             if (e.State != "STOPPING" || e.StopReason is null || r.Payload.GetProperty("directiveStateRevision").GetInt64() != e.StateRevision ||
                 await db.ResearchWorkerDeliveries.AnyAsync(x => x.AttemptId == attemptId && x.Operation == "stopAck",ct)) return Reject(409);
@@ -103,10 +106,13 @@ public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProv
                     (report.GetProperty("type").GetString() == "STDOUT" ? outText : errText).Append(text);
                 }
                 if (evidence.GateReleased ? outText.ToString() != evidence.Stdout || errText.ToString() != evidence.Stderr : chunks.Count != 0) return Reject(409);
-                if (chunks.Count == 0) qecReports = ResearchNeverAllocatedSettlement.TrySettle(db,e,a,evidence,hash,now);
+                if (chunks.Count == 0 && !await db.ResearchWorkerDeliveries.AnyAsync(x => x.AttemptId == attemptId && x.Operation == "progress",ct))
+                    qecReports = ResearchNeverAllocatedSettlement.TrySettle(db,e,a,evidence,hash,now);
+                if (qecReports is null && evidence.ProcessStartObservation is not null)
+                    qecReports = await ResearchObservedRunSettlement.TrySettleAsync(db,e,a,evidence,hash,options,now,ct);
                 ack = qecReports is not null;
             }
-            // Preserve and fence every terminal candidate not proved never allocated.
+            // Preserve and fence every terminal candidate lacking sufficient proof.
             if (qecReports is null) { a.Fence(now); e.MarkReconciling(now); ResearchCoordinatorTransaction.StateEvent(db,e); }
         }
         db.ResearchWorkerDeliveries.Add(ResearchWorkerDelivery.Record(r.WorkerId,r.RequestId,attemptId,key.FenceGeneration,r.Operation,hash,payload,now,r.Output?.Sequence,r.Output?.Bytes ?? 0,ack,qecReports));

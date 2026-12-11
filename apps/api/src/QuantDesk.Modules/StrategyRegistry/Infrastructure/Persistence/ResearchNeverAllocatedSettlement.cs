@@ -66,12 +66,8 @@ internal static class ResearchNeverAllocatedSettlement
         e.BeginVerifiedFinalization(now);
         ResearchCoordinatorTransaction.StateEvent(db,e);
         e.SettleVerifiedNeverAllocated(now,state,resultId,resultJson);
-        var terminalSequence = e.LatestEventSequence - 2;
-        object statePayload = e.StopReason is null ? new { state = e.State, stateRevision = e.StateRevision } :
-            new { state = e.State, stateRevision = e.StateRevision, stopReason = e.StopReason };
-        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,terminalSequence,now,"STATE_CHANGED",JsonSerializer.Serialize(statePayload,ExecutionWire.Json)));
-        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,terminalSequence+1,now,"RESULT_AVAILABLE",JsonSerializer.Serialize(new { resultId },ExecutionWire.Json)));
-        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,terminalSequence+2,now,"EXECUTION_COMPLETED",JsonSerializer.Serialize(new { state, stateRevision = e.StateRevision, resultId, completedAt = ExecutionWire.Utc(now) },ExecutionWire.Json)));
+        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence-1,now,"RESULT_AVAILABLE",JsonSerializer.Serialize(new { resultId },ExecutionWire.Json)));
+        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence,now,"EXECUTION_COMPLETED",JsonSerializer.Serialize(new { state, stateRevision = e.StateRevision, resultId, completedAt = ExecutionWire.Utc(now) },ExecutionWire.Json)));
         a.ReleaseNeverAllocated(now);
         return batch;
     }

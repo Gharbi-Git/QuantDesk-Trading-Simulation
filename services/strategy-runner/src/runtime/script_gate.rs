@@ -213,6 +213,17 @@ impl ScriptGateCommand {
         [self.executable(), "-B", "-u", self.absolute_entry_point()]
     }
 
+    /// Distinguishes the released script argv from the trusted waiting gate.
+    /// This is a document check, not process identity or release authority.
+    pub fn matches_released_command_line(&self, bytes: &[u8]) -> bool {
+        let mut expected = Vec::new();
+        for arg in self.released_argv() {
+            expected.extend_from_slice(arg.as_bytes());
+            expected.push(0);
+        }
+        bytes == expected.as_slice()
+    }
+
     /// Independently verifies an exact NUL-delimited
     /// Linux process command-line document.
     ///
@@ -250,6 +261,30 @@ impl ScriptGateCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_released_argv_from_gate_and_substituted_entry() {
+        let gate = ScriptGateCommand::from_relative_entry_point("nested/é.py").unwrap();
+        let encode = |args: &[&str]| {
+            let mut bytes = Vec::new();
+            for arg in args {
+                bytes.extend_from_slice(arg.as_bytes());
+                bytes.push(0);
+            }
+            bytes
+        };
+        assert!(gate.matches_released_command_line(&encode(&gate.released_argv())));
+        assert!(!gate.matches_released_command_line(&encode(&gate.argv())));
+        assert!(!gate.matches_released_command_line(&encode(&[
+            gate.executable(),
+            "-B",
+            "-u",
+            "/workspace/wrong.py"
+        ])));
+        let mut missing_nul = encode(&gate.released_argv());
+        missing_nul.pop();
+        assert!(!gate.matches_released_command_line(&missing_nul));
+    }
 
     use crate::runtime::sandbox_lifecycle::AttemptIdentity;
 

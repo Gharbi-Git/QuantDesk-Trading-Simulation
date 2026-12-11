@@ -97,4 +97,24 @@ public sealed class ResearchWorkerEvidenceTests
         Assert.True(new ResearchAssignmentAcceptanceOptions(true, job.Key.WorkerId, Guid.NewGuid(), job.EnvironmentDigest).Valid);
     }
 
+    [Fact]
+    public void ObservedProcessWireBindsPinnedIdentityAndChronology()
+    {
+        using var fixtures = Fixtures();
+        var evidence = WorkerNativeEvidence.Parse(fixtures.RootElement[0].GetProperty("evidence"));
+        var start = new WorkerProcessObservation(1,"PINNED_SCRIPT_ARGV",new string('a',64),321,1796947200,1);
+        var exit = start with { Method = "VERIFIED_INITIAL_EXIT", Nanoseconds = 2 };
+        var pair = evidence with { RuntimeImageId = "sha256:"+new string('b',64), ProcessStartObservation = start, ProcessExitObservation = exit };
+        Assert.Equal(start,WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(pair,ExecutionWire.Json)).ProcessStartObservation);
+        Assert.Equal(exit,WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(pair,ExecutionWire.Json)).ProcessExitObservation);
+        Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(pair with { ProcessExitObservation = exit with { Pid = 322 } },ExecutionWire.Json)));
+        Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(pair with { ProcessExitObservation = exit with { Nanoseconds = 0 } },ExecutionWire.Json)));
+        Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(pair with { ProcessStartObservation = null },ExecutionWire.Json)));
+        Assert.Equal(evidence.Record.Key,Parse("progress","running-1",new { key = evidence.Record.Key, phase = "Running", observation = start }).Key);
+        Assert.Throws<JsonException>(() => Parse("progress","running-1",new { key = evidence.Record.Key, phase = "Running" }));
+        Assert.Throws<JsonException>(() => Parse("progress","running-1",new { key = evidence.Record.Key, phase = "Running", observation = start with { Method = "DOCKER_STARTED_AT" } }));
+        Assert.False(new ResearchAssignmentAcceptanceOptions(true,"w",Guid.NewGuid(),pair.RuntimeImageId!,true).Valid);
+        Assert.True(new ResearchAssignmentAcceptanceOptions(true,"w",Guid.NewGuid(),pair.RuntimeImageId!,true,pair.RuntimeImageId).Valid);
+    }
+
 }

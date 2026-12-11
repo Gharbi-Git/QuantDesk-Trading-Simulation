@@ -55,10 +55,16 @@ public sealed class ResearchExecutionAttempt
         CleanupDeadlineUtc ??= now.AddSeconds(30);
         if (LeaseExpiresAtUtc > CleanupDeadlineUtc.Value) LeaseExpiresAtUtc = CleanupDeadlineUtc.Value;
     }
-    internal bool Renew(DateTime now)
+    internal DateTime StageDeadline(ResearchExecution e)
+    {
+        if (CleanupDeadlineUtc is { } cleanup) return cleanup;
+        var stage = e.State == "RUNNING" ? e.StateChangedAtUtc.AddSeconds(60) : PreparationDeadlineUtc;
+        return stage < AbsoluteDeadlineUtc ? stage : AbsoluteDeadlineUtc;
+    }
+    internal bool Renew(DateTime now, DateTime? stageDeadline = null)
     {
         if (Quarantined || ReleasedAtUtc is not null || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc || now >= LeaseExpiresAtUtc) return false;
-        var limit = CleanupDeadlineUtc ?? PreparationDeadlineUtc;
+        var limit = stageDeadline ?? CleanupDeadlineUtc ?? PreparationDeadlineUtc;
         if (CleanupDeadlineUtc is null && AbsoluteDeadlineUtc < limit) limit = AbsoluteDeadlineUtc;
         if (now >= limit) return false;
         var proposed = now.AddSeconds(15);
@@ -66,6 +72,7 @@ public sealed class ResearchExecutionAttempt
         return true;
     }
     // Called only in the same transaction as verified terminal publication.
+    internal void ReleaseObservedRun(DateTime now) => ReleaseNeverAllocated(now);
     internal void ReleaseNeverAllocated(DateTime now)
     {
         if (Quarantined || ReleasedAtUtc is not null || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc || now >= LeaseExpiresAtUtc)

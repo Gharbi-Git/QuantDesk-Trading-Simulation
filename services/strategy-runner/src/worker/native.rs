@@ -434,6 +434,8 @@ impl NativeRuntime {
                 capture_issue: out.and_then(|o| o.issue().map(|i| format!("{i:?}"))),
                 runtime_image_id: Some(local.runtime_image_id.into()),
                 cleanup_observation: None,
+                process_start_observation: local.process_start_observation.cloned(),
+                process_exit_observation: local.process_exit_observation.cloned(),
             }
         };
         if execution.can_dispose_source()

@@ -259,6 +259,7 @@ mod worker_acceptance {
             margin_ms: 500,
             poll_ms: 100,
             drain_ms: 120000,
+            observed_run_acceptance: false,
         }
     }
     fn job(f: &Fixture, environment: &AcceptanceEnvironment, user: &str) -> Job {

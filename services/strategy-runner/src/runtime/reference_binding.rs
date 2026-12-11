@@ -16,6 +16,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::worker::contracts::NativeProcessObservation;
 use rustix::fs::{Mode, OFlags, fstatfs, open, openat};
 
 use super::attempt_cgroup::{MAX_MEMBERSHIP_BYTES, parse_unified_membership};
@@ -172,9 +173,50 @@ pub struct RuntimeBinding {
     release_requested: bool,
     release_acknowledged: bool,
     verified_exit: Option<ReferenceExit>,
+    script_observed: Option<NativeProcessObservation>,
+    exit_observed: Option<NativeProcessObservation>,
 }
 
 impl RuntimeBinding {
+    pub fn script_observation(&self) -> Option<&NativeProcessObservation> {
+        self.script_observed.as_ref()
+    }
+    pub fn exit_observation(&self) -> Option<&NativeProcessObservation> {
+        self.exit_observed.as_ref()
+    }
+    fn observe_script(&mut self, process: &PinnedProcess, gate: &ScriptGateCommand) {
+        // Same pinned process directory opened before release. It cannot be
+        // redirected to a reused PID. Both membership reads must match.
+        if self.script_observed.is_some() || !self.release_requested {
+            return;
+        }
+        if process.membership().ok().as_ref() != Some(&self.process_path) {
+            return;
+        }
+        let Ok(argv) = process.read_file("cmdline", MAX_COMMAND_LINE_BYTES) else {
+            return;
+        };
+        if !gate.matches_released_command_line(&argv)
+            || process.membership().ok().as_ref() != Some(&self.process_path)
+        {
+            return;
+        }
+        self.script_observed = NativeProcessObservation::now(
+            "PINNED_SCRIPT_ARGV",
+            self.identity.runtime_id(),
+            self.pid,
+        );
+    }
+    fn record_verified_exit(&mut self, exit: ReferenceExit) {
+        self.verified_exit = Some(exit);
+        if self.script_observed.is_some() && self.release_acknowledged {
+            self.exit_observed = NativeProcessObservation::now(
+                "VERIFIED_INITIAL_EXIT",
+                self.identity.runtime_id(),
+                self.pid,
+            );
+        }
+    }
     pub fn output(&self) -> Option<&OutputEvidence> {
         self.output.as_ref()
     }
@@ -760,11 +802,15 @@ fn select_stop_reason(
 
 /// Observes a released execution and returns terminal evidence or a stop
 /// decision. Only read-only Docker inspection is raced against cancellation.
+#[allow(clippy::too_many_arguments)] // Each argument is an existing verified native authority; no implicit globals.
 async fn observe_released_execution(
     transport: &DockerTransport,
     creation: &ContainerCreationReceipt,
     image: &VerifiedImage,
-    binding: &RuntimeBinding,
+    binding: &mut RuntimeBinding,
+    process: &PinnedProcess,
+    gate: &ScriptGateCommand,
+    lease: Option<&crate::worker::lease_guard::LeasePermit>,
     watchdog: &NativeExecutionWatchdog,
     cancellation: &AtomicBool,
     deadline: Instant,
@@ -772,6 +818,10 @@ async fn observe_released_execution(
     let mut sampling_failed = false;
 
     loop {
+        binding.observe_script(process, gate);
+        if let (Some(lease), Some(observed)) = (lease, binding.script_observation()) {
+            lease.observe_start(observed.clone());
+        }
         let observation = tokio::select! {
             biased;
 
@@ -1126,6 +1176,8 @@ pub(super) async fn execute_bound_reference(
                     release_requested: false,
                     release_acknowledged: false,
                     verified_exit: None,
+                    script_observed: None,
+                    exit_observed: None,
                 };
             }
         }
@@ -1276,10 +1328,17 @@ pub(super) async fn execute_bound_reference(
                 .as_ref()
                 .expect("capture established before release")
                 .authorize_release();
-            let release = transport
-                .release_created_container(creation, cancellation, release_deadline)
-                .await
-                .map_err(|_| RuntimeBindingError::TransportFailed);
+            let release_call =
+                transport.release_created_container(creation, cancellation, release_deadline);
+            tokio::pin!(release_call);
+            let release = loop {
+                tokio::select! {
+                    result = &mut release_call => break result.map_err(|_| RuntimeBindingError::TransportFailed),
+                    _ = tokio::time::sleep(Duration::from_millis(2)) => {
+                        binding.observe_script(&process, &expected_gate);
+                    }
+                }
+            };
 
             match release.and_then(|output| verify_mutation_response(&output, creation)) {
                 Ok(())
@@ -1291,7 +1350,6 @@ pub(super) async fn execute_bound_reference(
                     // not that it completed within the grant. Contain through the
                     // existing owned termination path; never report normal success.
                     binding.release_acknowledged = true;
-                    drop(process);
                     let reason =
                         pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
                             .unwrap_or(StopReason::InfrastructureFailure);
@@ -1299,7 +1357,12 @@ pub(super) async fn execute_bound_reference(
                 }
                 Ok(()) => {
                     binding.release_acknowledged = true;
-                    drop(process);
+                    binding.observe_script(&process, &expected_gate);
+                    if let (Some(lease), Some(observed)) =
+                        (control.lease, binding.script_observation())
+                    {
+                        lease.observe_start(observed.clone());
+                    }
 
                     #[cfg(test)]
                     if super::owned_termination::TerminationFault::CrashAfterVerifiedRelease
@@ -1314,6 +1377,9 @@ pub(super) async fn execute_bound_reference(
                         creation,
                         &image,
                         binding,
+                        &process,
+                        &expected_gate,
+                        control.lease,
                         &watchdog,
                         cancellation,
                         deadline,
@@ -1373,7 +1439,7 @@ pub(super) async fn execute_bound_reference(
         .await?;
 
         let exit = report.exit.clone();
-        binding.verified_exit = Some(exit.clone());
+        binding.record_verified_exit(exit.clone());
         binding.termination_report = Some(report);
 
         // Verified exit evidence allows the existing owner to perform
@@ -1385,8 +1451,12 @@ pub(super) async fn execute_bound_reference(
         ReleasedOutcome::Terminal(observation) => {
             let exit = record_exit(lifecycle, creation, observation, Some(binding.started_at()))?;
 
-            binding.verified_exit = Some(exit.clone());
-            verify_released_exit(exit, false)
+            binding.record_verified_exit(exit.clone());
+            if binding.script_observation().is_some() {
+                Ok(exit)
+            } else {
+                verify_released_exit(exit, false)
+            }
         }
         ReleasedOutcome::Stop(_) => Err(RuntimeBindingError::InvalidLifecycle),
     }

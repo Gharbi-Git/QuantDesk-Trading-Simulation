@@ -29,6 +29,8 @@ pub struct Settings {
     pub margin_ms: u64,
     pub poll_ms: u64,
     pub drain_ms: u64,
+    #[serde(default)]
+    pub observed_run_acceptance: bool,
 }
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
@@ -219,6 +221,8 @@ pub async fn run_attempt(
     let policy_deadline = Instant::now() + Duration::from_secs(120);
     let (finished, mut completion) = oneshot::channel::<()>();
     let mut stop: Option<StopDirective> = None;
+    let mut start_acked = false;
+    let mut last_deadline = initial_deadline;
     let monitor = async {
         let mut deadline = initial_deadline;
         let mut seq = 1u64;
@@ -233,6 +237,27 @@ pub async fn run_attempt(
                 guard.lose();
                 break;
             }
+            if settings.observed_run_acceptance
+                && !start_acked
+                && let Some(observed) = guard.start_observation()
+            {
+                let reply = tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(deadline),
+                    ack(
+                        coordinator,
+                        "progress",
+                        &format!("{id}-running"),
+                        &job.key,
+                        json!({"key":job.key,"phase":"Running","observation":observed}),
+                    ),
+                )
+                .await;
+                if !matches!(reply, Ok(Ok(()))) {
+                    guard.lose();
+                    break;
+                }
+                start_acked = true;
+            }
             let request_id = format!("{id}-lease-{seq}");
             seq += 1;
             let reply = tokio::select! {_=&mut completion=>break,r=tokio::time::timeout_at(tokio::time::Instant::from_std(deadline),renew(coordinator,&job.key,&request_id,margin))=>r};
@@ -246,6 +271,7 @@ pub async fn run_attempt(
                         break;
                     }
                     deadline = next;
+                    last_deadline = next;
                     if let Some(d) = lease.stop_directive {
                         if let Some(old) = &stop {
                             if old != &d {
@@ -294,6 +320,35 @@ pub async fn run_attempt(
         result
     };
     let (mut result, ()) = tokio::join!(work, monitor);
+    // If a short (but observed) script completed between heartbeat ticks, commit
+    // its running observation before sending any result. Never invent a start.
+    if settings.observed_run_acceptance
+        && !start_acked
+        && !guard.lost()
+        && let Some(observed) = guard.start_observation()
+    {
+        let reply = tokio::time::timeout_at(
+            tokio::time::Instant::from_std(last_deadline),
+            ack(
+                coordinator,
+                "progress",
+                &format!("{id}-running"),
+                &job.key,
+                json!({"key":job.key,"phase":"Running","observation":observed}),
+            ),
+        )
+        .await;
+        if !matches!(reply, Ok(Ok(()))) {
+            guard.lose();
+        }
+    }
+    if settings.observed_run_acceptance
+        && result.gate_released
+        && (result.process_start_observation.is_none() || result.process_exit_observation.is_none())
+    {
+        result.requires_reconciliation = true;
+        result.outcome = "ReconciliationRequired".into();
+    }
     result.stop_directive = stop;
     if guard.lost() {
         result.outcome = "ReconciliationRequired".into();
@@ -533,7 +588,9 @@ impl Worker {
                         eprintln!("worker cache ready digest={digest}");wanted=None;continue;
                     }
                     sequence+=1;let id=format!("{session}-claim-{sequence}");
-                    let request=message("claim",&id,json!({"workerId":self.settings.worker_id,"freeSlots":reservations.free(),"capabilities":["python-entrypoint","process-output","cancellation"]}));
+                    let mut capabilities=vec!["python-entrypoint","process-output","cancellation"];
+                    if self.settings.observed_run_acceptance { capabilities.push("observed-process-v1"); }
+                    let request=message("claim",&id,json!({"workerId":self.settings.worker_id,"freeSlots":reservations.free(),"capabilities":capabilities}));
                     if self.journal.begin_claim(&request).is_err(){fault=true;continue;}
                     let mut response=self.coordinator.call(request.clone()).await.and_then(decode::<Claim>);
                     if response.is_err(){response=self.coordinator.call(request).await.and_then(decode::<Claim>);}

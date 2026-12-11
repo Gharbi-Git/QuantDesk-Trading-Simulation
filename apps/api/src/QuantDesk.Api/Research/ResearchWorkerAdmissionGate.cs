@@ -2,8 +2,8 @@ using QuantDesk.Modules.StrategyRegistry.Application.Execution;
 
 namespace QuantDesk.Api.Research;
 
-// Private transport: production remains not-ready. Explicit local assignment
-// acceptance can exercise the Rust job/STOP_ONLY handshake without launching Python.
+// Private transport: production remains not-ready. Explicit local acceptance
+// permits the stop-only handshake or separately opted-in observed execution.
 public static class ResearchWorkerAdmissionGate
 {
     public static IEndpointRouteBuilder MapResearchWorkerAdmissionGate(this IEndpointRouteBuilder app)
@@ -25,7 +25,8 @@ public static class ResearchWorkerAdmissionGate
             if (error is not null) return error;
             if (body is null || body.WorkerId != worker || !await registry.AuthenticateAsync(worker,token,ct)) return Results.Unauthorized();
             if (body.Operation == "health") return Results.Json(new { requestId = body.RequestId, workerId = body.WorkerId, ready = await acceptance.ReadyAsync(worker,token,ct) });
-            if (body.Operation is "outputReport" or "result" or "reconciliationRequired" or "stopAck")
+            if (body.Operation is "outputReport" or "result" or "reconciliationRequired" or "stopAck" ||
+                (body.Operation == "progress" && body.Payload.GetProperty("phase").GetString() == "Running"))
             {
                 var reply = await intake.ReceiveAsync(body,token,ct);
                 return Results.Json(reply.Body, ExecutionWire.Json, statusCode: reply.Status);

@@ -1,13 +1,15 @@
 namespace QuantDesk.Modules.StrategyRegistry.Application.Execution;
 
 /// <summary>
-/// Explicit local test-only assignment handshake. Never grants RUN_ALLOWED.
-/// Neither this switch nor a successful handshake enables production dispatch.
+/// Explicit local test-only assignment handshake. Observed execution is separately
+/// opt-in. Neither switch enables production dispatch.
 /// </summary>
-public sealed record ResearchAssignmentAcceptanceOptions(bool Enabled, string WorkerId, Guid ProjectId, string EnvironmentDigest)
+public sealed record ResearchAssignmentAcceptanceOptions(bool Enabled, string WorkerId, Guid ProjectId, string EnvironmentDigest,
+    bool EnableObservedRuns = false, string? RuntimeImageId = null)
 {
     public static ResearchAssignmentAcceptanceOptions Disabled { get; } = new(false, "", Guid.Empty, "");
-    public bool Valid => Enabled && ExecutionWire.Identifier(WorkerId) && ProjectId != Guid.Empty && ExecutionWire.Digest(EnvironmentDigest);
+    public bool Valid => Enabled && ExecutionWire.Identifier(WorkerId) && ProjectId != Guid.Empty && ExecutionWire.Digest(EnvironmentDigest) &&
+        (!EnableObservedRuns || ExecutionWire.Digest(RuntimeImageId));
 }
 
 public interface IResearchAssignmentAcceptance

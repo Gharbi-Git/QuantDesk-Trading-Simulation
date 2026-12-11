@@ -102,7 +102,7 @@ public sealed class ResearchExecutionEventConfiguration : IEntityTypeConfigurati
     {
         e.ToTable("research_execution_events", t =>
         {
-            t.HasCheckConstraint("ck_research_event_sequence", "sequence > 0 AND type IN ('STATE_CHANGED','RESULT_AVAILABLE','EXECUTION_COMPLETED')");
+            t.HasCheckConstraint("ck_research_event_sequence", "sequence > 0 AND type IN ('STATE_CHANGED','STDOUT','STDERR','OUTPUT_TRUNCATED','RESULT_AVAILABLE','EXECUTION_COMPLETED')");
         });
         e.HasKey(x => new { x.ExecutionId, x.Sequence }).HasName("pk_research_execution_events");
         e.Property(x => x.ExecutionId).HasColumnName("execution_id").ValueGeneratedNever();

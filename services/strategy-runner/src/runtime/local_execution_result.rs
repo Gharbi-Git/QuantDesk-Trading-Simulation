@@ -31,6 +31,8 @@ pub struct LocalExecutionResult<'a> {
     pub stop_reason: Option<StopReason>,
     pub gate_release_requested: bool,
     pub gate_release_acknowledged: bool,
+    pub process_start_observation: Option<&'a crate::worker::contracts::NativeProcessObservation>,
+    pub process_exit_observation: Option<&'a crate::worker::contracts::NativeProcessObservation>,
     /// Observed container process exit; may be the trusted gate if not released.
     pub process_exit_code: Option<i32>,
     pub oom_killed: Option<bool>,
@@ -143,6 +145,8 @@ impl<'a> LocalExecutionResult<'a> {
             stop_reason: lifecycle.stop_reason(),
             gate_release_requested,
             gate_release_acknowledged,
+            process_start_observation: binding.and_then(|b| b.script_observation()),
+            process_exit_observation: binding.and_then(|b| b.exit_observation()),
             process_exit_code: lifecycle.exit_code(),
             oom_killed,
             output,

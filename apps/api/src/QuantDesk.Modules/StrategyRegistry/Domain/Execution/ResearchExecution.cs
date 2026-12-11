@@ -54,9 +54,32 @@ public sealed class ResearchExecution
         Transition("PREPARING", now);
     }
 
+    internal void MarkObservedRunning(DateTime now)
+    {
+        if (State != "PREPARING" || StopReason is not null) throw new InvalidOperationException("Invalid running observation.");
+        Transition("RUNNING", now);
+    }
+
+    internal long AppendVerifiedOutputEvent()
+    {
+        if (State != "FINALIZING") throw new InvalidOperationException("Output publication requires finalization.");
+        return LatestEventSequence = checked(LatestEventSequence + 1);
+    }
+
+    internal void SettleObservedRun(DateTime now, string state, Guid resultId, string resultJson)
+    {
+        var expected = StopReason switch { "USER_CANCELLED" => "CANCELLED", "DEADLINE_EXCEEDED" => "TIMED_OUT", null => state, _ => "FAILED" };
+        if (State != "FINALIZING" || state != expected || (StopReason is null && state is not ("SUCCEEDED" or "FAILED")) || resultId == Guid.Empty || string.IsNullOrEmpty(resultJson))
+            throw new InvalidOperationException("Invalid observed execution outcome.");
+        Transition(state, now);
+        ResultId = resultId; ResultJson = resultJson; CompletedAtUtc = now;
+        // No terminal STATE_CHANGED event: QEC terminal is EXECUTION_COMPLETED.
+        LatestEventSequence = checked(LatestEventSequence + 1);
+    }
+
     internal bool RequestClaimedStop(string reason, DateTime now)
     {
-        if (State is not ("PREPARING" or "STOPPING" or "RECONCILING") || StopReason is not null || State == "RECONCILING") return false;
+        if (State is not ("PREPARING" or "RUNNING" or "STOPPING" or "RECONCILING") || StopReason is not null || State == "RECONCILING") return false;
         if (reason is not ("USER_CANCELLED" or "DEADLINE_EXCEEDED" or "POLICY_REVOKED" or "RESOURCE_LIMIT" or "INFRASTRUCTURE_FAILURE"))
             throw new ArgumentException("Unknown stop reason.");
         Transition("STOPPING", now);
@@ -68,13 +91,13 @@ public sealed class ResearchExecution
     internal void MarkReconciling(DateTime now)
     {
         if (State == "RECONCILING") return;
-        if (State is not ("PREPARING" or "STOPPING")) throw new InvalidOperationException("No claimed authority to reconcile.");
+        if (State is not ("PREPARING" or "RUNNING" or "STOPPING")) throw new InvalidOperationException("No claimed authority to reconcile.");
         Transition("RECONCILING", now);
     }
 
     internal void BeginVerifiedFinalization(DateTime now)
     {
-        if (State is not ("PREPARING" or "STOPPING")) throw new InvalidOperationException("Invalid finalization state.");
+        if (State is not ("PREPARING" or "RUNNING" or "STOPPING")) throw new InvalidOperationException("Invalid finalization state.");
         Transition("FINALIZING", now);
     }
 
@@ -85,8 +108,8 @@ public sealed class ResearchExecution
             throw new InvalidOperationException("Invalid no-allocation terminal outcome.");
         Transition(state, now);
         ResultId = resultId; ResultJson = resultJson; CompletedAtUtc = now;
-        // Claimed outcomes publish a terminal state event plus result and completion.
-        LatestEventSequence = checked(LatestEventSequence + 2);
+        // Terminal state is conveyed by EXECUTION_COMPLETED, not STATE_CHANGED.
+        LatestEventSequence = checked(LatestEventSequence + 1);
     }
 
     private void Transition(string next, DateTime now)
