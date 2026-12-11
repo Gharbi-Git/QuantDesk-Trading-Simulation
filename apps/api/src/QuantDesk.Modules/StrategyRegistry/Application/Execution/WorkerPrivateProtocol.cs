@@ -1,0 +1,156 @@
+using System.Text;
+using System.Security.Cryptography;
+using System.Globalization;
+using System.Text.Json;
+using static QuantDesk.Modules.StrategyRegistry.Application.Execution.WorkerPrivateProtocol;
+
+namespace QuantDesk.Modules.StrategyRegistry.Application.Execution;
+
+public sealed record WorkerAttemptKey(string ExecutionId, string AttemptId, string WorkerId, long FenceGeneration);
+public sealed record WorkerSourceRecord(WorkerAttemptKey Key, string ResearcherId, string RevisionId, string SourceDigest,
+    string EnvironmentDigest, string EntryId, string EntryPath);
+public sealed record WorkerOutputCandidate(string ReportId, long Sequence, string Channel, string Text, int Bytes);
+public sealed record WorkerDeliveryRequest(string Operation, string RequestId, string WorkerId, WorkerAttemptKey? Key,
+    WorkerSourceRecord? Record, WorkerOutputCandidate? Output, JsonElement Payload);
+
+// Private v1 adapter, not the public QEC schema. Only the actual Serde shapes
+// are accepted. No operation described here implies permission to execute.
+public static class WorkerPrivateProtocol
+{
+    public const int MaxMessage = 24 * 1024 * 1024;
+    public const int MaxRawOutput = 1024 * 1024;
+    public const long MaxSafeInteger = 9007199254740991;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    internal static void Require(bool ok) { if (!ok) throw new JsonException("Invalid private worker message."); }
+    internal static void Shape(JsonElement e, string required, string optional = "")
+    {
+        Require(e.ValueKind == JsonValueKind.Object);
+        var remaining = required.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var allowed = remaining.Concat(optional.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToHashSet(StringComparer.Ordinal);
+        foreach (var p in e.EnumerateObject()) { Require(allowed.Remove(p.Name)); remaining.Remove(p.Name); }
+        Require(remaining.Count == 0);
+    }
+    internal static JsonElement Get(JsonElement e, string name) => e.TryGetProperty(name, out var p) ? p : throw new JsonException("Missing property.");
+    internal static string Text(JsonElement e, int max)
+    {
+        Require(e.ValueKind == JsonValueKind.String);
+        string s;
+        try { s = e.GetString()!; }
+        catch (InvalidOperationException) { throw new JsonException("Invalid Unicode string."); }
+        Require(Bytes(s) <= max);
+        return s;
+    }
+    internal static int Bytes(string s)
+    {
+        try { return StrictUtf8.GetByteCount(s); }
+        catch (EncoderFallbackException) { throw new JsonException("Invalid Unicode scalar."); }
+    }
+    internal static string Id(JsonElement e) { var s = Text(e, 128); Require(ExecutionWire.Identifier(s)); return s; }
+    internal static string Digest(JsonElement e) { var s = Text(e, 71); Require(ExecutionWire.Digest(s)); return s; }
+    internal static long Number(JsonElement e, long min = 0, long max = MaxSafeInteger)
+    {
+        if (e.ValueKind != JsonValueKind.Number || !e.TryGetInt64(out var n) || n < min || n > max) throw new JsonException("Invalid integer.");
+        return n;
+    }
+    internal static bool Bool(JsonElement e) { Require(e.ValueKind is JsonValueKind.True or JsonValueKind.False); return e.GetBoolean(); }
+    internal static bool? OptionalBool(JsonElement e, string k) => !e.TryGetProperty(k, out var p) || p.ValueKind == JsonValueKind.Null ? null : Bool(p);
+    internal static long? OptionalNumber(JsonElement e, string k, long min = 0, long max = MaxSafeInteger) => !e.TryGetProperty(k, out var p) || p.ValueKind == JsonValueKind.Null ? null : Number(p, min, max);
+    internal static string? OptionalText(JsonElement e, string k, int max) => !e.TryGetProperty(k, out var p) || p.ValueKind == JsonValueKind.Null ? null : Text(p, max);
+    internal static WorkerAttemptKey Key(JsonElement e)
+    {
+        Shape(e, "executionId attemptId workerId fenceGeneration");
+        return new(Id(Get(e,"executionId")), Id(Get(e,"attemptId")), Id(Get(e,"workerId")), Number(Get(e,"fenceGeneration"), 1));
+    }
+    internal static WorkerSourceRecord Record(JsonElement e)
+    {
+        Shape(e, "key researcherId revisionId sourceDigest environmentDigest entryId entryPath");
+        var path = Text(Get(e,"entryPath"), 512); Require(path.Length > 0);
+        return new(Key(Get(e,"key")), Id(Get(e,"researcherId")), Id(Get(e,"revisionId")), Digest(Get(e,"sourceDigest")), Digest(Get(e,"environmentDigest")), Id(Get(e,"entryId")), path);
+    }
+    internal static bool IsStop(string? s) => s is "USER_CANCELLED" or "DEADLINE_EXCEEDED" or "RESOURCE_LIMIT" or "POLICY_REVOKED" or "INFRASTRUCTURE_FAILURE";
+    internal static void StopDirective(JsonElement e)
+    {
+        Shape(e, "reason requestedAt stateRevision");
+        Require(IsStop(Text(Get(e,"reason"),32)));
+        _ = QecObservationTime.Parse(Text(Get(e,"requestedAt"),40));
+        _ = Number(Get(e,"stateRevision"),1);
+    }
+    internal static WorkerOutputCandidate Output(JsonElement e, WorkerAttemptKey key, string requestId)
+    {
+        Shape(e, "contractVersion executionId attemptId fenceGeneration reportId reportSequence type payload");
+        Require(Text(Get(e,"contractVersion"),3) == "1.0" && Id(Get(e,"executionId")) == key.ExecutionId && Id(Get(e,"attemptId")) == key.AttemptId && Number(Get(e,"fenceGeneration"),1) == key.FenceGeneration);
+        var reportId = Id(Get(e,"reportId")); Require(reportId == requestId);
+        var seq = Number(Get(e,"reportSequence"),1,4096);
+        var keyBytes = JsonSerializer.SerializeToUtf8Bytes(key, ExecutionWire.Json);
+        var expected = $"w-{Convert.ToHexStringLower(SHA256.HashData(keyBytes))}-{seq.ToString(CultureInfo.InvariantCulture)}";
+        Require(reportId == expected);
+        var channel = Text(Get(e,"type"),6); Require(channel is "STDOUT" or "STDERR");
+        var p = Get(e,"payload"); Shape(p,"text"); var text = Text(Get(p,"text"),16384); Require(text.Length > 0);
+        return new(reportId, seq, channel, text, Bytes(text));
+    }
+    public static WorkerDeliveryRequest Parse(ReadOnlySpan<byte> bytes)
+    {
+        Require(bytes.Length <= MaxMessage);
+        using var doc = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 16 });
+        var root = doc.RootElement; Shape(root,"protocol operation requestId payload");
+        Require(Text(Get(root,"protocol"),32) == "qd-local-worker-v1");
+        var op = Text(Get(root,"operation"),32); var id = Id(Get(root,"requestId")); var p = Get(root,"payload");
+        Require(bytes.Length <= (op is "result" or "reconciliationRequired" or "recovered" ? MaxMessage : op == "outputReport" ? 128*1024 : 64*1024));
+        WorkerAttemptKey? key = null; WorkerSourceRecord? record = null; WorkerOutputCandidate? output = null; string worker;
+        switch (op)
+        {
+            case "health": Shape(p,"workerId"); worker = Id(Get(p,"workerId")); break;
+            case "claim":
+                Shape(p,"workerId freeSlots capabilities"); worker = Id(Get(p,"workerId")); _ = Number(Get(p,"freeSlots"),0,32);
+                var caps = Get(p,"capabilities"); Require(caps.ValueKind == JsonValueKind.Array && caps.GetArrayLength() <= 32);
+                var unique = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var c in caps.EnumerateArray()) Require(unique.Add(Id(c)));
+                break;
+            case "resolveClaim": Shape(p,"workerId claimId"); worker = Id(Get(p,"workerId")); _ = Id(Get(p,"claimId")); break;
+            case "renew": key = Key(p); worker = key.WorkerId; break;
+            case "recoverGrant": record = Record(p); key = record.Key; worker = key.WorkerId; break;
+            case "decline": Shape(p,"key reason"); key = Key(Get(p,"key")); worker = key.WorkerId;
+                Require(Text(Get(p,"reason"),32) is "WorkerDraining" or "InvalidAssignment" or "EnvironmentNotReady" or "CapacityUnavailable"); break;
+            case "progress": Shape(p,"key phase"); key = Key(Get(p,"key")); worker = key.WorkerId; Require(Text(Get(p,"phase"),32) == "Preparing"); break;
+            case "stopAck": Shape(p,"key directiveStateRevision"); key = Key(Get(p,"key")); worker = key.WorkerId; _ = Number(Get(p,"directiveStateRevision"),1); break;
+            case "outputReport": Shape(p,"key report"); key = Key(Get(p,"key")); worker = key.WorkerId; output = Output(Get(p,"report"),key,id); break;
+            case "result": case "reconciliationRequired": case "recovered":
+                var evidence = WorkerNativeEvidence.Parse(p); record = evidence.Record; key = record.Key; worker = key.WorkerId;
+                Require(op != "result" || !evidence.RequiresReconciliation);
+                Require(op != "reconciliationRequired" || evidence.RequiresReconciliation); break;
+            default: throw new JsonException("Unsupported worker operation.");
+        }
+        return new(op,id,worker,key,record,output,p.Clone());
+    }
+}
+
+public sealed record WorkerNativeEvidence(WorkerSourceRecord Record, string Outcome, string? StopReason,
+    string? ControlSignal, JsonElement? StopDirective, int? ProcessExitCode, bool? OomKilled, bool GateReleased,
+    bool? NeverAllocated, bool SandboxRemoved, bool SourceDisposed, bool RequiresReconciliation, string CaptureStatus,
+    string Stdout, string Stderr, long ObservedBytes, long CapturedBytes, long? CpuUsageUsec, long? MemoryLastBytes,
+    long StdoutObservedBytes, long StderrObservedBytes, long StdoutCapturedBytes, long StderrCapturedBytes,
+    string? CaptureIssue, string? RuntimeImageId)
+{
+    public static WorkerNativeEvidence Parse(JsonElement p)
+    {
+        Shape(p, "record outcome gateReleased sandboxRemoved sourceDisposed requiresReconciliation captureStatus stdout stderr observedBytes capturedBytes stdoutObservedBytes stderrObservedBytes stdoutCapturedBytes stderrCapturedBytes",
+            "stopReason controlSignal stopDirective processExitCode oomKilled neverAllocated cpuUsageUsec memoryLastBytes captureIssue runtimeImageId");
+        JsonElement? directive = null;
+        if (p.TryGetProperty("stopDirective", out var d) && d.ValueKind != JsonValueKind.Null) { WorkerPrivateProtocol.StopDirective(d); directive = d.Clone(); }
+        var exit = OptionalNumber(p,"processExitCode",int.MinValue,int.MaxValue);
+        var e = new WorkerNativeEvidence(WorkerPrivateProtocol.Record(Get(p,"record")), Text(Get(p,"outcome"),64), OptionalText(p,"stopReason",64), OptionalText(p,"controlSignal",64), directive,
+            exit.HasValue ? (int)exit.Value : null, OptionalBool(p,"oomKilled"), Bool(Get(p,"gateReleased")), OptionalBool(p,"neverAllocated"),
+            Bool(Get(p,"sandboxRemoved")), Bool(Get(p,"sourceDisposed")), Bool(Get(p,"requiresReconciliation")), Text(Get(p,"captureStatus"),32),
+            Text(Get(p,"stdout"),3*MaxRawOutput), Text(Get(p,"stderr"),3*MaxRawOutput), Number(Get(p,"observedBytes")), Number(Get(p,"capturedBytes"),0,MaxRawOutput),
+            OptionalNumber(p,"cpuUsageUsec"), OptionalNumber(p,"memoryLastBytes"), Number(Get(p,"stdoutObservedBytes")), Number(Get(p,"stderrObservedBytes")),
+            Number(Get(p,"stdoutCapturedBytes"),0,MaxRawOutput), Number(Get(p,"stderrCapturedBytes"),0,MaxRawOutput), OptionalText(p,"captureIssue",128), OptionalText(p,"runtimeImageId",128));
+        Require(e.Outcome.Length > 0 && e.CaptureStatus is ("Complete" or "Partial" or "Unavailable" or "NotApplicable"));
+        Require(e.StdoutCapturedBytes <= e.StdoutObservedBytes && e.StderrCapturedBytes <= e.StderrObservedBytes &&
+            e.StdoutCapturedBytes + e.StderrCapturedBytes == e.CapturedBytes && e.StdoutObservedBytes + e.StderrObservedBytes == e.ObservedBytes);
+        Require(Bytes(e.Stdout) <= 3*e.StdoutCapturedBytes && Bytes(e.Stderr) <= 3*e.StderrCapturedBytes &&
+            (e.StdoutCapturedBytes == 0 || e.Stdout.Length > 0) && (e.StderrCapturedBytes == 0 || e.Stderr.Length > 0));
+        if (e.RuntimeImageId is not null) Require(ExecutionWire.Digest(e.RuntimeImageId));
+        return e;
+    }
+}

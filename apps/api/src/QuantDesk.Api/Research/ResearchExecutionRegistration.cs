@@ -17,6 +17,7 @@ public static class ResearchExecutionRegistration
         services.AddSingleton<IReadOnlyList<ApprovedExecutionEnvironment>>(Array.AsReadOnly(environments));
         services.AddScoped<IResearchExecutionService, ResearchExecutionService>();
         services.AddScoped<IResearchWorkerRegistry, ResearchWorkerRegistry>();
+        services.AddScoped<IResearchWorkerDeliveryIntake, ResearchWorkerDeliveryIntake>();
         if (host.IsDevelopment() && configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance"))
             services.AddHostedService<ResearchQueueExpiryService>();
         return services;

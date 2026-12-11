@@ -1151,6 +1151,83 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerDelivery", b =>
+                {
+                    b.Property<bool>("Acknowledged")
+                        .HasColumnType("boolean")
+                        .HasColumnName("acknowledged");
+
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<long>("FenceGeneration")
+                        .HasColumnType("bigint")
+                        .HasColumnName("fence_generation");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("operation")
+                        .UseCollation("C");
+
+                    b.Property<int>("OutputBytes")
+                        .HasColumnType("integer")
+                        .HasColumnName("output_bytes");
+
+                    b.Property<long?>("OutputSequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("output_sequence");
+
+                    b.Property<byte[]>("Payload")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("payload");
+
+                    b.Property<string>("PayloadSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("payload_sha256")
+                        .UseCollation("C");
+
+                    b.Property<DateTime>("ReceivedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("received_at_utc");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("request_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("WorkerId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("worker_id")
+                        .UseCollation("C");
+
+                    b.HasKey("WorkerId", "RequestId").HasName("pk_research_worker_deliveries");
+
+                    b.HasIndex("AttemptId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_worker_delivery_terminal")
+                        .HasFilter("output_sequence IS NULL");
+
+                    b.HasIndex("AttemptId", "OutputSequence")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_worker_delivery_sequence")
+                        .HasFilter("output_sequence IS NOT NULL");
+
+                    b.ToTable("research_worker_deliveries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_worker_delivery", "fence_generation = 1 AND payload_sha256 ~ '^[0-9a-f]{64}$' AND octet_length(payload) BETWEEN 1 AND 25165824 AND ((operation = 'outputReport' AND output_sequence IS NOT NULL AND output_sequence BETWEEN 1 AND 4096 AND output_bytes BETWEEN 1 AND 16384 AND acknowledged) OR (operation IN ('result','reconciliationRequired') AND output_sequence IS NULL AND output_bytes = 0 AND acknowledged = (operation = 'reconciliationRequired')))");
+                        });
+                });
+
             modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionEvent", b =>
                 {
                     b.Property<Guid>("ExecutionId")
@@ -1415,6 +1492,23 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_research_renewal_attempt");
 
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerDelivery", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionAttempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_worker_delivery_attempt");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", null)
+                        .WithMany()
+                        .HasForeignKey("WorkerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_worker_delivery_worker");
                 });
 
             modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionEvent", b =>

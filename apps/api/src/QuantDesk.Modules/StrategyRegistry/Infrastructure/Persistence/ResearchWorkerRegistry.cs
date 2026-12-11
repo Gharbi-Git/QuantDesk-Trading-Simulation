@@ -8,6 +8,13 @@ namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 public sealed class ResearchWorkerRegistry(QuantDeskDbContext db) : IResearchWorkerRegistry
 {
+    public async Task<string?> FindWorkerIdAsync(string bearerToken, CancellationToken ct)
+    {
+        if (bearerToken is not { Length: >= 32 and <= 8192 } || !bearerToken.All(c => c is >= '!' and <= '~')) return null;
+        var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(bearerToken)));
+        return await db.ResearchExecutionWorkers.AsNoTracking().Where(w => w.Enabled && w.TokenSha256 == digest)
+            .Select(w => w.Id).SingleOrDefaultAsync(ct);
+    }
     public async Task<bool> AuthenticateAsync(string workerId, string bearerToken, CancellationToken ct)
     {
         if (!ExecutionWire.Identifier(workerId) || bearerToken is not { Length: >= 32 and <= 8192 } ||

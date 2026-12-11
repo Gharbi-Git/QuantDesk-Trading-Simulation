@@ -12,6 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../../../contracts/fixtures/worker-private/v1/terminal-mapping.json" Link="ResearchWorkerTerminalFixtures.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
