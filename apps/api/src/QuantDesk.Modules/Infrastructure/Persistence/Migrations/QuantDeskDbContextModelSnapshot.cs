@@ -895,7 +895,13 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("submitted_at_utc");
 
+                    b.Property<DateTime?>("StopRequestedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stop_requested_at_utc");
+
                     b.HasKey("Id").HasName("pk_research_executions");
+
+                    b.HasAlternateKey("Id", "OwnerUserId").HasName("ak_research_executions_id_owner");
 
                     b.HasIndex("OwnerUserId", "IdempotencyKeyHash")
                         .IsUnique()
@@ -925,11 +931,257 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.ToTable("research_executions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','CANCELLED','TIMED_OUT')");
-                            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3)");
+                            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','PREPARING','STOPPING','RECONCILING','CANCELLED','TIMED_OUT')");
+                            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('PREPARING','STOPPING','RECONCILING') AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND state_revision >= 2 AND latest_event_sequence = state_revision) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3)");
                             t.HasCheckConstraint("ck_research_execution_identity", "id <> '00000000-0000-0000-0000-000000000000'::uuid AND revision_number >= 1 AND idempotency_key_hash ~ '^[0-9a-f]{64}$' AND intent_hash ~ '^[0-9a-f]{64}$'");
-                            t.HasCheckConstraint("ck_research_execution_stop", "(state = 'QUEUED' AND stop_reason IS NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED') OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED')");
+                            t.HasCheckConstraint("ck_research_execution_stop", "(state IN ('QUEUED','PREPARING') AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state = 'RECONCILING' AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state IN ('STOPPING','RECONCILING') AND stop_reason IS NOT NULL AND stop_reason IN ('USER_CANCELLED','DEADLINE_EXCEEDED','POLICY_REVOKED','RESOURCE_LIMIT','INFRASTRUCTURE_FAILURE') AND stop_requested_at_utc IS NOT NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED' AND stop_requested_at_utc IS NOT NULL) OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED' AND stop_requested_at_utc IS NOT NULL)");
                             t.HasCheckConstraint("ck_research_execution_deadline", "queue_deadline_utc > submitted_at_utc AND state_changed_at_utc >= submitted_at_utc");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", b =>
+                {
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("HostId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("host_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("Id")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("id")
+                        .UseCollation("C");
+
+                    b.Property<int>("MaxSlots")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_slots");
+
+                    b.Property<string>("TokenSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("token_sha256")
+                        .UseCollation("C");
+
+                    b.HasKey("Id").HasName("pk_research_execution_workers");
+
+                    b.HasIndex("HostId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_worker_host");
+
+                    b.HasIndex("TokenSha256")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_worker_token");
+
+                    b.ToTable("research_execution_workers", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_worker_registration", "id ~ '^[A-Za-z0-9_.:-]{1,128}$' AND host_id ~ '^[A-Za-z0-9_.:-]{1,128}$' AND token_sha256 ~ '^[0-9a-f]{64}$' AND max_slots BETWEEN 1 AND 32");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionAttempt", b =>
+                {
+                    b.Property<DateTime>("AbsoluteDeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("absolute_deadline_utc");
+
+                    b.Property<DateTime>("ClaimedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("claimed_at_utc");
+
+                    b.Property<DateTime?>("CleanupDeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cleanup_deadline_utc");
+
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("execution_id");
+
+                    b.Property<long>("FenceGeneration")
+                        .HasColumnType("bigint")
+                        .HasColumnName("fence_generation");
+
+                    b.Property<DateTime?>("FencedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fenced_at_utc");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("LeaseExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_expires_at_utc");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<DateTime>("PreparationDeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("preparation_deadline_utc");
+
+                    b.Property<bool>("Quarantined")
+                        .HasColumnType("boolean")
+                        .HasColumnName("quarantined");
+
+                    b.Property<string>("WorkerId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("worker_id")
+                        .UseCollation("C");
+
+                    b.HasKey("Id").HasName("pk_research_execution_attempts");
+
+                    b.HasIndex("ExecutionId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_attempt_execution");
+
+                    b.HasIndex("OwnerUserId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_attempt_owner");
+
+                    b.HasIndex("WorkerId")
+                        .HasDatabaseName("ix_research_attempt_worker");
+
+                    b.HasIndex("ExecutionId", "OwnerUserId")
+                        .HasDatabaseName("ix_research_attempt_execution_owner");
+
+                    b.ToTable("research_execution_attempts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_attempt_deadline", "preparation_deadline_utc > claimed_at_utc AND absolute_deadline_utc >= preparation_deadline_utc AND lease_expires_at_utc > claimed_at_utc AND (cleanup_deadline_utc IS NULL OR cleanup_deadline_utc >= claimed_at_utc)");
+                            t.HasCheckConstraint("ck_research_attempt_fence", "(NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerClaimReceipt", b =>
+                {
+                    b.Property<Guid?>("AttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<string>("IntentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("intent_hash")
+                        .UseCollation("C");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at_utc");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("request_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("WorkerId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("worker_id")
+                        .UseCollation("C");
+
+                    b.HasKey("WorkerId", "RequestId").HasName("pk_research_worker_claim_receipts");
+
+                    b.HasIndex("AttemptId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_claim_attempt");
+
+                    b.ToTable("research_worker_claim_receipts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_claim_hash", "intent_hash ~ '^[0-9a-f]{64}$'");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerRenewalReceipt", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<string>("Directive")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("directive")
+                        .UseCollation("C");
+
+                    b.Property<long>("FenceGeneration")
+                        .HasColumnType("bigint")
+                        .HasColumnName("fence_generation");
+
+                    b.Property<DateTime>("LeaseExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_expires_at_utc");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("request_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("WorkerId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("worker_id")
+                        .UseCollation("C");
+
+                    b.HasKey("WorkerId", "RequestId").HasName("pk_research_worker_renewal_receipts");
+
+                    b.HasIndex("AttemptId")
+                        .HasDatabaseName("ix_research_renewal_attempt");
+
+                    b.ToTable("research_worker_renewal_receipts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_renewal_directive", "fence_generation = 1 AND directive IN ('RUN_ALLOWED','STOP_ONLY')");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionEvent", b =>
+                {
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("execution_id");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at_utc");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload_json");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("type")
+                        .UseCollation("C");
+
+                    b.HasKey("ExecutionId", "Sequence").HasName("pk_research_execution_events");
+
+                    b.ToTable("research_execution_events", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_event_sequence", "sequence > 0 AND type IN ('STATE_CHANGED','RESULT_AVAILABLE','EXECUTION_COMPLETED')");
                         });
                 });
 
@@ -1108,6 +1360,71 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_research_execution_archive");
+
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionAttempt", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecution", null)
+                        .WithMany()
+                        .HasForeignKey("ExecutionId", "OwnerUserId")
+                        .HasPrincipalKey("Id", "OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_attempt_execution");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", null)
+                        .WithMany()
+                        .HasForeignKey("WorkerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_attempt_worker");
+
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerClaimReceipt", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", null)
+                        .WithMany()
+                        .HasForeignKey("WorkerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_claim_worker");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionAttempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_research_claim_attempt");
+
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerRenewalReceipt", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", null)
+                        .WithMany()
+                        .HasForeignKey("WorkerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_renewal_worker");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionAttempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_renewal_attempt");
+
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionEvent", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecution", null)
+                        .WithMany()
+                        .HasForeignKey("ExecutionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_event_execution");
 
                 });
 

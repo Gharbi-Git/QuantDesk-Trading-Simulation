@@ -1,0 +1,194 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using QuantDesk.Modules.Administration.Domain.Entities;
+using QuantDesk.Modules.Infrastructure.Persistence;
+using QuantDesk.Modules.StrategyRegistry.Application.Execution;
+using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
+using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
+using QuantDesk.Modules.StrategyRegistry.Domain.ValueObjects;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
+using Xunit;
+
+namespace QuantDesk.IntegrationTests;
+
+[CollectionDefinition("Research execution coordinator database", DisableParallelization = true)]
+public sealed class ResearchExecutionCoordinatorDatabaseCollection { }
+
+[Collection("Research execution coordinator database")]
+public sealed class ResearchCoordinatorFoundationTests
+{
+    private sealed class TestClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Current { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Current;
+    }
+    private static async Task<QuantDeskDbContext> OpenAsync()
+    {
+        var db = M03PostgreSqlTestDatabase.CreateContext();
+        try { await M03PostgreSqlTestDatabase.VerifyDatabaseAsync(db); return db; }
+        catch { await db.DisposeAsync(); throw; }
+    }
+    private static JsonElement Body(ExecutionReply r) => JsonSerializer.SerializeToElement(r.Body, ExecutionWire.Json);
+    private static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
+
+    [Fact]
+    public async Task RegisteredWorkerHealthIsAuthenticatedAndNeverGrantsDispatch()
+    {
+        var worker = "health-" + Guid.NewGuid().ToString("N");
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using (var db = await OpenAsync())
+        {
+            db.ResearchExecutionWorkers.Add(ResearchExecutionWorker.Register(worker, worker, Hash(token), 1));
+            await db.SaveChangesAsync();
+        }
+        try
+        {
+            await using var fixture = await M03ResearchHttpFixture.CreateAsync();
+            using var client = fixture.CreateClient(null, null);
+            async Task<HttpResponseMessage> Send(string bearer, string workerId, string operation = "health")
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/internal/worker-adapter");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                request.Content = new StringContent(JsonSerializer.Serialize(new { protocol = "qd-local-worker-v1", operation, requestId = "health-1", payload = new { workerId } }), Encoding.UTF8, "application/json");
+                return await client.SendAsync(request);
+            }
+            using (var accepted = await Send(token, worker))
+            {
+                Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+                using var body = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+                Assert.False(body.RootElement.GetProperty("ready").GetBoolean());
+                Assert.Equal(worker, body.RootElement.GetProperty("workerId").GetString());
+                Assert.Equal("health-1", body.RootElement.GetProperty("requestId").GetString());
+            }
+            using (var invalid = await Send(new string('x', 64), worker)) Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
+            using (var foreign = await Send(token, worker + "-other")) Assert.Equal(HttpStatusCode.Unauthorized, foreign.StatusCode);
+            using (var claim = await Send(token, worker, "claim")) Assert.Equal(HttpStatusCode.ServiceUnavailable, claim.StatusCode);
+            await using (var db = await OpenAsync())
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE research_execution_workers SET enabled = false WHERE id = {worker}");
+            }
+            using (var revoked = await Send(token, worker)) Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        }
+        finally
+        {
+            await using var db = await OpenAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_workers WHERE id = {worker}");
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentClaimsLeaseReplayCancellationAndFencingRetainCapacity()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var clock = new TestClock(now);
+        var owner = Guid.NewGuid();
+        var tag = owner.ToString("N");
+        var worker = "coord-" + tag;
+        var digest = "sha256:" + Hash(tag);
+        Guid projectId, revisionId;
+        await using (var db = await OpenAsync())
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var user = new Utilisateur { Id = owner, KeycloakSubject = "p9b-" + tag, Username = "p9b_" + tag, Email = tag + "@example.invalid", CreatedAtUtc = now.UtcDateTime };
+            user.UpdateDisplayName("P9B Coordinator Test");
+            db.Utilisateurs.Add(user); await db.SaveChangesAsync();
+            var project = ResearchProject.Create(owner, "Coordinator test", ResearchProjectTemplate.Blank, now.UtcDateTime);
+            db.ResearchProjects.Add(project); await db.SaveChangesAsync();
+            var workspace = WorkspaceSnapshot.Create(new[] { WorkspaceNode.CreateFile("main", null, "main.py", "print(42)") });
+            var archive = new ZipSourceArchiveWriter().Create(project.Id, workspace, now.UtcDateTime);
+            db.SourceArchives.Add(archive); await db.SaveChangesAsync();
+            var revision = project.CreateNextRevision(null, archive, now.UtcDateTime);
+            db.WorkspaceRevisions.Add(revision);
+            db.ResearchExecutionWorkers.Add(ResearchExecutionWorker.Register(worker, worker, Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))), 2));
+            await db.SaveChangesAsync(); await tx.CommitAsync();
+            projectId = project.Id; revisionId = revision.Id;
+        }
+        ResearchExecutionService Service(QuantDeskDbContext db) => new(db, new ZipSourceArchiveReader(), clock,
+            new[] { new ApprovedExecutionEnvironment("python-default", "test-only", "fixture-1", digest, "3.12.0") });
+        async Task<ResearchCoordinatorStore.ClaimDisposition> Claim(string request, int slots = 2)
+        {
+            await using var db = await OpenAsync();
+            return await new ResearchCoordinatorStore(db, clock).ClaimForAcceptanceAsync(worker, request, slots, new[] { digest }, default);
+        }
+        async Task<ResearchCoordinatorStore.LeaseDisposition?> Renew(string request, Guid executionId, Guid attemptId, long fence = 1)
+        {
+            await using var db = await OpenAsync();
+            return await new ResearchCoordinatorStore(db, clock).RenewForAcceptanceAsync(worker, request, executionId, attemptId, fence, default);
+        }
+        try
+        {
+            var intent = new ExecutionIntent(projectId, revisionId, "main", null, null);
+            await using (var db = await OpenAsync())
+            {
+                Assert.Equal(202, (await Service(db).SubmitAsync(owner, intent, "first", default)).Status);
+            }
+            await using (var db = await OpenAsync())
+            {
+                Assert.Equal(202, (await Service(db).SubmitAsync(owner, intent, "second", default)).Status);
+            }
+            var claims = await Task.WhenAll(Claim("claim-a"), Claim("claim-b"));
+            var claimed = Assert.Single(claims, x => x.AttemptId.HasValue);
+            Assert.Single(claims, x => !x.AttemptId.HasValue);
+            var execution = claimed.ExecutionId!.Value; var attempt = claimed.AttemptId!.Value;
+            var winningRequest = claims[0].AttemptId.HasValue ? "claim-a" : "claim-b";
+            var replay = await Claim(winningRequest);
+            Assert.True(replay.Replay); Assert.Equal(attempt, replay.AttemptId!.Value);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Claim(winningRequest, 1));
+            clock.Current = now.AddSeconds(5);
+            var first = await Renew("renew-1", execution, attempt);
+            Assert.NotNull(first); Assert.Equal("RUN_ALLOWED", first!.Directive);
+            clock.Current = now.AddSeconds(6);
+            var renewalReplay = await Renew("renew-1", execution, attempt);
+            Assert.NotNull(renewalReplay); Assert.Equal(first!.ExpiresAtUtc, renewalReplay!.ExpiresAtUtc);
+            await using (var db = await OpenAsync())
+            {
+                var cancelled = Body(await Service(db).CancelAsync(owner, execution, default));
+                Assert.Equal("STOPPING", cancelled.GetProperty("state").GetString());
+                Assert.Equal("USER_CANCELLED", cancelled.GetProperty("stopReason").GetString());
+                Assert.Equal(409, (await Service(db).ResultAsync(owner, execution, default)).Status);
+            }
+            Assert.Null(await Renew("renew-1", execution, attempt)); // old run directive must not revive
+            var stopping = await Renew("renew-2", execution, attempt);
+            Assert.NotNull(stopping); Assert.Equal("STOP_ONLY", stopping!.Directive);
+            clock.Current = now.AddSeconds(25);
+            Assert.Null(await Renew("renew-late", execution, attempt));
+            Assert.Null(await Renew("renew-stale", execution, attempt, 1));
+            Assert.Null((await Claim("claim-after-fence")).AttemptId);
+            await using (var db = await OpenAsync())
+            {
+                var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == attempt);
+                Assert.True(a.Quarantined); Assert.Equal(2, a.FenceGeneration);
+                var status = Body(await Service(db).GetAsync(owner, execution, default));
+                Assert.Equal("RECONCILING", status.GetProperty("state").GetString());
+                Assert.Equal("USER_CANCELLED", status.GetProperty("stopReason").GetString());
+                Assert.Equal(409, (await Service(db).ResultAsync(owner, execution, default)).Status);
+                var page = Body(await Service(db).EventsAsync(owner, execution, 0, 100, default));
+                Assert.Equal(4, page.GetProperty("events").GetArrayLength());
+                Assert.Equal("RECONCILING", page.GetProperty("events")[3].GetProperty("payload").GetProperty("state").GetString());
+            }
+        }
+        finally
+        {
+            // Only the synthetic test data, in the explicitly guarded test DB.
+            await using var db = await OpenAsync();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_renewal_receipts WHERE worker_id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_claim_receipts WHERE worker_id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_attempts WHERE worker_id = {worker} AND owner_user_id = {owner}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_events WHERE execution_id IN (SELECT id FROM research_executions WHERE owner_user_id = {owner} AND project_id = {projectId})");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_executions WHERE owner_user_id = {owner} AND project_id = {projectId}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_workers WHERE id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE research_projects SET current_revision_id = NULL, current_revision_number = 0 WHERE id = {projectId} AND owner_user_id = {owner}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM workspace_revisions WHERE project_id = {projectId}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM source_archives WHERE project_id = {projectId}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_projects WHERE id = {projectId} AND owner_user_id = {owner}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM utilisateurs WHERE id = {owner}");
+            await tx.CommitAsync();
+        }
+    }
+}

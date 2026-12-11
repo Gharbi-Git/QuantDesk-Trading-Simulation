@@ -14,10 +14,9 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
 {
     // Single database-wide admission lock; all writes in this baseline share it.
     // Do not enable a second claiming writer without the same transactional invariant.
-    private const long LockId = 516054092006L;
-    private DateTime Now() => new(clock.GetUtcNow().UtcTicks / 10 * 10, DateTimeKind.Utc);
+    private DateTime Now() => ResearchCoordinatorTransaction.Now(clock);
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
-    private Task LockAsync(CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({LockId})", ct);
+    private Task LockAsync(CancellationToken ct) => ResearchCoordinatorTransaction.LockAsync(db, ct);
     private static ExecutionReply Missing() => ExecutionWire.Error(404, "RESOURCE_NOT_FOUND", "Execution or project not found.");
     private static ExecutionReply Ok(object body) => new(200, body);
     private IQueryable<ResearchExecution> Owned(Guid owner) => db.ResearchExecutions.Where(e => e.OwnerUserId == owner &&
@@ -32,7 +31,11 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         if (e.CompletedAtUtc is { } completed)
         {
             result["completedAt"] = ExecutionWire.Utc(completed); result["resultId"] = e.ResultId!.Value;
-            result["stopReason"] = e.StopReason!; result["stopRequestedAt"] = ExecutionWire.Utc(completed);
+
+        }
+        if (e.StopReason is { } reason && e.StopRequestedAtUtc is { } requested)
+        {
+            result["stopReason"] = reason; result["stopRequestedAt"] = ExecutionWire.Utc(requested);
         }
         return result;
     }
@@ -54,7 +57,12 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
             reproducibility = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string, object>(), datasets = Array.Empty<object>() },
             stopReason = state == "TIMED_OUT" ? "DEADLINE_EXCEEDED" : "USER_CANCELLED" }, ExecutionWire.Json);
     }
-    private static bool Settle(ResearchExecution e, DateTime now, bool cancel) => e.SettleUnclaimed(now, cancel, (id, state, when) => Result(e, id, state, when));
+    private bool Settle(ResearchExecution e, DateTime now, bool cancel)
+    {
+        if (!e.SettleUnclaimed(now, cancel, (id, state, when) => Result(e, id, state, when))) return false;
+        ResearchCoordinatorTransaction.UnclaimedTerminalEvents(db, e);
+        return true;
+    }
 
     public async Task<ExecutionReply> SubmitAsync(Guid owner, ExecutionIntent intent, string idempotencyKey, CancellationToken ct)
     {
@@ -105,6 +113,7 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         var execution = ResearchExecution.Admit(owner, project.Id, revision.Id, revision.RevisionNumber, archive.Id,
             intent.EntryPointFileId, path, keyHash, fingerprint, specification, now);
         db.ResearchExecutions.Add(execution);
+        ResearchCoordinatorTransaction.StateEvent(db, execution);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return new(202, Receipt(execution));
@@ -116,6 +125,13 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         var now = Now();
         var expired = await db.ResearchExecutions.Where(e => e.State == "QUEUED" && e.QueueDeadlineUtc <= now).ToListAsync(ct);
         foreach (var e in expired) Settle(e, now, false);
+        var active = await db.ResearchExecutionAttempts.Where(a => !a.Quarantined).ToListAsync(ct);
+        foreach (var a in active)
+        {
+            var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);
+            var worker = await db.ResearchExecutionWorkers.SingleAsync(x => x.Id == a.WorkerId, ct);
+            ResearchCoordinatorTransaction.Advance(db, e, a, now, worker.Enabled);
+        }
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
     public async Task<ExecutionReply> CancelAsync(Guid owner, Guid id, CancellationToken ct)
@@ -123,7 +139,23 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         await using var tx = await db.Database.BeginTransactionAsync(ct); await LockAsync(ct);
         var e = await Owned(owner).SingleOrDefaultAsync(x => x.Id == id, ct);
         if (e is null) return Missing();
-        if (!e.IsTerminal) { Settle(e, Now(), true); await db.SaveChangesAsync(ct); }
+        if (!e.IsTerminal)
+        {
+            var now = Now();
+            if (e.State == "QUEUED") Settle(e, now, true);
+            else
+            {
+                var attempt = await db.ResearchExecutionAttempts.SingleAsync(a => a.ExecutionId == e.Id, ct);
+                var worker = await db.ResearchExecutionWorkers.SingleAsync(w => w.Id == attempt.WorkerId, ct);
+                ResearchCoordinatorTransaction.Advance(db, e, attempt, now, worker.Enabled);
+                if (e.RequestClaimedStop("USER_CANCELLED", now))
+                {
+                    attempt.BeginStopping(now);
+                    ResearchCoordinatorTransaction.StateEvent(db, e);
+                }
+            }
+            await db.SaveChangesAsync(ct);
+        }
         await tx.CommitAsync(ct); return Ok(Status(e));
     }
     public async Task<ExecutionReply> GetAsync(Guid owner, Guid id, CancellationToken ct)
@@ -150,13 +182,16 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         var e = await Owned(owner).AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (e is null) return Missing();
         if (after < 0 || after > e.LatestEventSequence || limit is < 1 or > 200) return ExecutionWire.Error(400, "EVENT_CURSOR_INVALID", "Invalid event cursor or limit.");
-        var all = new List<object> { Event(e, 1, e.SubmittedAtUtc, "STATE_CHANGED", new { state = "QUEUED", stateRevision = 1 }) };
-        if (e.CompletedAtUtc is { } completed)
+        var rows = await db.ResearchExecutionEvents.AsNoTracking().Where(x => x.ExecutionId == id && x.Sequence > after && x.Sequence <= e.LatestEventSequence)
+            .OrderBy(x => x.Sequence).Take(limit).ToListAsync(ct);
+        var events = rows.Select(row =>
         {
-            all.Add(Event(e, 2, completed, "RESULT_AVAILABLE", new { resultId = e.ResultId }));
-            all.Add(Event(e, 3, completed, "EXECUTION_COMPLETED", new { state = e.State, stateRevision = e.StateRevision, resultId = e.ResultId, completedAt = ExecutionWire.Utc(completed) }));
-        }
-        var events = all.Skip((int)after).Take(limit).ToArray(); var next = after + events.Length;
+            using var payload = JsonDocument.Parse(row.PayloadJson);
+            return Event(e, row.Sequence, row.OccurredAtUtc, row.Type, payload.RootElement.Clone());
+        }).ToArray();
+        var next = after + events.Length;
+        if (events.Length != Math.Min(limit, e.LatestEventSequence - after) || rows.Where((row, i) => row.Sequence != after + i + 1).Any())
+            return ExecutionWire.Error(503, "INFRASTRUCTURE_FAILURE", "Execution event history is incomplete.", true);
         return Ok(new { contractVersion = "1.0", executionId = id, events, earliestAvailableSequence = 1, latestSequence = e.LatestEventSequence, nextAfterSequence = next, hasMore = next < e.LatestEventSequence });
     }
     private static object Event(ResearchExecution e, long seq, DateTime occurred, string type, object payload) => new

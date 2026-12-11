@@ -16,6 +16,7 @@ public static class ResearchExecutionRegistration
             throw new InvalidOperationException("Invalid approved execution environment configuration.");
         services.AddSingleton<IReadOnlyList<ApprovedExecutionEnvironment>>(Array.AsReadOnly(environments));
         services.AddScoped<IResearchExecutionService, ResearchExecutionService>();
+        services.AddScoped<IResearchWorkerRegistry, ResearchWorkerRegistry>();
         if (host.IsDevelopment() && configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance"))
             services.AddHostedService<ResearchQueueExpiryService>();
         return services;

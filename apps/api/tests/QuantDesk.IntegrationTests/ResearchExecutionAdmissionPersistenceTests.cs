@@ -11,6 +11,7 @@ using Xunit;
 
 namespace QuantDesk.IntegrationTests;
 
+[Collection("Research execution coordinator database")]
 public sealed class ResearchExecutionAdmissionPersistenceTests
 {
     private sealed class TestClock(DateTimeOffset now) : TimeProvider
@@ -99,6 +100,7 @@ public sealed class ResearchExecutionAdmissionPersistenceTests
         {
             await using var db = await OpenAsync();
             await using var tx = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_events WHERE execution_id IN (SELECT id FROM research_executions WHERE owner_user_id = {owner} AND project_id = {projectId})");
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_executions WHERE owner_user_id = {owner} AND project_id = {projectId}");
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE research_projects SET current_revision_id = NULL, current_revision_number = 0 WHERE id = {projectId} AND owner_user_id = {owner}");
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM workspace_revisions WHERE project_id = {projectId}");

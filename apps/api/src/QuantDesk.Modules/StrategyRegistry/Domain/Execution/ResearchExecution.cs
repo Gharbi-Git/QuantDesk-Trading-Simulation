@@ -1,7 +1,6 @@
 namespace QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 
-// This admission baseline has no native dispatch capability. Only pre-claim
-// outcomes may be published here; a claimed execution requires native evidence.
+// Native dispatch is still disabled. Claimed terminal publication requires verified evidence.
 public sealed class ResearchExecution
 {
     private ResearchExecution() { }
@@ -22,6 +21,7 @@ public sealed class ResearchExecution
     public DateTime StateChangedAtUtc { get; private set; }
     public DateTime QueueDeadlineUtc { get; private set; }
     public string? StopReason { get; private set; }
+    public DateTime? StopRequestedAtUtc { get; private set; }
     public Guid? ResultId { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }
     public string? ResultJson { get; private set; }
@@ -48,6 +48,39 @@ public sealed class ResearchExecution
 
     public bool IsTerminal => State is "SUCCEEDED" or "FAILED" or "CANCELLED" or "TIMED_OUT";
 
+    internal void MarkClaimed(DateTime now)
+    {
+        if (State != "QUEUED" || now >= QueueDeadlineUtc) throw new InvalidOperationException("Execution is not claimable.");
+        Transition("PREPARING", now);
+    }
+
+    internal bool RequestClaimedStop(string reason, DateTime now)
+    {
+        if (State is not ("PREPARING" or "STOPPING" or "RECONCILING") || StopReason is not null || State == "RECONCILING") return false;
+        if (reason is not ("USER_CANCELLED" or "DEADLINE_EXCEEDED" or "POLICY_REVOKED" or "RESOURCE_LIMIT" or "INFRASTRUCTURE_FAILURE"))
+            throw new ArgumentException("Unknown stop reason.");
+        Transition("STOPPING", now);
+        StopReason = reason;
+        StopRequestedAtUtc = now;
+        return true;
+    }
+
+    internal void MarkReconciling(DateTime now)
+    {
+        if (State == "RECONCILING") return;
+        if (State is not ("PREPARING" or "STOPPING")) throw new InvalidOperationException("No claimed authority to reconcile.");
+        Transition("RECONCILING", now);
+    }
+
+    private void Transition(string next, DateTime now)
+    {
+        if (now.Kind != DateTimeKind.Utc || now < StateChangedAtUtc || IsTerminal) throw new InvalidOperationException("Invalid state transition.");
+        State = next;
+        StateChangedAtUtc = now;
+        StateRevision = checked(StateRevision + 1);
+        LatestEventSequence = checked(LatestEventSequence + 1);
+    }
+
     // Caller must serialize with admission and prove there has been no claim.
     public bool SettleUnclaimed(DateTime now, bool cancel, Func<Guid, string, DateTime, string> resultFactory)
     {
@@ -63,6 +96,7 @@ public sealed class ResearchExecution
         if (string.IsNullOrEmpty(result)) throw new InvalidOperationException("Result required.");
         State = state;
         StopReason = expired ? "DEADLINE_EXCEEDED" : "USER_CANCELLED";
+        StopRequestedAtUtc = now;
         ResultId = resultId;
         ResultJson = result;
         CompletedAtUtc = StateChangedAtUtc = now;

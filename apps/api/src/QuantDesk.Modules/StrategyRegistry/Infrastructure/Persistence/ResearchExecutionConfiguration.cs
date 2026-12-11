@@ -12,10 +12,10 @@ public sealed class ResearchExecutionConfiguration : IEntityTypeConfiguration<Re
     {
         e.ToTable("research_executions", t =>
         {
-            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','CANCELLED','TIMED_OUT')");
-            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3)");
+            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','PREPARING','STOPPING','RECONCILING','CANCELLED','TIMED_OUT')");
+            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('PREPARING','STOPPING','RECONCILING') AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND state_revision >= 2 AND latest_event_sequence = state_revision) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3)");
             t.HasCheckConstraint("ck_research_execution_identity", "id <> '00000000-0000-0000-0000-000000000000'::uuid AND revision_number >= 1 AND idempotency_key_hash ~ '^[0-9a-f]{64}$' AND intent_hash ~ '^[0-9a-f]{64}$'");
-            t.HasCheckConstraint("ck_research_execution_stop", "(state = 'QUEUED' AND stop_reason IS NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED') OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED')");
+            t.HasCheckConstraint("ck_research_execution_stop", "(state IN ('QUEUED','PREPARING') AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state = 'RECONCILING' AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state IN ('STOPPING','RECONCILING') AND stop_reason IS NOT NULL AND stop_reason IN ('USER_CANCELLED','DEADLINE_EXCEEDED','POLICY_REVOKED','RESOURCE_LIMIT','INFRASTRUCTURE_FAILURE') AND stop_requested_at_utc IS NOT NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED' AND stop_requested_at_utc IS NOT NULL) OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED' AND stop_requested_at_utc IS NOT NULL)");
             t.HasCheckConstraint("ck_research_execution_deadline", "queue_deadline_utc > submitted_at_utc AND state_changed_at_utc >= submitted_at_utc");
         });
         e.HasKey(x => x.Id).HasName("pk_research_executions");
@@ -36,6 +36,8 @@ public sealed class ResearchExecutionConfiguration : IEntityTypeConfiguration<Re
         e.Property(x => x.StateChangedAtUtc).HasColumnName("state_changed_at_utc");
         e.Property(x => x.QueueDeadlineUtc).HasColumnName("queue_deadline_utc");
         e.Property(x => x.StopReason).HasColumnName("stop_reason").HasMaxLength(32);
+        e.Property(x => x.StopRequestedAtUtc).HasColumnName("stop_requested_at_utc");
+        e.HasAlternateKey(x => new { x.Id, x.OwnerUserId }).HasName("ak_research_executions_id_owner");
         e.Property(x => x.ResultId).HasColumnName("result_id");
         e.Property(x => x.CompletedAtUtc).HasColumnName("completed_at_utc");
         e.Property(x => x.ResultJson).HasColumnName("result_json").HasColumnType("jsonb");

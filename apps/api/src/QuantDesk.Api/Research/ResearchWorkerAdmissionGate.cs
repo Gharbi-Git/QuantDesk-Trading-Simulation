@@ -1,18 +1,17 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using QuantDesk.Modules.StrategyRegistry.Application.Execution;
 
 namespace QuantDesk.Api.Research;
 
-// Private protocol boundary, deliberately incapable of granting native authority.
-// Full worker identity/lease/report/recovery integration must replace this gate.
+// Registry-backed health boundary. No native mutation RPC is exposed yet.
+// The existing daemon requires ready=true before journal recovery; returning
+// false is intentional until both recovery and result evidence are implemented.
 public static class ResearchWorkerAdmissionGate
 {
     private sealed record HealthRequest(string RequestId, string WorkerId);
     private static HealthRequest Parse(ReadOnlySpan<byte> bytes)
     {
-        using var doc = JsonDocument.Parse(bytes.ToArray());
+        using var doc = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
         var r = doc.RootElement;
         if (r.ValueKind != JsonValueKind.Object) throw new JsonException();
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -26,25 +25,20 @@ public static class ResearchWorkerAdmissionGate
     }
     public static IEndpointRouteBuilder MapResearchWorkerAdmissionGate(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/internal/worker-adapter", async (HttpContext ctx, IConfiguration config, CancellationToken ct) =>
+        app.MapPost("/internal/worker-adapter", async (HttpContext ctx, IResearchWorkerRegistry registry, CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
-            // Do not trust browser cookies, forwarded-proto headers or request workerId alone.
             if (!ctx.Request.IsHttps) return Results.StatusCode(403);
-            var worker = config["ResearchExecution:WorkerHealth:WorkerId"];
-            var expected = config["ResearchExecution:WorkerHealth:TokenSha256"];
             var auth = ctx.Request.Headers.Authorization;
-            if (!ExecutionWire.Identifier(worker) || expected is not { Length: 64 } || !expected.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ||
-                auth.Count != 1 || auth[0] is not { } header || !header.StartsWith("Bearer ", StringComparison.Ordinal) || header.Length is < 39 or > 8199 ||
-                !header[7..].All(c => c is >= '!' and <= '~') || !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(expected), SHA256.HashData(Encoding.ASCII.GetBytes(header[7..]))))
-                return Results.Unauthorized();
+            if (auth.Count != 1 || auth[0] is not { } header || !header.StartsWith("Bearer ", StringComparison.Ordinal) || header.Length is < 39 or > 8199 ||
+                !header[7..].All(c => c is >= '!' and <= '~')) return Results.Unauthorized();
             if (!ctx.Request.HasJsonContentType()) return Results.BadRequest();
             var (body, error) = await ResearchJsonRequestReader.ReadAsync<HealthRequest>(ctx, 64 * 1024, Parse,
                 () => Results.StatusCode(503), () => Results.StatusCode(413), ct);
             if (error is not null) return error;
-            if (body is null || body.WorkerId != worker) return Results.StatusCode(403);
+            if (body is null || !await registry.AuthenticateAsync(body.WorkerId, header[7..], ct)) return Results.Unauthorized();
             return Results.Json(new { requestId = body.RequestId, workerId = body.WorkerId, ready = false });
-        }).AllowAnonymous(); // Explicit independent bearer authentication above; no PLAYER authority.
+        }).AllowAnonymous(); // Independent bearer credential, not a browser role.
         return app;
     }
 }

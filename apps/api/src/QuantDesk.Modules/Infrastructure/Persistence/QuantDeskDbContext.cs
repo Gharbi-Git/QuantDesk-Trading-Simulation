@@ -40,10 +40,21 @@ public DbSet<DatasetAttachment> DatasetAttachments =>
 
     public DbSet<ResearchExecution> ResearchExecutions => Set<ResearchExecution>();
 
+    public DbSet<ResearchExecutionWorker> ResearchExecutionWorkers => Set<ResearchExecutionWorker>();
+    public DbSet<ResearchExecutionAttempt> ResearchExecutionAttempts => Set<ResearchExecutionAttempt>();
+    public DbSet<ResearchWorkerClaimReceipt> ResearchWorkerClaimReceipts => Set<ResearchWorkerClaimReceipt>();
+    public DbSet<ResearchWorkerRenewalReceipt> ResearchWorkerRenewalReceipts => Set<ResearchWorkerRenewalReceipt>();
+    public DbSet<ResearchExecutionEvent> ResearchExecutionEvents => Set<ResearchExecutionEvent>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfiguration(new ResearchExecutionConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionWorkerConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionAttemptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchWorkerClaimReceiptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchWorkerRenewalReceiptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionEventConfiguration());
         // M03 - Research Studio persistence.
 modelBuilder.ApplyConfiguration(
     new ResearchProjectConfiguration());
