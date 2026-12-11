@@ -62,4 +62,24 @@ public sealed class ResearchWorkerEvidenceTests
         Assert.Equal("w",Parse("claim","claim-1",new { workerId = "w",freeSlots = 2,capabilities = new[]{"python-entrypoint","process-output","cancellation"} }).WorkerId);
         Assert.Equal("w",Parse("resolveClaim","resolve-1",new { workerId = "w",claimId = "claim-1" }).WorkerId);
     }
+    [Fact]
+    public void CleanupObservationIsOptionalVersionedAndPhysicallyConsistent()
+    {
+        using var fixtures = Fixtures();
+        var launched = WorkerNativeEvidence.Parse(fixtures.RootElement[0].GetProperty("evidence"));
+        Assert.Null(launched.CleanupObservation);
+        var observation = new WorkerCleanupObservation(1,"NEVER_ALLOCATED",1796947200,123456789);
+        Assert.EndsWith(".123456789Z",observation.Timestamp,StringComparison.Ordinal);
+        Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(launched with { CleanupObservation = observation },ExecutionWire.Json)));
+        var noAllocation = launched with { Outcome = "PreparationFailed", StopReason = null, StopDirective = null, GateReleased = false, NeverAllocated = true,
+            SandboxRemoved = false, SourceDisposed = false, ProcessExitCode = null, OomKilled = null, CaptureStatus = "NotApplicable",
+            Stdout = "", Stderr = "", ObservedBytes = 0, CapturedBytes = 0, StdoutObservedBytes = 0, StderrObservedBytes = 0, StdoutCapturedBytes = 0,
+            StderrCapturedBytes = 0, CpuUsageUsec = null, MemoryLastBytes = null, CaptureIssue = null, RuntimeImageId = null, CleanupObservation = observation };
+        var wire = JsonSerializer.SerializeToElement(noAllocation,ExecutionWire.Json);
+        Assert.Equal(observation,WorkerNativeEvidence.Parse(wire).CleanupObservation);
+        Assert.False(wire.GetProperty("cleanupObservation").TryGetProperty("timestamp",out _));
+        Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(noAllocation with { CleanupObservation = observation with { Version = 2 } },ExecutionWire.Json)));
+        Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(noAllocation with { CleanupObservation = observation with { Nanoseconds = 1000000000 } },ExecutionWire.Json)));
+    }
+
 }

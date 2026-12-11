@@ -931,10 +931,10 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.ToTable("research_executions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','PREPARING','STOPPING','RECONCILING','CANCELLED','TIMED_OUT')");
-                            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('PREPARING','STOPPING','RECONCILING') AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND state_revision >= 2 AND latest_event_sequence = state_revision) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3)");
+                            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','PREPARING','STOPPING','RECONCILING','FINALIZING','FAILED','CANCELLED','TIMED_OUT')");
+                            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('PREPARING','STOPPING','RECONCILING','FINALIZING') AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND state_revision >= 2 AND latest_event_sequence = state_revision) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3) OR (state IN ('FAILED','CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND state_revision >= 4 AND latest_event_sequence = state_revision + 2)");
                             t.HasCheckConstraint("ck_research_execution_identity", "id <> '00000000-0000-0000-0000-000000000000'::uuid AND revision_number >= 1 AND idempotency_key_hash ~ '^[0-9a-f]{64}$' AND intent_hash ~ '^[0-9a-f]{64}$'");
-                            t.HasCheckConstraint("ck_research_execution_stop", "(state IN ('QUEUED','PREPARING') AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state = 'RECONCILING' AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state IN ('STOPPING','RECONCILING') AND stop_reason IS NOT NULL AND stop_reason IN ('USER_CANCELLED','DEADLINE_EXCEEDED','POLICY_REVOKED','RESOURCE_LIMIT','INFRASTRUCTURE_FAILURE') AND stop_requested_at_utc IS NOT NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED' AND stop_requested_at_utc IS NOT NULL) OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED' AND stop_requested_at_utc IS NOT NULL)");
+                            t.HasCheckConstraint("ck_research_execution_stop", "(state IN ('QUEUED','PREPARING') AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state IN ('RECONCILING','FINALIZING','FAILED') AND stop_reason IS NULL AND stop_requested_at_utc IS NULL) OR (state IN ('STOPPING','RECONCILING','FINALIZING') AND stop_reason IS NOT NULL AND stop_reason IN ('USER_CANCELLED','DEADLINE_EXCEEDED','POLICY_REVOKED','RESOURCE_LIMIT','INFRASTRUCTURE_FAILURE') AND stop_requested_at_utc IS NOT NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED' AND stop_requested_at_utc IS NOT NULL) OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED' AND stop_requested_at_utc IS NOT NULL) OR (state = 'FAILED' AND stop_reason IS NOT NULL AND stop_reason IN ('POLICY_REVOKED','RESOURCE_LIMIT','INFRASTRUCTURE_FAILURE') AND stop_requested_at_utc IS NOT NULL)");
                             t.HasCheckConstraint("ck_research_execution_deadline", "queue_deadline_utc > submitted_at_utc AND state_changed_at_utc >= submitted_at_utc");
                         });
                 });
@@ -1032,6 +1032,10 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("quarantined");
 
+                    b.Property<DateTime?>("ReleasedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("released_at_utc");
+
                     b.Property<string>("WorkerId")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -1047,7 +1051,8 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OwnerUserId")
                         .IsUnique()
-                        .HasDatabaseName("ux_research_attempt_owner");
+                        .HasDatabaseName("ux_research_attempt_owner")
+                        .HasFilter("released_at_utc IS NULL");
 
                     b.HasIndex("WorkerId")
                         .HasDatabaseName("ix_research_attempt_worker");
@@ -1058,7 +1063,7 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                     b.ToTable("research_execution_attempts", null, t =>
                         {
                             t.HasCheckConstraint("ck_research_attempt_deadline", "preparation_deadline_utc > claimed_at_utc AND absolute_deadline_utc >= preparation_deadline_utc AND lease_expires_at_utc > claimed_at_utc AND (cleanup_deadline_utc IS NULL OR cleanup_deadline_utc >= claimed_at_utc)");
-                            t.HasCheckConstraint("ck_research_attempt_fence", "(NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)");
+                            t.HasCheckConstraint("ck_research_attempt_fence", "((NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)) AND (released_at_utc IS NULL OR (NOT quarantined AND released_at_utc >= claimed_at_utc AND released_at_utc < lease_expires_at_utc))");
                         });
                 });
 
@@ -1192,6 +1197,10 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .HasColumnName("payload_sha256")
                         .UseCollation("C");
 
+                    b.Property<string>("QecReportsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("qec_reports_json");
+
                     b.Property<DateTime>("ReceivedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("received_at_utc");
@@ -1215,7 +1224,7 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                     b.HasIndex("AttemptId")
                         .IsUnique()
                         .HasDatabaseName("ux_research_worker_delivery_terminal")
-                        .HasFilter("output_sequence IS NULL");
+                        .HasFilter("operation IN ('result','reconciliationRequired')");
 
                     b.HasIndex("AttemptId", "OutputSequence")
                         .IsUnique()
@@ -1224,7 +1233,7 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.ToTable("research_worker_deliveries", null, t =>
                         {
-                            t.HasCheckConstraint("ck_research_worker_delivery", "fence_generation = 1 AND payload_sha256 ~ '^[0-9a-f]{64}$' AND octet_length(payload) BETWEEN 1 AND 25165824 AND ((operation = 'outputReport' AND output_sequence IS NOT NULL AND output_sequence BETWEEN 1 AND 4096 AND output_bytes BETWEEN 1 AND 16384 AND acknowledged) OR (operation IN ('result','reconciliationRequired') AND output_sequence IS NULL AND output_bytes = 0 AND acknowledged = (operation = 'reconciliationRequired')))");
+                            t.HasCheckConstraint("ck_research_worker_delivery", "fence_generation = 1 AND payload_sha256 ~ '^[0-9a-f]{64}$' AND octet_length(payload) BETWEEN 1 AND 25165824 AND ((operation = 'outputReport' AND output_sequence IS NOT NULL AND output_sequence BETWEEN 1 AND 4096 AND output_bytes BETWEEN 1 AND 16384 AND acknowledged AND qec_reports_json IS NULL) OR (operation IN ('result','reconciliationRequired') AND output_sequence IS NULL AND output_bytes = 0 AND ((operation = 'reconciliationRequired' AND acknowledged AND qec_reports_json IS NULL) OR (operation = 'result' AND acknowledged = (qec_reports_json IS NOT NULL)))) OR (operation = 'stopAck' AND output_sequence IS NULL AND output_bytes = 0 AND acknowledged AND qec_reports_json IS NULL)) AND (qec_reports_json IS NULL OR (jsonb_typeof(qec_reports_json) = 'array' AND jsonb_array_length(qec_reports_json) BETWEEN 3 AND 4))");
                         });
                 });
 

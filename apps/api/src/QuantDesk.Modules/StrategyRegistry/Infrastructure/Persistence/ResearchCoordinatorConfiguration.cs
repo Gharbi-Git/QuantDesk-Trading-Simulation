@@ -30,7 +30,7 @@ public sealed class ResearchExecutionAttemptConfiguration : IEntityTypeConfigura
         e.ToTable("research_execution_attempts", t =>
         {
             t.HasCheckConstraint("ck_research_attempt_deadline", "preparation_deadline_utc > claimed_at_utc AND absolute_deadline_utc >= preparation_deadline_utc AND lease_expires_at_utc > claimed_at_utc AND (cleanup_deadline_utc IS NULL OR cleanup_deadline_utc >= claimed_at_utc)");
-            t.HasCheckConstraint("ck_research_attempt_fence", "(NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)");
+            t.HasCheckConstraint("ck_research_attempt_fence", "((NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)) AND (released_at_utc IS NULL OR (NOT quarantined AND released_at_utc >= claimed_at_utc AND released_at_utc < lease_expires_at_utc))");
         });
         e.HasKey(x => x.Id).HasName("pk_research_execution_attempts");
         e.Property(x => x.AbsoluteDeadlineUtc).HasColumnName("absolute_deadline_utc");
@@ -44,9 +44,10 @@ public sealed class ResearchExecutionAttemptConfiguration : IEntityTypeConfigura
         e.Property(x => x.OwnerUserId).HasColumnName("owner_user_id");
         e.Property(x => x.PreparationDeadlineUtc).HasColumnName("preparation_deadline_utc");
         e.Property(x => x.Quarantined).HasColumnName("quarantined");
+        e.Property(x => x.ReleasedAtUtc).HasColumnName("released_at_utc");
         e.Property(x => x.WorkerId).HasColumnName("worker_id").HasMaxLength(128).UseCollation("C");
         e.HasIndex(x => x.ExecutionId).IsUnique().HasDatabaseName("ux_research_attempt_execution");
-        e.HasIndex(x => x.OwnerUserId).IsUnique().HasDatabaseName("ux_research_attempt_owner");
+        e.HasIndex(x => x.OwnerUserId).IsUnique().HasFilter("released_at_utc IS NULL").HasDatabaseName("ux_research_attempt_owner");
         e.HasIndex(x => x.WorkerId).HasDatabaseName("ix_research_attempt_worker");
         e.HasIndex(x => new { x.ExecutionId, x.OwnerUserId }).HasDatabaseName("ix_research_attempt_execution_owner");
         e.HasOne<ResearchExecution>().WithMany().HasForeignKey(x => new { x.ExecutionId, x.OwnerUserId }).HasPrincipalKey(x => new { x.Id, x.OwnerUserId }).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_research_attempt_execution");

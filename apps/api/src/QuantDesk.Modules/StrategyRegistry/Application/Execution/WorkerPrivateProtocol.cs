@@ -125,32 +125,57 @@ public static class WorkerPrivateProtocol
     }
 }
 
+public sealed record WorkerCleanupObservation(int Version, string Method, long UnixSeconds, int Nanoseconds)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Timestamp => DateTimeOffset.FromUnixTimeSeconds(UnixSeconds).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture) + "." + Nanoseconds.ToString("D9", CultureInfo.InvariantCulture) + "Z";
+}
+
 public sealed record WorkerNativeEvidence(WorkerSourceRecord Record, string Outcome, string? StopReason,
     string? ControlSignal, JsonElement? StopDirective, int? ProcessExitCode, bool? OomKilled, bool GateReleased,
     bool? NeverAllocated, bool SandboxRemoved, bool SourceDisposed, bool RequiresReconciliation, string CaptureStatus,
     string Stdout, string Stderr, long ObservedBytes, long CapturedBytes, long? CpuUsageUsec, long? MemoryLastBytes,
     long StdoutObservedBytes, long StderrObservedBytes, long StdoutCapturedBytes, long StderrCapturedBytes,
-    string? CaptureIssue, string? RuntimeImageId)
+    string? CaptureIssue, string? RuntimeImageId, WorkerCleanupObservation? CleanupObservation = null)
 {
     public static WorkerNativeEvidence Parse(JsonElement p)
     {
         Shape(p, "record outcome gateReleased sandboxRemoved sourceDisposed requiresReconciliation captureStatus stdout stderr observedBytes capturedBytes stdoutObservedBytes stderrObservedBytes stdoutCapturedBytes stderrCapturedBytes",
-            "stopReason controlSignal stopDirective processExitCode oomKilled neverAllocated cpuUsageUsec memoryLastBytes captureIssue runtimeImageId");
+            "stopReason controlSignal stopDirective processExitCode oomKilled neverAllocated cpuUsageUsec memoryLastBytes captureIssue runtimeImageId cleanupObservation");
         JsonElement? directive = null;
         if (p.TryGetProperty("stopDirective", out var d) && d.ValueKind != JsonValueKind.Null) { WorkerPrivateProtocol.StopDirective(d); directive = d.Clone(); }
+        WorkerCleanupObservation? cleanup = null;
+        if (p.TryGetProperty("cleanupObservation", out var c) && c.ValueKind != JsonValueKind.Null)
+        {
+            Shape(c,"version method unixSeconds nanoseconds");
+            var version = Number(Get(c,"version"),1,1);
+            var method = Text(Get(c,"method"),32);
+            Require(method is "NEVER_ALLOCATED" or "OWNED_RESOURCES_REMOVED" or "RECOVERY_INVENTORY_ABSENT");
+            cleanup = new((int)version,method,Number(Get(c,"unixSeconds"),0,253402300799L),(int)Number(Get(c,"nanoseconds"),0,999999999));
+        }
         var exit = OptionalNumber(p,"processExitCode",int.MinValue,int.MaxValue);
         var e = new WorkerNativeEvidence(WorkerPrivateProtocol.Record(Get(p,"record")), Text(Get(p,"outcome"),64), OptionalText(p,"stopReason",64), OptionalText(p,"controlSignal",64), directive,
             exit.HasValue ? (int)exit.Value : null, OptionalBool(p,"oomKilled"), Bool(Get(p,"gateReleased")), OptionalBool(p,"neverAllocated"),
             Bool(Get(p,"sandboxRemoved")), Bool(Get(p,"sourceDisposed")), Bool(Get(p,"requiresReconciliation")), Text(Get(p,"captureStatus"),32),
             Text(Get(p,"stdout"),3*MaxRawOutput), Text(Get(p,"stderr"),3*MaxRawOutput), Number(Get(p,"observedBytes")), Number(Get(p,"capturedBytes"),0,MaxRawOutput),
             OptionalNumber(p,"cpuUsageUsec"), OptionalNumber(p,"memoryLastBytes"), Number(Get(p,"stdoutObservedBytes")), Number(Get(p,"stderrObservedBytes")),
-            Number(Get(p,"stdoutCapturedBytes"),0,MaxRawOutput), Number(Get(p,"stderrCapturedBytes"),0,MaxRawOutput), OptionalText(p,"captureIssue",128), OptionalText(p,"runtimeImageId",128));
+            Number(Get(p,"stdoutCapturedBytes"),0,MaxRawOutput), Number(Get(p,"stderrCapturedBytes"),0,MaxRawOutput), OptionalText(p,"captureIssue",128), OptionalText(p,"runtimeImageId",128), cleanup);
         Require(e.Outcome.Length > 0 && e.CaptureStatus is ("Complete" or "Partial" or "Unavailable" or "NotApplicable"));
         Require(e.StdoutCapturedBytes <= e.StdoutObservedBytes && e.StderrCapturedBytes <= e.StderrObservedBytes &&
             e.StdoutCapturedBytes + e.StderrCapturedBytes == e.CapturedBytes && e.StdoutObservedBytes + e.StderrObservedBytes == e.ObservedBytes);
         Require(Bytes(e.Stdout) <= 3*e.StdoutCapturedBytes && Bytes(e.Stderr) <= 3*e.StderrCapturedBytes &&
             (e.StdoutCapturedBytes == 0 || e.Stdout.Length > 0) && (e.StderrCapturedBytes == 0 || e.Stderr.Length > 0));
         if (e.RuntimeImageId is not null) Require(ExecutionWire.Digest(e.RuntimeImageId));
+        if (cleanup is not null)
+        {
+            Require(cleanup.Method switch
+            {
+                "NEVER_ALLOCATED" => e.NeverAllocated == true && !e.GateReleased && !e.SandboxRemoved && !e.SourceDisposed && e.ProcessExitCode is null && e.ObservedBytes == 0 && e.CapturedBytes == 0,
+                "OWNED_RESOURCES_REMOVED" => e.NeverAllocated != true && e.SandboxRemoved && e.SourceDisposed && e.RuntimeImageId is not null,
+                "RECOVERY_INVENTORY_ABSENT" => e.Outcome == "RecoveredAfterWorkerLoss" && e.NeverAllocated is null && !e.GateReleased && e.SandboxRemoved && e.SourceDisposed,
+                _ => false
+            });
+        }
         return e;
     }
 }

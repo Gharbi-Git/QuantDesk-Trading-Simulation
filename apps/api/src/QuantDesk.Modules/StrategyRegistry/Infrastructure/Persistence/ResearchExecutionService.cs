@@ -125,7 +125,7 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         var now = Now();
         var expired = await db.ResearchExecutions.Where(e => e.State == "QUEUED" && e.QueueDeadlineUtc <= now).ToListAsync(ct);
         foreach (var e in expired) Settle(e, now, false);
-        var active = await db.ResearchExecutionAttempts.Where(a => !a.Quarantined).ToListAsync(ct);
+        var active = await db.ResearchExecutionAttempts.Where(a => !a.Quarantined && a.ReleasedAtUtc == null).ToListAsync(ct);
         foreach (var a in active)
         {
             var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);

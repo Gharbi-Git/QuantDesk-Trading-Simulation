@@ -253,6 +253,7 @@ public sealed class ResearchCoordinatorFoundationTests
             var evidence = new WorkerNativeEvidence(record,uncertain ? "ReconciliationRequired" : "Succeeded",null,null,null,0,false,true,null,
                 !uncertain,!uncertain,uncertain,uncertain ? "Unavailable" : "Complete",uncertain ? "" : "42\n","",uncertain ? 0 : 3,uncertain ? 0 : 3,
                 1000,1234,uncertain ? 0 : 3,0,uncertain ? 0 : 3,0,null,"sha256:"+Hash("image"));
+            if (!uncertain) evidence = evidence with { CleanupObservation = new(1,"OWNED_RESOURCES_REMOVED",now.ToUnixTimeSeconds(),0) };
             var op = uncertain ? "reconciliationRequired" : "result";
             var request = Request(op,"delivery-1",evidence);
             var substituted = Request(op,"delivery-substitution",evidence with { Record = record with { RevisionId = Guid.NewGuid().ToString("D") } });
@@ -313,5 +314,133 @@ public sealed class ResearchCoordinatorFoundationTests
             await tx.CommitAsync();
         }
     }
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    [InlineData("future")]
+    [InlineData("expired")]
+    public async Task VerifiedPrelaunchSettlementAndStopAckAreAtomic(string scenario)
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var clock = new TestClock(now);
+        var owner = Guid.NewGuid(); var tag = owner.ToString("N"); var worker = "settlement-"+tag;
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var digest = "sha256:"+Hash(tag); Guid projectId, revisionId; string archiveDigest;
+        await using (var db = await OpenAsync())
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var user = new Utilisateur { Id = owner, KeycloakSubject = "settlement-"+tag, Username = "settlement_"+tag, Email = tag+"@example.invalid", CreatedAtUtc = now.UtcDateTime };
+            user.UpdateDisplayName("Evidence intake test"); db.Utilisateurs.Add(user); await db.SaveChangesAsync();
+            var project = ResearchProject.Create(owner,"Evidence intake test",ResearchProjectTemplate.Blank,now.UtcDateTime);
+            db.ResearchProjects.Add(project); await db.SaveChangesAsync();
+            var workspace = WorkspaceSnapshot.Create(new[] { WorkspaceNode.CreateFile("main",null,"main.py","print(42)") });
+            var archive = new ZipSourceArchiveWriter().Create(project.Id,workspace,now.UtcDateTime);
+            db.SourceArchives.Add(archive); await db.SaveChangesAsync();
+            var revision = project.CreateNextRevision(null,archive,now.UtcDateTime); db.WorkspaceRevisions.Add(revision);
+            db.ResearchExecutionWorkers.Add(ResearchExecutionWorker.Register(worker,worker,Hash(token),1));
+            await db.SaveChangesAsync(); await tx.CommitAsync();
+            projectId = project.Id; revisionId = revision.Id; archiveDigest = archive.Digest;
+        }
+        ResearchExecutionService Service(QuantDeskDbContext db) => new(db,new ZipSourceArchiveReader(),clock,
+            new[] { new ApprovedExecutionEnvironment("python-default","test-only","fixture-1",digest,"3.12.0") });
+        WorkerDeliveryRequest Request(string operation,string id,object payload) => WorkerPrivateProtocol.Parse(JsonSerializer.SerializeToUtf8Bytes(
+            new { protocol = "qd-local-worker-v1",operation,requestId = id,payload },ExecutionWire.Json));
+        async Task<ExecutionReply> Receive(WorkerDeliveryRequest request,string? credential = null)
+        {
+            await using var db = await OpenAsync();
+            return await new ResearchWorkerDeliveryIntake(db,clock).ReceiveAsync(request,credential ?? token,default);
+        }
+        try
+        {
+            await using (var db = await OpenAsync())
+            {
+                Assert.Equal(202,(await Service(db).SubmitAsync(owner,new(projectId,revisionId,"main",null,null),"settle-intent",default)).Status);
+                Assert.Equal(202,(await Service(db).SubmitAsync(owner,new(projectId,revisionId,"main",null,null),"next-intent",default)).Status);
+            }
+            ResearchCoordinatorStore.ClaimDisposition claim;
+            await using (var db = await OpenAsync()) claim = await new ResearchCoordinatorStore(db,clock).ClaimForAcceptanceAsync(worker,"claim-settlement",1,new[] { digest },default);
+            var execution = claim.ExecutionId!.Value; var attempt = claim.AttemptId!.Value;
+            var key = new WorkerAttemptKey(execution.ToString("D"),attempt.ToString("D"),worker,1);
+            var record = new WorkerSourceRecord(key,owner.ToString("D"),revisionId.ToString("D"),archiveDigest,digest,"main","main.py");
+            clock.Current = now.AddSeconds(1);
+            WorkerDeliveryRequest? stop = null;
+            JsonElement? directive = null;
+            if (scenario == "cancelled")
+            {
+                await using (var db = await OpenAsync()) Assert.Equal(200,(await Service(db).CancelAsync(owner,execution,default)).Status);
+                stop = Request("stopAck","stop-ack",new { key,directiveStateRevision = 3 });
+                Assert.Equal(409,(await Receive(Request("stopAck","wrong-stop",new { key,directiveStateRevision = 2 }))).Status);
+                var reply = await Receive(stop); Assert.Equal(200,reply.Status);
+                Assert.Equal(3L,Body(reply).GetProperty("directiveStateRevision").GetInt64());
+                Assert.Equal(200,(await Receive(stop)).Status);
+                Assert.Equal(409,(await Receive(Request("stopAck","another-stop",new { key,directiveStateRevision = 3 }))).Status);
+                directive = JsonSerializer.SerializeToElement(new { reason = "USER_CANCELLED", requestedAt = ExecutionWire.Utc(clock.Current.UtcDateTime), stateRevision = 3 },ExecutionWire.Json);
+            }
+            clock.Current = now.AddSeconds(scenario == "expired" ? 16 : 2);
+            var at = now.AddSeconds(scenario == "future" ? 3 : 1);
+            var evidence = new WorkerNativeEvidence(record,"PreparationFailed",null,null,directive,null,null,false,true,false,false,false,
+                "NotApplicable","","",0,0,null,null,0,0,0,0,null,null,new(1,"NEVER_ALLOCATED",at.ToUnixTimeSeconds(),0));
+            var request = Request("result","settle-result",evidence);
+            var accepted = scenario is "failed" or "cancelled";
+            var expected = scenario == "expired" ? 409 : accepted ? 200 : 503;
+            Assert.Equal(expected,(await Receive(request)).Status);
+            Assert.Equal(expected,(await Receive(request)).Status);
+            Assert.Equal(409,(await Receive(Request("result","settle-result",evidence with { Outcome = "InvalidAssignment" }))).Status);
+            await using (var db = await OpenAsync())
+            {
+                var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == attempt);
+                var state = scenario == "cancelled" ? "CANCELLED" : accepted ? "FAILED" : "RECONCILING";
+                Assert.Equal(state,Body(await Service(db).GetAsync(owner,execution,default)).GetProperty("state").GetString());
+                Assert.Equal(accepted,a.ReleasedAtUtc.HasValue);
+                Assert.Equal(!accepted,a.Quarantined);
+                var result = await Service(db).ResultAsync(owner,execution,default);
+                Assert.Equal(accepted ? 200 : 409,result.Status);
+                if (accepted)
+                {
+                    var body = Body(result);
+                    Assert.False(body.GetProperty("process").GetProperty("launched").GetBoolean());
+                    Assert.Equal("NOT_APPLICABLE",body.GetProperty("output").GetProperty("status").GetString());
+                    if (scenario == "cancelled") Assert.Equal("USER_CANCELLED",body.GetProperty("stopReason").GetString());
+                    else Assert.Equal("PREPARATION_FAILED",body.GetProperty("error").GetProperty("code").GetString());
+                    var delivery = await db.ResearchWorkerDeliveries.SingleAsync(x => x.AttemptId == attempt && x.Operation == "result");
+                    Assert.True(delivery.Acknowledged);
+                    using var reports = JsonDocument.Parse(delivery.QecReportsJson!);
+                    Assert.Equal(3,reports.RootElement.GetArrayLength());
+                    Assert.Equal("TERMINAL_PROPOSAL",reports.RootElement[2].GetProperty("type").GetString());
+                    var page = Body(await Service(db).EventsAsync(owner,execution,0,100,default));
+                    var events = page.GetProperty("events");
+                    Assert.Equal(scenario == "cancelled" ? 7 : 6,events.GetArrayLength());
+                    for (var i=0;i<events.GetArrayLength();i++) Assert.Equal(i+1L,events[i].GetProperty("eventSequence").GetInt64());
+                    Assert.Equal("EXECUTION_COMPLETED",events[events.GetArrayLength()-1].GetProperty("type").GetString());
+                }
+            }
+            if (stop is not null) Assert.Equal(200,(await Receive(stop)).Status);
+            await using (var db = await OpenAsync())
+            {
+                var next = await new ResearchCoordinatorStore(db,clock).ClaimForAcceptanceAsync(worker,"next-claim",1,new[] { digest },default);
+                Assert.Equal(accepted,next.AttemptId.HasValue);
+                if (accepted) Assert.NotEqual(attempt,next.AttemptId!.Value);
+            }
+        }
+        finally
+        {
+            await using var db = await OpenAsync(); await using var tx = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_deliveries WHERE worker_id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_renewal_receipts WHERE worker_id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_claim_receipts WHERE worker_id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_attempts WHERE worker_id = {worker} AND owner_user_id = {owner}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_events WHERE execution_id IN (SELECT id FROM research_executions WHERE owner_user_id = {owner} AND project_id = {projectId})");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_executions WHERE owner_user_id = {owner} AND project_id = {projectId}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_execution_workers WHERE id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE research_projects SET current_revision_id = NULL, current_revision_number = 0 WHERE id = {projectId} AND owner_user_id = {owner}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM workspace_revisions WHERE project_id = {projectId}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM source_archives WHERE project_id = {projectId}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_projects WHERE id = {projectId} AND owner_user_id = {owner}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM utilisateurs WHERE id = {owner}");
+            await tx.CommitAsync();
+        }
+    }
+
 
 }

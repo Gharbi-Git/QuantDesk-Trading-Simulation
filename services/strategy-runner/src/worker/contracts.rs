@@ -185,6 +185,31 @@ impl Lease {
         Ok(deadline)
     }
 }
+/// Trusted runtime observation made after verified closure (not a Python exec timestamp).
+/// The enclosing authenticated Record and journal bind this observation to the attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanupObservation {
+    pub version: u32,
+    pub method: String,
+    pub unix_seconds: u64,
+    pub nanoseconds: u32,
+}
+impl CleanupObservation {
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn now(method: &str) -> Option<Self> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(Self {
+            version: 1,
+            method: method.into(),
+            unix_seconds: at.as_secs(),
+            nanoseconds: at.subsec_nanos(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Evidence {
@@ -214,8 +239,25 @@ pub struct Evidence {
     pub stderr_captured_bytes: usize,
     pub capture_issue: Option<String>,
     pub runtime_image_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup_observation: Option<CleanupObservation>,
 }
 impl Evidence {
+    /// Call only on the trusted path that did not allocate any native resources.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn observe_no_allocation(mut self) -> Self {
+        if self.never_allocated == Some(true)
+            && !self.requires_reconciliation
+            && !self.gate_released
+            && !self.sandbox_removed
+            && !self.source_disposed
+            && self.process_exit_code.is_none()
+            && self.observed_bytes == 0
+        {
+            self.cleanup_observation = CleanupObservation::now("NEVER_ALLOCATED");
+        }
+        self
+    }
     pub fn unlaunched(record: Record, outcome: &str, uncertain: bool) -> Self {
         Self {
             record,
@@ -248,6 +290,7 @@ impl Evidence {
             stderr_captured_bytes: 0,
             capture_issue: None,
             runtime_image_id: None,
+            cleanup_observation: None,
         }
     }
 }
@@ -290,6 +333,47 @@ mod tests {
         assert!(
             l.deadline(&wrong, "r", Instant::now(), Duration::ZERO)
                 .is_err()
+        );
+    }
+    #[test]
+    fn cleanup_observation_is_optional_and_bound_to_no_allocation() {
+        let record = Record {
+            key: key(),
+            researcher_id: "u".into(),
+            revision_id: "r".into(),
+            source_digest: "d".into(),
+            environment_digest: "d".into(),
+            entry_id: "main".into(),
+            entry_path: "main.py".into(),
+        };
+        let legacy = Evidence::unlaunched(record.clone(), "PreparationFailed", false);
+        assert!(
+            serde_json::to_value(&legacy)
+                .unwrap()
+                .get("cleanupObservation")
+                .is_none()
+        );
+        let verified = legacy.observe_no_allocation();
+        let obs = verified.cleanup_observation.as_ref().unwrap();
+        assert_eq!(obs.method, "NEVER_ALLOCATED");
+        assert_eq!(obs.version, 1);
+        assert!(obs.nanoseconds < 1_000_000_000);
+        let roundtrip: Evidence =
+            serde_json::from_slice(&serde_json::to_vec(&verified).unwrap()).unwrap();
+        assert_eq!(roundtrip.cleanup_observation, verified.cleanup_observation);
+        assert!(
+            Evidence::unlaunched(record.clone(), "PreparationFailed", true)
+                .observe_no_allocation()
+                .cleanup_observation
+                .is_none()
+        );
+        let mut contradictory = Evidence::unlaunched(record, "PreparationFailed", false);
+        contradictory.gate_released = true;
+        assert!(
+            contradictory
+                .observe_no_allocation()
+                .cleanup_observation
+                .is_none()
         );
     }
     #[test]

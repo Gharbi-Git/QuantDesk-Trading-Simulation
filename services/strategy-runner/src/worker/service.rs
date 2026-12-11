@@ -211,7 +211,7 @@ pub async fn run_attempt(
             evidence.requires_reconciliation = true;
             evidence.outcome = "ReconciliationRequired".into();
         }
-        return evidence;
+        return evidence.observe_no_allocation();
     }
     let Ok(guard) = LeaseGuard::new(initial_deadline) else {
         return Evidence::unlaunched(job.record(), "LeaseUnavailable", true);

@@ -1,5 +1,5 @@
 //! Adapter over the E/D runtime. Never launches Docker directly.
-use super::contracts::{Evidence, Job, Record};
+use super::contracts::{CleanupObservation, Evidence, Job, Record};
 use crate::runtime::{
     dependency_environment::{DependencyBinding, DependencyLock},
     docker_engine::verify_engine,
@@ -296,6 +296,17 @@ impl NativeRuntime {
         lease: &super::lease_guard::LeaseGuard,
         hard_deadline: Instant,
     ) -> Evidence {
+        let result = self.execute_inner(job, lease, hard_deadline).await;
+        // All early non-allocating returns in execute_inner are made before a
+        // native mutation, or after the existing source owner proves no mutation.
+        result.observe_no_allocation()
+    }
+    async fn execute_inner(
+        &self,
+        job: &Job,
+        lease: &super::lease_guard::LeaseGuard,
+        hard_deadline: Instant,
+    ) -> Evidence {
         let cancel = lease.cancellation();
         let record = job.record();
         if cancel.load(Ordering::Acquire) || Instant::now() >= hard_deadline {
@@ -422,6 +433,7 @@ impl NativeRuntime {
                 stderr_captured_bytes: out.map_or(0, |o| o.stderr().bytes().len()),
                 capture_issue: out.and_then(|o| o.issue().map(|i| format!("{i:?}"))),
                 runtime_image_id: Some(local.runtime_image_id.into()),
+                cleanup_observation: None,
             }
         };
         if execution.can_dispose_source()
@@ -438,6 +450,10 @@ impl NativeRuntime {
         {
             evidence.requires_reconciliation = true;
             evidence.outcome = "ReconciliationRequired".into();
+        } else {
+            // The runtime has verified sandbox closure and explicit source disposal.
+            // This is an observation time, not Docker FinishedAt or Python exit time.
+            evidence.cleanup_observation = CleanupObservation::now("OWNED_RESOURCES_REMOVED");
         }
         evidence
     }
@@ -487,6 +503,7 @@ impl NativeRuntime {
         evidence.never_allocated = None;
         evidence.sandbox_removed = true;
         evidence.source_disposed = true;
+        evidence.cleanup_observation = CleanupObservation::now("RECOVERY_INVENTORY_ABSENT");
         Ok(evidence)
     }
 }

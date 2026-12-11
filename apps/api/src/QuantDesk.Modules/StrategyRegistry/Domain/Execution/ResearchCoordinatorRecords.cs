@@ -21,8 +21,8 @@ public sealed class ResearchExecutionWorker
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or ':');
 }
 
-// MVP: one committed physical attempt per logical execution. Quarantined
-// attempts never release capacity here; verified recovery is a later gate.
+// MVP: one committed physical attempt per logical execution. Verified never-
+// allocated attempts may release capacity. Quarantine still requires recovery.
 public sealed class ResearchExecutionAttempt
 {
     private ResearchExecutionAttempt() { }
@@ -38,6 +38,7 @@ public sealed class ResearchExecutionAttempt
     public DateTime? CleanupDeadlineUtc { get; private set; }
     public bool Quarantined { get; private set; }
     public DateTime? FencedAtUtc { get; private set; }
+    public DateTime? ReleasedAtUtc { get; private set; }
 
     internal static ResearchExecutionAttempt Claim(ResearchExecution execution, string worker, DateTime now)
     {
@@ -50,13 +51,13 @@ public sealed class ResearchExecutionAttempt
     }
     internal void BeginStopping(DateTime now)
     {
-        if (Quarantined || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc) throw new InvalidOperationException("Invalid stop authority.");
+        if (Quarantined || ReleasedAtUtc is not null || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc) throw new InvalidOperationException("Invalid stop authority.");
         CleanupDeadlineUtc ??= now.AddSeconds(30);
         if (LeaseExpiresAtUtc > CleanupDeadlineUtc.Value) LeaseExpiresAtUtc = CleanupDeadlineUtc.Value;
     }
     internal bool Renew(DateTime now)
     {
-        if (Quarantined || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc || now >= LeaseExpiresAtUtc) return false;
+        if (Quarantined || ReleasedAtUtc is not null || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc || now >= LeaseExpiresAtUtc) return false;
         var limit = CleanupDeadlineUtc ?? PreparationDeadlineUtc;
         if (CleanupDeadlineUtc is null && AbsoluteDeadlineUtc < limit) limit = AbsoluteDeadlineUtc;
         if (now >= limit) return false;
@@ -64,9 +65,16 @@ public sealed class ResearchExecutionAttempt
         LeaseExpiresAtUtc = proposed < limit ? proposed : limit;
         return true;
     }
+    // Called only in the same transaction as verified terminal publication.
+    internal void ReleaseNeverAllocated(DateTime now)
+    {
+        if (Quarantined || ReleasedAtUtc is not null || now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc || now >= LeaseExpiresAtUtc)
+            throw new InvalidOperationException("Attempt release requires current authority.");
+        ReleasedAtUtc = now;
+    }
     internal void Fence(DateTime now)
     {
-        if (Quarantined) return;
+        if (Quarantined || ReleasedAtUtc is not null) return;
         if (now.Kind != DateTimeKind.Utc || now < ClaimedAtUtc) throw new InvalidOperationException("Invalid fence time.");
         Quarantined = true;
         FencedAtUtc = now;

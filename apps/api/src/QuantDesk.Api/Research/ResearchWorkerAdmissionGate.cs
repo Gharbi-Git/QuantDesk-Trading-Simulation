@@ -26,7 +26,7 @@ public static class ResearchWorkerAdmissionGate
             if (error is not null) return error;
             if (body is null || body.WorkerId != worker || !await registry.AuthenticateAsync(worker,token,ct)) return Results.Unauthorized();
             if (body.Operation == "health") return Results.Json(new { requestId = body.RequestId, workerId = body.WorkerId, ready = false });
-            if (body.Operation is "outputReport" or "result" or "reconciliationRequired")
+            if (body.Operation is "outputReport" or "result" or "reconciliationRequired" or "stopAck")
             {
                 var reply = await intake.ReceiveAsync(body,token,ct);
                 return Results.Json(reply.Body, ExecutionWire.Json, statusCode: reply.Status);

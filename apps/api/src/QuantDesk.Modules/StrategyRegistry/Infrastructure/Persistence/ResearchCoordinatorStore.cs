@@ -33,7 +33,7 @@ internal static class ResearchCoordinatorTransaction
     }
     internal static void Advance(QuantDeskDbContext db, ResearchExecution e, ResearchExecutionAttempt a, DateTime now, bool workerEnabled)
     {
-        if (a.Quarantined || e.IsTerminal) return;
+        if (a.Quarantined || a.ReleasedAtUtc is not null || e.IsTerminal) return;
         if (now < e.StateChangedAtUtc) throw new InvalidOperationException("Coordinator clock moved backwards.");
         // An already expired lease cannot be revived by a late renewal. If the
         // stage deadline came first, latch its stop reason before fencing.
@@ -58,7 +58,7 @@ internal static class ResearchCoordinatorTransaction
 // API DI container and NOT reachable from the worker transport. It neither
 // returns archive/job payloads nor authorizes Docker operations. Dedicated
 // PostgreSQL acceptance tests exercise the methods directly. No claimed
-// terminal outcome or resource release is supported before native evidence.
+// terminal outcome or resource release is authorized by this claim store.
 public sealed class ResearchCoordinatorStore(QuantDeskDbContext db, TimeProvider clock)
 {
     public sealed record ClaimDisposition(Guid? ExecutionId, Guid? AttemptId, bool Replay);
@@ -86,6 +86,9 @@ public sealed class ResearchCoordinatorStore(QuantDeskDbContext db, TimeProvider
         await ResearchCoordinatorTransaction.LockAsync(db, ct);
         var worker = await db.ResearchExecutionWorkers.SingleOrDefaultAsync(x => x.Id == workerId && x.Enabled, ct)
             ?? throw new InvalidOperationException("Worker is not enabled.");
+        if (await db.ResearchWorkerDeliveries.AnyAsync(x => x.WorkerId == workerId && x.RequestId == requestId,ct) ||
+            await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.WorkerId == workerId && x.RequestId == requestId,ct))
+            throw new InvalidOperationException("Conflicting claim request identity.");
         var previous = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == workerId && x.RequestId == requestId, ct);
         if (previous is not null)
         {
@@ -96,11 +99,11 @@ public sealed class ResearchCoordinatorStore(QuantDeskDbContext db, TimeProvider
         }
         var now = ResearchCoordinatorTransaction.Now(clock);
         ResearchExecutionAttempt? attempt = null;
-        if (freeSlots > 0 && await db.ResearchExecutionAttempts.CountAsync(x => x.WorkerId == workerId, ct) < worker.MaxSlots &&
-            await db.ResearchExecutionAttempts.CountAsync(ct) < 32)
+        if (freeSlots > 0 && await db.ResearchExecutionAttempts.CountAsync(x => x.WorkerId == workerId && x.ReleasedAtUtc == null, ct) < worker.MaxSlots &&
+            await db.ResearchExecutionAttempts.CountAsync(x => x.ReleasedAtUtc == null, ct) < 32)
         {
             var queued = await db.ResearchExecutions.Where(e => e.State == "QUEUED" && e.QueueDeadlineUtc > now &&
-                !db.ResearchExecutionAttempts.Any(a => a.OwnerUserId == e.OwnerUserId) &&
+                !db.ResearchExecutionAttempts.Any(a => a.OwnerUserId == e.OwnerUserId && a.ReleasedAtUtc == null) &&
                 db.ResearchProjects.Any(p => p.Id == e.ProjectId && p.DeletedAtUtc == null))
                 .OrderBy(e => e.SubmittedAtUtc).ThenBy(e => e.Id).Take(32).ToListAsync(ct);
             foreach (var e in queued)
@@ -130,7 +133,7 @@ public sealed class ResearchCoordinatorStore(QuantDeskDbContext db, TimeProvider
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await ResearchCoordinatorTransaction.LockAsync(db, ct);
         var a = await db.ResearchExecutionAttempts.SingleOrDefaultAsync(x => x.Id == attemptId && x.ExecutionId == executionId && x.WorkerId == workerId, ct);
-        if (a is null || a.FenceGeneration != fence || a.Quarantined) return null;
+        if (a is null || a.FenceGeneration != fence || a.Quarantined || a.ReleasedAtUtc is not null) return null;
         var worker = await db.ResearchExecutionWorkers.SingleAsync(x => x.Id == workerId, ct);
         var e = await db.ResearchExecutions.SingleAsync(x => x.Id == executionId, ct);
         var now = ResearchCoordinatorTransaction.Now(clock);
@@ -139,6 +142,9 @@ public sealed class ResearchCoordinatorStore(QuantDeskDbContext db, TimeProvider
         if (!a.Quarantined && (e.State is "PREPARING" or "STOPPING"))
         {
             var directive = e.State == "STOPPING" ? "STOP_ONLY" : "RUN_ALLOWED";
+            if (await db.ResearchWorkerDeliveries.AnyAsync(x => x.WorkerId == workerId && x.RequestId == requestId,ct) ||
+                await db.ResearchWorkerClaimReceipts.AnyAsync(x => x.WorkerId == workerId && x.RequestId == requestId,ct))
+                throw new InvalidOperationException("Conflicting renewal request identity.");
             var previous = await db.ResearchWorkerRenewalReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == workerId && x.RequestId == requestId, ct);
             if (previous is not null)
             {

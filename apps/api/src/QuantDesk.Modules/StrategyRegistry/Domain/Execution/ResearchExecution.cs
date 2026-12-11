@@ -72,6 +72,23 @@ public sealed class ResearchExecution
         Transition("RECONCILING", now);
     }
 
+    internal void BeginVerifiedFinalization(DateTime now)
+    {
+        if (State is not ("PREPARING" or "STOPPING")) throw new InvalidOperationException("Invalid finalization state.");
+        Transition("FINALIZING", now);
+    }
+
+    internal void SettleVerifiedNeverAllocated(DateTime now, string state, Guid resultId, string resultJson)
+    {
+        var expected = StopReason switch { "USER_CANCELLED" => "CANCELLED", "DEADLINE_EXCEEDED" => "TIMED_OUT", _ => "FAILED" };
+        if (State != "FINALIZING" || state != expected || resultId == Guid.Empty || string.IsNullOrEmpty(resultJson))
+            throw new InvalidOperationException("Invalid no-allocation terminal outcome.");
+        Transition(state, now);
+        ResultId = resultId; ResultJson = resultJson; CompletedAtUtc = now;
+        // Claimed outcomes publish a terminal state event plus result and completion.
+        LatestEventSequence = checked(LatestEventSequence + 2);
+    }
+
     private void Transition(string next, DateTime now)
     {
         if (now.Kind != DateTimeKind.Utc || now < StateChangedAtUtc || IsTerminal) throw new InvalidOperationException("Invalid state transition.");
