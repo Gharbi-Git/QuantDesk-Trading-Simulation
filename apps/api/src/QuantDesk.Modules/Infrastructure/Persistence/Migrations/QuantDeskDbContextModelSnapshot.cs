@@ -528,6 +528,8 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("Id", "OwnerUserId").HasName("ak_research_projects_id_owner");
+
                     b.HasIndex("OwnerUserId", "NormalizedName")
                         .IsUnique()
                         .HasDatabaseName("ux_research_projects_owner_active_name")
@@ -768,6 +770,8 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("ProjectId", "Id", "RevisionNumber", "SourceArchiveId").HasName("ak_workspace_revisions_exact_source");
+
                     b.HasAlternateKey("ProjectId", "Id", "RevisionNumber")
                         .HasName("ak_workspace_revisions_project_id_number");
 
@@ -787,6 +791,145 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_workspace_revisions_number", "revision_number >= 1");
 
                             t.HasCheckConstraint("ck_workspace_revisions_project", "project_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecution", b =>
+                {
+                    b.Property<Guid>("ArchiveId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("archive_id");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at_utc");
+
+                    b.Property<string>("EntryPointFileId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("entry_point_file_id");
+
+                    b.Property<string>("EntryPointPath")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("entry_point_path");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("IdempotencyKeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("idempotency_key_hash")
+                        .UseCollation("C");
+
+                    b.Property<string>("IntentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("intent_hash")
+                        .UseCollation("C");
+
+                    b.Property<long>("LatestEventSequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("latest_event_sequence");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("project_id");
+
+                    b.Property<DateTime>("QueueDeadlineUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("queue_deadline_utc");
+
+                    b.Property<Guid?>("ResultId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("result_id");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("result_json");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("revision_id");
+
+                    b.Property<long>("RevisionNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision_number");
+
+                    b.Property<string>("SpecificationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("specification_json");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state");
+
+                    b.Property<DateTime>("StateChangedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("state_changed_at_utc");
+
+                    b.Property<long>("StateRevision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("state_revision");
+
+                    b.Property<string>("StopReason")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("stop_reason");
+
+                    b.Property<DateTime>("SubmittedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("submitted_at_utc");
+
+                    b.HasKey("Id").HasName("pk_research_executions");
+
+                    b.HasIndex("OwnerUserId", "IdempotencyKeyHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_execution_owner_key");
+
+                    b.HasIndex("State", "QueueDeadlineUtc")
+                        .HasDatabaseName("ix_research_execution_queue");
+
+                    b.HasIndex("OwnerUserId", "SubmittedAtUtc")
+                        .HasDatabaseName("ix_research_execution_owner_time");
+
+                    b.HasIndex("ProjectId", "SubmittedAtUtc")
+                        .HasDatabaseName("ix_research_execution_project_time");
+
+                    b.HasIndex("ProjectId", "OwnerUserId")
+                        .HasDatabaseName("ix_research_execution_project_owner");
+
+                    b.HasIndex("ProjectId", "RevisionId", "RevisionNumber", "ArchiveId")
+                        .HasDatabaseName("ix_research_execution_revision");
+
+                    b.HasIndex("ProjectId", "ArchiveId")
+                        .HasDatabaseName("ix_research_execution_archive");
+
+                    b.HasIndex("ResultId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_research_execution_result");
+
+                    b.ToTable("research_executions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_execution_state", "state IN ('QUEUED','CANCELLED','TIMED_OUT')");
+                            t.HasCheckConstraint("ck_research_execution_terminal", "(state = 'QUEUED' AND result_id IS NULL AND completed_at_utc IS NULL AND result_json IS NULL AND stop_reason IS NULL AND state_revision = 1 AND latest_event_sequence = 1) OR (state IN ('CANCELLED','TIMED_OUT') AND result_id IS NOT NULL AND completed_at_utc IS NOT NULL AND result_json IS NOT NULL AND stop_reason IS NOT NULL AND state_revision = 2 AND latest_event_sequence = 3)");
+                            t.HasCheckConstraint("ck_research_execution_identity", "id <> '00000000-0000-0000-0000-000000000000'::uuid AND revision_number >= 1 AND idempotency_key_hash ~ '^[0-9a-f]{64}$' AND intent_hash ~ '^[0-9a-f]{64}$'");
+                            t.HasCheckConstraint("ck_research_execution_stop", "(state = 'QUEUED' AND stop_reason IS NULL) OR (state = 'CANCELLED' AND stop_reason IS NOT NULL AND stop_reason = 'USER_CANCELLED') OR (state = 'TIMED_OUT' AND stop_reason IS NOT NULL AND stop_reason = 'DEADLINE_EXCEEDED')");
+                            t.HasCheckConstraint("ck_research_execution_deadline", "queue_deadline_utc > submitted_at_utc AND state_changed_at_utc >= submitted_at_utc");
                         });
                 });
 
@@ -931,6 +1074,41 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("ProjectId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecution", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.Administration.Domain.Entities.Utilisateur", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_execution_owner");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.ResearchProject", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "OwnerUserId")
+                        .HasPrincipalKey("Id", "OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_execution_project_owner");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.WorkspaceRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "RevisionId", "RevisionNumber", "ArchiveId")
+                        .HasPrincipalKey("ProjectId", "Id", "RevisionNumber", "SourceArchiveId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_execution_revision");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Entities.SourceArchive", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "ArchiveId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_execution_archive");
+
                 });
 
             modelBuilder.Entity("QuantDesk.Modules.Portfolio.Domain.Entities.CompteTrading", b =>

@@ -30,6 +30,8 @@ public sealed class WorkspaceRevisionConfiguration
         });
 
         entity.HasKey(revision => revision.Id);
+        entity.HasAlternateKey(revision => new { revision.ProjectId, revision.Id, revision.RevisionNumber, revision.SourceArchiveId })
+            .HasName("ak_workspace_revisions_exact_source");
 
         entity.Property(revision => revision.Id)
             .HasColumnName("id")

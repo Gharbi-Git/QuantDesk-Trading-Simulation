@@ -107,6 +107,7 @@ public sealed class ResearchProjectConfiguration
         });
 
         entity.HasKey(project => project.Id);
+        entity.HasAlternateKey(project => new { project.Id, project.OwnerUserId }).HasName("ak_research_projects_id_owner");
 
         entity.Property(project => project.Id)
             .HasColumnName("id")

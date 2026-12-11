@@ -1,0 +1,73 @@
+namespace QuantDesk.Modules.StrategyRegistry.Domain.Execution;
+
+// This admission baseline has no native dispatch capability. Only pre-claim
+// outcomes may be published here; a claimed execution requires native evidence.
+public sealed class ResearchExecution
+{
+    private ResearchExecution() { }
+    public Guid Id { get; private set; }
+    public Guid OwnerUserId { get; private set; }
+    public Guid ProjectId { get; private set; }
+    public Guid RevisionId { get; private set; }
+    public long RevisionNumber { get; private set; }
+    public Guid ArchiveId { get; private set; }
+    public string EntryPointFileId { get; private set; } = "";
+    public string EntryPointPath { get; private set; } = "";
+    public string IdempotencyKeyHash { get; private set; } = "";
+    public string IntentHash { get; private set; } = "";
+    public string SpecificationJson { get; private set; } = "";
+    public string State { get; private set; } = "QUEUED";
+    public long StateRevision { get; private set; } = 1;
+    public DateTime SubmittedAtUtc { get; private set; }
+    public DateTime StateChangedAtUtc { get; private set; }
+    public DateTime QueueDeadlineUtc { get; private set; }
+    public string? StopReason { get; private set; }
+    public Guid? ResultId { get; private set; }
+    public DateTime? CompletedAtUtc { get; private set; }
+    public string? ResultJson { get; private set; }
+    public long LatestEventSequence { get; private set; } = 1;
+
+    public static ResearchExecution Admit(Guid owner, Guid project, Guid revision,
+        long revisionNumber, Guid archive, string entryId, string entryPath,
+        string keyHash, string intentHash, string specification, DateTime now)
+    {
+        if (owner == Guid.Empty || project == Guid.Empty || revision == Guid.Empty ||
+            archive == Guid.Empty || revisionNumber < 1 || now.Kind != DateTimeKind.Utc ||
+            string.IsNullOrEmpty(entryId) || string.IsNullOrEmpty(entryPath) ||
+            keyHash.Length != 64 || intentHash.Length != 64 || string.IsNullOrEmpty(specification))
+            throw new ArgumentException("Invalid execution admission.");
+        return new ResearchExecution
+        {
+            Id = Guid.NewGuid(), OwnerUserId = owner, ProjectId = project, RevisionId = revision,
+            RevisionNumber = revisionNumber, ArchiveId = archive, EntryPointFileId = entryId,
+            EntryPointPath = entryPath, IdempotencyKeyHash = keyHash, IntentHash = intentHash,
+            SpecificationJson = specification, SubmittedAtUtc = now, StateChangedAtUtc = now,
+            QueueDeadlineUtc = now.AddSeconds(120)
+        };
+    }
+
+    public bool IsTerminal => State is "SUCCEEDED" or "FAILED" or "CANCELLED" or "TIMED_OUT";
+
+    // Caller must serialize with admission and prove there has been no claim.
+    public bool SettleUnclaimed(DateTime now, bool cancel, Func<Guid, string, DateTime, string> resultFactory)
+    {
+        if (now.Kind != DateTimeKind.Utc || now < StateChangedAtUtc)
+            throw new ArgumentException("Invalid authoritative timestamp.");
+        if (IsTerminal) return false;
+        if (State != "QUEUED") throw new InvalidOperationException("Claimed executions require verified recovery/finalization.");
+        if (!cancel && now < QueueDeadlineUtc) return false;
+        var expired = now >= QueueDeadlineUtc;
+        var state = expired ? "TIMED_OUT" : "CANCELLED";
+        var resultId = Guid.NewGuid();
+        var result = resultFactory(resultId, state, now);
+        if (string.IsNullOrEmpty(result)) throw new InvalidOperationException("Result required.");
+        State = state;
+        StopReason = expired ? "DEADLINE_EXCEEDED" : "USER_CANCELLED";
+        ResultId = resultId;
+        ResultJson = result;
+        CompletedAtUtc = StateChangedAtUtc = now;
+        StateRevision++;
+        LatestEventSequence = 3; // initial state, result available, completed
+        return true;
+    }
+}

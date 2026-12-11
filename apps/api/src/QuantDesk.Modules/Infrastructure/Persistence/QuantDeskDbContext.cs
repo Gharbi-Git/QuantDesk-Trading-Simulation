@@ -3,6 +3,7 @@ using QuantDesk.Modules.Administration.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Infrastructure.Persistence;
 using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
+using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 namespace QuantDesk.Modules.Infrastructure.Persistence;
@@ -37,9 +38,12 @@ public DbSet<RunConfiguration> RunConfigurations =>
 public DbSet<DatasetAttachment> DatasetAttachments =>
     Set<DatasetAttachment>();
 
+    public DbSet<ResearchExecution> ResearchExecutions => Set<ResearchExecution>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyConfiguration(new ResearchExecutionConfiguration());
         // M03 - Research Studio persistence.
 modelBuilder.ApplyConfiguration(
     new ResearchProjectConfiguration());
