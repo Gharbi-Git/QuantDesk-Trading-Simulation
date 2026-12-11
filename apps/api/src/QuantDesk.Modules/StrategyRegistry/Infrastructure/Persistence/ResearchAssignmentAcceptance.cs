@@ -1,0 +1,252 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using QuantDesk.Modules.Infrastructure.Persistence;
+using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
+using QuantDesk.Modules.StrategyRegistry.Application.Execution;
+using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
+
+namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
+
+// Guarded transport acceptance, not production dispatch. The claim transaction
+// records STOPPING/POLICY_REVOKED before disclosing any archive; a worker can
+// exercise its actual assignment/journal/stop path but cannot get a run lease.
+public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceArchiveReader archives,
+    TimeProvider clock, ResearchAssignmentAcceptanceOptions options,
+    IReadOnlyList<ApprovedExecutionEnvironment> environments) : IResearchAssignmentAcceptance
+{
+    private static readonly string[] Capabilities = ["cancellation", "process-output", "python-entrypoint"];
+    private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static readonly string AbsentClaimHash = Hash("qd-assignment-acceptance-v1:abandoned-before-claim");
+    private static bool ClaimId(string id)
+    {
+        if (id.Length > 100) return false;
+        var parts = id.Split('-');
+        return parts.Length == 4 && parts[2] == "claim" && new[] { parts[0], parts[1], parts[3] }
+            .All(p => p.Length > 0 && p.All(char.IsAsciiDigit));
+    }
+    private string ClaimHash(int slots) => Hash(JsonSerializer.Serialize(new { protocol = "qd-assignment-acceptance-v1", options.ProjectId, options.EnvironmentDigest, slots, caps = Capabilities }, ExecutionWire.Json));
+    private bool PilotReceipt(ResearchWorkerClaimReceipt receipt) => ClaimId(receipt.RequestId) && Enumerable.Range(1,32).Any(slots => receipt.IntentHash == ClaimHash(slots));
+    private static ExecutionReply Reject(int status) => new(status, new { accepted = false });
+    private static ExecutionReply Ok(object body) => new(200, body);
+
+    private async Task<bool> LocalDatabaseAsync(string workerId, CancellationToken ct)
+    {
+        if (!options.Valid || workerId != options.WorkerId || !environments.Any(x => x.Digest == options.EnvironmentDigest)) return false;
+        var connection = db.Database.GetConnectionString();
+        if (string.IsNullOrEmpty(connection)) return false;
+        var parsed = new NpgsqlConnectionStringBuilder(connection);
+        if (parsed.Database != "quantdesk_m03_test" || parsed.Host is not ("127.0.0.1" or "localhost")) return false;
+        return await db.Database.SqlQueryRaw<string>("SELECT current_database() AS \"Value\"").SingleAsync(ct) == "quantdesk_m03_test";
+    }
+
+    private async Task<ResearchExecutionWorker?> AuthenticateLockedAsync(string workerId, string token, CancellationToken ct)
+    {
+        if (token is not { Length: >= 32 and <= 8192 } || !token.All(c => c is >= '!' and <= '~')) return null;
+        var worker = await db.ResearchExecutionWorkers.FromSqlInterpolated($"SELECT * FROM research_execution_workers WHERE id = {workerId} FOR UPDATE")
+            .AsNoTracking().SingleOrDefaultAsync(ct);
+        if (worker is null || !worker.Enabled || !CryptographicOperations.FixedTimeEquals(
+            Convert.FromHexString(worker.TokenSha256), SHA256.HashData(Encoding.ASCII.GetBytes(token)))) return null;
+        return worker;
+    }
+
+    public async Task<bool> ReadyAsync(string workerId, string token, CancellationToken ct)
+    {
+        if (!await LocalDatabaseAsync(workerId, ct)) return false;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await ResearchCoordinatorTransaction.LockAsync(db, ct);
+        return await AuthenticateLockedAsync(workerId, token, ct) is not null &&
+            await db.ResearchProjects.AnyAsync(p => p.Id == options.ProjectId && p.DeletedAtUtc == null, ct);
+    }
+
+    public async Task<ExecutionReply> ExchangeAsync(WorkerDeliveryRequest request, string token, CancellationToken ct)
+    {
+        if (!await LocalDatabaseAsync(request.WorkerId, ct)) return Reject(503);
+        WorkerDeliveryRequest r;
+        try
+        {
+            r = WorkerPrivateProtocol.Parse(JsonSerializer.SerializeToUtf8Bytes(new { protocol = "qd-local-worker-v1", operation = request.Operation,
+                requestId = request.RequestId, payload = request.Payload }, ExecutionWire.Json));
+        }
+        catch (JsonException) { return Reject(400); }
+        if (r.WorkerId != request.WorkerId || r.Operation is not ("claim" or "resolveClaim" or "progress" or "renew")) return Reject(503);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await ResearchCoordinatorTransaction.LockAsync(db, ct);
+        if (await AuthenticateLockedAsync(r.WorkerId, token, ct) is null) return Reject(401);
+        var now = ResearchCoordinatorTransaction.Now(clock);
+        var response = r.Operation switch
+        {
+            "claim" => await ClaimAsync(r, now, ct),
+            "resolveClaim" => await ResolveAsync(r, now, ct),
+            _ => await AttemptExchangeAsync(r, now, ct)
+        };
+        // A rejected request can still contain an authoritative expiry/fence.
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        if (response.Body is PendingLease lease)
+        {
+            // Compute remaining validity AFTER the commit. Never replay a full TTL.
+            var remaining = (long)Math.Floor((lease.ExpiresAtUtc - ResearchCoordinatorTransaction.Now(clock)).TotalMilliseconds);
+            if (remaining <= 0 || remaining > 120000) return Reject(409);
+            return Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, directive = "STOP_ONLY",
+                stopDirective = new { reason = lease.StopReason, requestedAt = ExecutionWire.Utc(lease.StopRequestedAtUtc), stateRevision = lease.StateRevision } });
+        }
+        return response;
+    }
+
+    private async Task<bool> OtherReceiptAsync(string worker, string request, CancellationToken ct) =>
+        await db.ResearchWorkerDeliveries.AnyAsync(x => x.WorkerId == worker && x.RequestId == request, ct) ||
+        await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.WorkerId == worker && x.RequestId == request, ct);
+
+    private async Task<ResearchWorkerAssignment?> BuildAssignmentAsync(ResearchExecution e, ResearchExecutionAttempt a, CancellationToken ct)
+    {
+        // Bound the disclosure to the explicitly nominated project and its immutable revision.
+        if (e.ProjectId != options.ProjectId) return null;
+        var project = await db.ResearchProjects.FromSqlInterpolated($"SELECT * FROM research_projects WHERE id = {e.ProjectId} AND owner_user_id = {e.OwnerUserId} AND deleted_at_utc IS NULL FOR NO KEY UPDATE")
+            .AsNoTracking().SingleOrDefaultAsync(ct);
+        if (project is null) return null;
+        if (!await db.WorkspaceRevisions.AnyAsync(r => r.ProjectId == e.ProjectId && r.Id == e.RevisionId && r.SourceArchiveId == e.ArchiveId && r.RevisionNumber == e.RevisionNumber, ct)) return null;
+        var archive = await db.SourceArchives.AsNoTracking().SingleOrDefaultAsync(x => x.ProjectId == e.ProjectId && x.Id == e.ArchiveId, ct);
+        if (archive is null || archive.CompressedSizeBytes is < 1 or > 8 * 1024 * 1024) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(e.SpecificationJson);
+            var spec = document.RootElement;
+            var source = spec.GetProperty("source"); var environment = spec.GetProperty("environment"); var resources = spec.GetProperty("resources");
+            if (source.GetProperty("projectId").GetGuid() != e.ProjectId || source.GetProperty("revisionId").GetGuid() != e.RevisionId ||
+                source.GetProperty("snapshotId").GetGuid() != e.RevisionId || source.GetProperty("archiveRef").GetGuid() != archive.Id ||
+                source.GetProperty("archiveDigest").GetString() != archive.Digest || source.GetProperty("archiveSizeBytes").GetInt64() != archive.CompressedSizeBytes ||
+                source.GetProperty("entryPointFileId").GetString() != e.EntryPointFileId || source.GetProperty("entryPointPath").GetString() != e.EntryPointPath ||
+                environment.GetProperty("digest").GetString() != options.EnvironmentDigest ||
+                !environments.Any(x => x.Digest == options.EnvironmentDigest && x.ProfileId == environment.GetProperty("profileId").GetString() &&
+                    x.EnvironmentId == environment.GetProperty("environmentId").GetString() && x.Version == environment.GetProperty("version").GetString() &&
+                    x.PythonVersion == environment.GetProperty("pythonVersion").GetString()) ||
+                spec.GetProperty("mode").GetString() != "SCRIPT" || resources.GetProperty("profileId").GetString() != "standard" ||
+                resources.GetProperty("policyVersion").GetString() != "mvp-001" || spec.GetProperty("parameters").EnumerateObject().Any() ||
+                spec.GetProperty("datasets").GetArrayLength() != 0 ||
+                !spec.GetProperty("requiredCapabilities").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).SequenceEqual(Capabilities)) return null;
+            if (archives.Read(archive).ResolvePythonEntryPoint(e.EntryPointFileId) != e.EntryPointPath || WorkerPrivateProtocol.Bytes(e.EntryPointPath) > 512) return null;
+            var bytes = archive.GetVerifiedContent();
+            var metadata = JsonSerializer.Serialize(new { archive.FormatVersion, archive.Digest, archive.CompressedSizeBytes,
+                archive.UncompressedSizeBytes, archive.EntryCount }, ExecutionWire.Json);
+            return new(new(e.Id.ToString("D"), a.Id.ToString("D"), a.WorkerId, a.FenceGeneration), e.OwnerUserId.ToString("D"),
+                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", "mvp-001", "standard", metadata, Convert.ToHexStringLower(bytes));
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return null; }
+    }
+
+    private async Task<ExecutionReply> ClaimAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
+    {
+        var slots = r.Payload.GetProperty("freeSlots").GetInt32();
+        var caps = r.Payload.GetProperty("capabilities").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).ToArray();
+        if (!ClaimId(r.RequestId) || !caps.SequenceEqual(Capabilities)) return Reject(400);
+        if (await OtherReceiptAsync(r.WorkerId, r.RequestId, ct)) return Reject(409);
+        var hash = ClaimHash(slots);
+        var old = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct);
+        if (old is not null)
+        {
+            if (old.IntentHash != hash) return Reject(409);
+            if (old.AttemptId is not { } oldId) return Ok(new { requestId = r.RequestId, job = (ResearchWorkerAssignment?)null });
+            var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == oldId, ct);
+            var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);
+            if (e.ProjectId != options.ProjectId || !PilotReceipt(old)) return Reject(409);
+            ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
+            if (!CanStop(e, a, now)) return Reject(409);
+            var replay = await BuildAssignmentAsync(e, a, ct);
+            var afterRead = ResearchCoordinatorTransaction.Now(clock);
+            ResearchCoordinatorTransaction.Advance(db, e, a, afterRead, true);
+            return replay is null || !CanStop(e, a, afterRead) ? Reject(409) : Ok(new { requestId = r.RequestId, job = replay });
+        }
+        ResearchWorkerAssignment? job = null;
+        // Pilot is always one attempt per worker, independent of advertised slots.
+        if (slots > 0 && !await db.ResearchExecutionAttempts.AnyAsync(x => x.WorkerId == r.WorkerId && x.ReleasedAtUtc == null, ct) &&
+            await db.ResearchExecutionAttempts.CountAsync(x => x.ReleasedAtUtc == null, ct) < 32)
+        {
+            var queued = await db.ResearchExecutions.Where(e => e.ProjectId == options.ProjectId && e.State == "QUEUED" && e.QueueDeadlineUtc > now &&
+                !db.ResearchExecutionAttempts.Any(a => a.OwnerUserId == e.OwnerUserId && a.ReleasedAtUtc == null))
+                .OrderBy(e => e.SubmittedAtUtc).ThenBy(e => e.Id).Take(2).ToListAsync(ct);
+            foreach (var e in queued)
+            {
+                var a = ResearchExecutionAttempt.Claim(e, r.WorkerId, now);
+                job = await BuildAssignmentAsync(e, a, ct);
+                if (job is null) continue;
+                var afterRead = ResearchCoordinatorTransaction.Now(clock);
+                if (afterRead >= a.LeaseExpiresAtUtc || afterRead >= e.QueueDeadlineUtc) { job = null; break; }
+                e.MarkClaimed(now); ResearchCoordinatorTransaction.StateEvent(db, e);
+                if (!e.RequestClaimedStop("POLICY_REVOKED", now)) throw new InvalidOperationException("Assignment acceptance must be stop-only.");
+                a.BeginStopping(now); ResearchCoordinatorTransaction.StateEvent(db, e);
+                db.ResearchExecutionAttempts.Add(a);
+                break;
+            }
+        }
+        db.ResearchWorkerClaimReceipts.Add(ResearchWorkerClaimReceipt.Record(r.WorkerId, r.RequestId, hash,
+            job is null ? null : Guid.ParseExact(job.Key.AttemptId, "D"), now));
+        return Ok(new { requestId = r.RequestId, job });
+    }
+
+    private async Task<ExecutionReply> ResolveAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
+    {
+        var claimId = r.Payload.GetProperty("claimId").GetString()!;
+        if (!ClaimId(claimId) || r.RequestId != claimId + "-resolve" || await OtherReceiptAsync(r.WorkerId, claimId, ct) || await OtherReceiptAsync(r.WorkerId, r.RequestId, ct) ||
+            await db.ResearchWorkerClaimReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct)) return Reject(409);
+        var old = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == claimId, ct);
+        bool resolved;
+        if (old is null)
+        {
+            // Tombstone the original ID in the same namespace as claims. A late
+            // request can no longer allocate an attempt after the worker clears its intent.
+            db.ResearchWorkerClaimReceipts.Add(ResearchWorkerClaimReceipt.Record(r.WorkerId, claimId, AbsentClaimHash, null, now));
+            resolved = true;
+        }
+        else if (old.AttemptId is not { } attemptId) resolved = true;
+        else
+        {
+            var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == attemptId, ct);
+            var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);
+            if (e.ProjectId != options.ProjectId || !PilotReceipt(old)) return Reject(409);
+            ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
+            resolved = e.IsTerminal && a.ReleasedAtUtc is not null;
+        }
+        return Ok(new { requestId = r.RequestId, workerId = r.WorkerId, claimId, resolved });
+    }
+
+    private bool CanStop(ResearchExecution e, ResearchExecutionAttempt a, DateTime now) =>
+        e.ProjectId == options.ProjectId && e.State == "STOPPING" && e.StopReason == "POLICY_REVOKED" &&
+        e.StopRequestedAtUtc.HasValue && !a.Quarantined && a.ReleasedAtUtc is null && a.FenceGeneration == 1 && now < a.LeaseExpiresAtUtc;
+
+    private sealed record PendingLease(DateTime ExpiresAtUtc, string StopReason, DateTime StopRequestedAtUtc, long StateRevision);
+
+    private async Task<ExecutionReply> AttemptExchangeAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
+    {
+        if (r.Key is not { } key || !Guid.TryParseExact(key.ExecutionId, "D", out var execution) || execution.ToString("D") != key.ExecutionId ||
+            !Guid.TryParseExact(key.AttemptId, "D", out var attempt) || attempt.ToString("D") != key.AttemptId || key.FenceGeneration != 1) return Reject(409);
+        var a = await db.ResearchExecutionAttempts.SingleOrDefaultAsync(x => x.Id == attempt && x.ExecutionId == execution && x.WorkerId == r.WorkerId, ct);
+        if (a is null) return Reject(409);
+        var e = await db.ResearchExecutions.SingleAsync(x => x.Id == execution, ct);
+        var claim = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.AttemptId == a.Id, ct);
+        if (e.ProjectId != options.ProjectId || claim is null || !PilotReceipt(claim) ||
+            r.RequestId != claim.RequestId + (r.Operation == "progress" ? "-preparing" : "-lease-0")) return Reject(409);
+        ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
+        if (!CanStop(e, a, now) ||
+            await db.ResearchWorkerClaimReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct) ||
+            await db.ResearchWorkerDeliveries.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct)) return Reject(409);
+        var old = await db.ResearchWorkerRenewalReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId, ct);
+        // Progress is a read-only readiness echo: no state change, no permission to launch.
+        if (r.Operation == "progress") return old is not null ? Reject(409) : Ok(new { requestId = r.RequestId, key, accepted = true });
+        DateTime cap;
+        if (old is not null)
+        {
+            if (old.AttemptId != a.Id || old.FenceGeneration != key.FenceGeneration || old.Directive != "STOP_ONLY") return Reject(409);
+            cap = old.LeaseExpiresAtUtc < a.LeaseExpiresAtUtc ? old.LeaseExpiresAtUtc : a.LeaseExpiresAtUtc;
+        }
+        else
+        {
+            if (!a.Renew(now)) return Reject(409);
+            cap = a.LeaseExpiresAtUtc;
+            db.ResearchWorkerRenewalReceipts.Add(ResearchWorkerRenewalReceipt.Record(a, r.RequestId, "STOP_ONLY"));
+        }
+        return cap <= now ? Reject(409) : Ok(new PendingLease(cap, e.StopReason!, e.StopRequestedAtUtc!.Value, e.StateRevision));
+    }
+}

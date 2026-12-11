@@ -82,4 +82,19 @@ public sealed class ResearchWorkerEvidenceTests
         Assert.Throws<JsonException>(() => WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(noAllocation with { CleanupObservation = observation with { Nanoseconds = 1000000000 } },ExecutionWire.Json)));
     }
 
+    [Fact]
+    public void AssignmentWireFixtureMatchesRustJobShape()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "ResearchWorkerAssignmentFixture.json")));
+        var expected = fixture.RootElement.GetProperty("claim").GetProperty("job");
+        var job = expected.Deserialize<ResearchWorkerAssignment>(ExecutionWire.Json)!;
+        Assert.NotNull(job);
+        Assert.True(JsonElement.DeepEquals(expected, JsonSerializer.SerializeToElement(job, ExecutionWire.Json)));
+        Assert.Equal(job.SourceDigest, "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Convert.FromHexString(job.ArchiveHex))));
+        Assert.Equal("models/analyse_é.py", job.EntryPath);
+        Assert.Equal("STOP_ONLY", fixture.RootElement.GetProperty("lease").GetProperty("directive").GetString());
+        Assert.False(ResearchAssignmentAcceptanceOptions.Disabled.Valid);
+        Assert.True(new ResearchAssignmentAcceptanceOptions(true, job.Key.WorkerId, Guid.NewGuid(), job.EnvironmentDigest).Valid);
+    }
+
 }

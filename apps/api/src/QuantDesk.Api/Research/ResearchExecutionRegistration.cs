@@ -18,6 +18,15 @@ public static class ResearchExecutionRegistration
         services.AddScoped<IResearchExecutionService, ResearchExecutionService>();
         services.AddScoped<IResearchWorkerRegistry, ResearchWorkerRegistry>();
         services.AddScoped<IResearchWorkerDeliveryIntake, ResearchWorkerDeliveryIntake>();
+        var section = configuration.GetSection("ResearchExecution:AssignmentAcceptance");
+        var enabled = section.GetValue<bool>("Enabled");
+        var acceptance = enabled ? new ResearchAssignmentAcceptanceOptions(true, section["WorkerId"] ?? "",
+            section.GetValue<Guid>("ProjectId"), section["EnvironmentDigest"] ?? "") : ResearchAssignmentAcceptanceOptions.Disabled;
+        if (enabled && (!host.IsDevelopment() || !configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance") ||
+            !acceptance.Valid || !environments.Any(e => e.Digest == acceptance.EnvironmentDigest)))
+            throw new InvalidOperationException("Assignment acceptance requires explicit local Development configuration and an approved environment.");
+        services.AddSingleton(acceptance);
+        services.AddScoped<IResearchAssignmentAcceptance, ResearchAssignmentAcceptance>();
         if (host.IsDevelopment() && configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance"))
             services.AddHostedService<ResearchQueueExpiryService>();
         return services;

@@ -1,0 +1,47 @@
+use quantdesk_strategy_runner::runtime::source_archive::{
+    ArchiveMetadata, validate_source_archive,
+};
+use quantdesk_strategy_runner::runtime::validated_workspace::validate_workspace_paths;
+use quantdesk_strategy_runner::runtime::workspace_manifest::validate_workspace_hierarchy;
+use quantdesk_strategy_runner::worker::contracts::{Directive, Job, Lease};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+const FIXTURE: &str =
+    include_str!("../../../contracts/fixtures/worker-private/v1/assignment-acceptance.json");
+
+#[test]
+fn decodes_assignment_archive_and_stop_only_lease() {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let job: Job = serde_json::from_value(fixture["claim"]["job"].clone()).unwrap();
+    job.validate("assignment-fixture").unwrap();
+    let bytes = job.archive().unwrap();
+    let metadata = ArchiveMetadata::from_json(job.metadata.as_bytes()).unwrap();
+    let archive = validate_source_archive(&bytes, &metadata).unwrap();
+    let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+    let workspace = validate_workspace_paths(&hierarchy).unwrap();
+    assert_eq!(archive.digest(), job.source_digest);
+    assert_eq!(
+        workspace
+            .verify_python_entry_point(&job.entry_id, &job.entry_path)
+            .unwrap(),
+        job.entry_path
+    );
+    let lease: Lease = serde_json::from_value(fixture["lease"].clone()).unwrap();
+    assert_eq!(lease.directive, Directive::StopOnly);
+    assert_eq!(
+        lease.stop_directive.as_ref().unwrap().reason,
+        "POLICY_REVOKED"
+    );
+    assert!(
+        lease
+            .deadline(
+                &job.key,
+                &lease.request_id,
+                Instant::now(),
+                Duration::from_secs(2),
+            )
+            .is_ok()
+    );
+    assert!(job.validate("different-worker").is_err());
+}
