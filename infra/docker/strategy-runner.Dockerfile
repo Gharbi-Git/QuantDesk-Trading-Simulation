@@ -22,7 +22,6 @@ COPY apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/Rules/Unicode/CaseFo
 
 WORKDIR /repo/services/strategy-runner
 
-
 RUN set -eu; \
     cargo build --release --locked --bins \
         --message-format=json-render-diagnostics \
@@ -47,7 +46,6 @@ RUN set -eu; \
     ls -lh /opt/quantdesk/bin
 
 
-
 # Dedicated Linux test target.
 
 FROM build AS test
@@ -58,6 +56,12 @@ RUN rustup component add clippy --toolchain 1.100.0
 
 COPY tests/contracts/fixtures/source-archives/v1/ \
      ./tests/contracts/fixtures/source-archives/v1/
+
+# Authoritative shared C#/Rust worker protocol fixtures.
+# Required by Phase 9B compatibility tests.
+
+COPY contracts/fixtures/worker-private/v1/ \
+     ./contracts/fixtures/worker-private/v1/
 
 RUN mkdir -p /home/quantdesk \
     && chown -R 65532:65532 \
@@ -91,6 +95,7 @@ FROM debian:bookworm-slim AS source-provisioner
 COPY --from=build \
     /opt/quantdesk/bin/source-provisioner \
     /usr/local/bin/source-provisioner
+
 # Initialize the image directory used for fresh
 # Docker volume copy-up.
 #
