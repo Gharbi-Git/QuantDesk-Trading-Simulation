@@ -30,7 +30,7 @@ public sealed class ResearchExecutionAttemptConfiguration : IEntityTypeConfigura
         e.ToTable("research_execution_attempts", t =>
         {
             t.HasCheckConstraint("ck_research_attempt_deadline", "preparation_deadline_utc > claimed_at_utc AND absolute_deadline_utc >= preparation_deadline_utc AND lease_expires_at_utc > claimed_at_utc AND (cleanup_deadline_utc IS NULL OR cleanup_deadline_utc >= claimed_at_utc)");
-            t.HasCheckConstraint("ck_research_attempt_fence", "((NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)) AND (released_at_utc IS NULL OR (NOT quarantined AND released_at_utc >= claimed_at_utc AND released_at_utc < lease_expires_at_utc))");
+            t.HasCheckConstraint("ck_research_attempt_fence", "((NOT quarantined AND fence_generation = 1 AND fenced_at_utc IS NULL) OR (quarantined AND fence_generation = 2 AND fenced_at_utc IS NOT NULL AND fenced_at_utc >= claimed_at_utc)) AND (released_at_utc IS NULL OR ((NOT quarantined AND released_at_utc >= claimed_at_utc AND released_at_utc < lease_expires_at_utc) OR (quarantined AND released_at_utc >= fenced_at_utc AND released_at_utc >= lease_expires_at_utc)))");
         });
         e.HasKey(x => x.Id).HasName("pk_research_execution_attempts");
         e.Property(x => x.AbsoluteDeadlineUtc).HasColumnName("absolute_deadline_utc");

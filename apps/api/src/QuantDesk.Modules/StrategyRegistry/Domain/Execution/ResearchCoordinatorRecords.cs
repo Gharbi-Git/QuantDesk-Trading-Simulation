@@ -79,6 +79,14 @@ public sealed class ResearchExecutionAttempt
             throw new InvalidOperationException("Attempt release requires current authority.");
         ReleasedAtUtc = now;
     }
+    internal void ReleaseRecovered(DateTime now)
+    {
+        if (!Quarantined || FenceGeneration != 2 || FencedAtUtc is not { } fenced || ReleasedAtUtc is not null ||
+            now.Kind != DateTimeKind.Utc || now < fenced || now < LeaseExpiresAtUtc)
+            throw new InvalidOperationException("Recovery requires abandoned fenced authority.");
+        // Retain fence and quarantine history; released_at is the capacity boundary.
+        ReleasedAtUtc = now;
+    }
     internal void Fence(DateTime now)
     {
         if (Quarantined || ReleasedAtUtc is not null) return;

@@ -77,7 +77,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                 requestId = request.RequestId, payload = request.Payload }, ExecutionWire.Json));
         }
         catch (JsonException) { return Reject(400); }
-        if (r.WorkerId != request.WorkerId || r.Operation is not ("claim" or "resolveClaim" or "progress" or "renew")) return Reject(503);
+        if (r.WorkerId != request.WorkerId || r.Operation is not ("claim" or "resolveClaim" or "progress" or "renew" or "recoverGrant" or "recovered")) return Reject(503);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await ResearchCoordinatorTransaction.LockAsync(db, ct);
         if (await AuthenticateLockedAsync(r.WorkerId, token, ct) is null) return Reject(401);
@@ -86,11 +86,17 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         {
             "claim" => await ClaimAsync(r, now, ct),
             "resolveClaim" => await ResolveAsync(r, now, ct),
+            "recoverGrant" or "recovered" => await RecoveryAsync(r, now, ct),
             _ => await AttemptExchangeAsync(r, now, ct)
         };
         // A rejected request can still contain an authoritative expiry/fence.
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (response.Body is PendingRecovery recovery)
+        {
+            var remaining = (long)Math.Floor((recovery.ExpiresAtUtc - ResearchCoordinatorTransaction.Now(clock)).TotalMilliseconds);
+            return remaining is > 0 and <= 60000 ? Ok(new { requestId = r.RequestId, job = recovery.Job, remainingMs = remaining, exclusiveAbandonment = true }) : Reject(409);
+        }
         if (response.Body is PendingLease lease)
         {
             // Compute remaining validity AFTER the commit. Never replay a full TTL.
@@ -108,7 +114,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         await db.ResearchWorkerDeliveries.AnyAsync(x => x.WorkerId == worker && x.RequestId == request, ct) ||
         await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.WorkerId == worker && x.RequestId == request, ct);
 
-    private async Task<ResearchWorkerAssignment?> BuildAssignmentAsync(ResearchExecution e, ResearchExecutionAttempt a, CancellationToken ct)
+    private async Task<ResearchWorkerAssignment?> BuildAssignmentAsync(ResearchExecution e, ResearchExecutionAttempt a, CancellationToken ct, bool recovery = false)
     {
         // Bound the disclosure to the explicitly nominated project and its immutable revision.
         if (e.ProjectId != options.ProjectId) return null;
@@ -139,7 +145,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             var bytes = archive.GetVerifiedContent();
             var metadata = JsonSerializer.Serialize(new { archive.FormatVersion, archive.Digest, archive.CompressedSizeBytes,
                 archive.UncompressedSizeBytes, archive.EntryCount }, ExecutionWire.Json);
-            return new(new(e.Id.ToString("D"), a.Id.ToString("D"), a.WorkerId, a.FenceGeneration), e.OwnerUserId.ToString("D"),
+            return new(new(e.Id.ToString("D"), a.Id.ToString("D"), a.WorkerId, recovery ? 1 : a.FenceGeneration), e.OwnerUserId.ToString("D"),
                 e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", "mvp-001", "standard", metadata, Convert.ToHexStringLower(bytes));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return null; }
@@ -220,6 +226,13 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             if (e.ProjectId != options.ProjectId || !PilotReceipt(old)) return Reject(409);
             ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
             resolved = e.IsTerminal && a.ReleasedAtUtc is not null;
+            // A lost claim response can be reconstructed for cleanup only, never
+            // as fresh launch authority. Keep the original identity/fence.
+            if (!resolved && options.EnableRecovery && a.Quarantined && now >= a.LeaseExpiresAtUtc)
+            {
+                var job = await BuildAssignmentAsync(e,a,ct,recovery:true);
+                if (job is not null) return Ok(new { requestId = r.RequestId, workerId = r.WorkerId, claimId, resolved = false, job });
+            }
         }
         return Ok(new { requestId = r.RequestId, workerId = r.WorkerId, claimId, resolved });
     }
@@ -276,5 +289,115 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             db.ResearchWorkerRenewalReceipts.Add(ResearchWorkerRenewalReceipt.Record(a, r.RequestId, directive));
         }
         return cap <= now ? Reject(409) : Ok(new PendingLease(cap, e.StopReason, e.StopRequestedAtUtc, e.StateRevision));
+    }
+
+    private const int RecoverySeconds = 60;
+    private sealed record PendingRecovery(ResearchWorkerAssignment Job, DateTime ExpiresAtUtc);
+    private static QecObservationTime At(DateTime value) => QecObservationTime.Parse(ExecutionWire.Utc(value));
+
+    private async Task<ExecutionReply> RecoveryAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
+    {
+        if (!options.EnableRecovery || r.Record is not { } record || r.Key is not { FenceGeneration: 1 } key ||
+            !Guid.TryParseExact(key.AttemptId,"D",out var attempt) || !Guid.TryParseExact(key.ExecutionId,"D",out var execution) ||
+            key.AttemptId != attempt.ToString("D") || key.ExecutionId != execution.ToString("D")) return Reject(409);
+        var a = await db.ResearchExecutionAttempts.SingleOrDefaultAsync(x => x.Id == attempt && x.ExecutionId == execution && x.WorkerId == r.WorkerId,ct);
+        if (a is null) return Reject(409);
+        var e = await db.ResearchExecutions.SingleAsync(x => x.Id == execution,ct);
+        var claim = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.AttemptId == a.Id && x.WorkerId == a.WorkerId,ct);
+        if (claim is null || !PilotReceipt(claim) || e.ProjectId != options.ProjectId) return Reject(409);
+        using var spec = JsonDocument.Parse(e.SpecificationJson);
+        var source = spec.RootElement.GetProperty("source");
+        if (record.ResearcherId != e.OwnerUserId.ToString("D") || record.RevisionId != e.RevisionId.ToString("D") ||
+            record.SourceDigest != source.GetProperty("archiveDigest").GetString() || record.EnvironmentDigest != options.EnvironmentDigest ||
+            record.EnvironmentDigest != spec.RootElement.GetProperty("environment").GetProperty("digest").GetString() ||
+            record.EntryId != e.EntryPointFileId || record.EntryPath != e.EntryPointPath) return Reject(409);
+        var payload = Encoding.UTF8.GetBytes(r.Payload.GetRawText()); var hash = Hash(r.Payload.GetRawText());
+        var old = await db.ResearchWorkerDeliveries.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId,ct);
+        if (old is not null && (old.AttemptId != a.Id || old.FenceGeneration != 1 || old.Operation != r.Operation || old.PayloadSha256 != hash || !old.Payload.AsSpan().SequenceEqual(payload))) return Reject(409);
+        if (r.Operation == "recovered" && old is not null)
+            return old.Acknowledged ? Ok(new { requestId = r.RequestId, key, accepted = true }) : Reject(503);
+        if (await db.ResearchWorkerClaimReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId,ct) ||
+            await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && x.RequestId == r.RequestId,ct)) return Reject(409);
+        ResearchCoordinatorTransaction.Advance(db,e,a,now,true);
+        // A fence alone is not a native stop. Wait until the old execution
+        // lease has elapsed, and require trusted exclusive-host recovery.
+        if (!a.Quarantined || a.FenceGeneration != 2 || a.ReleasedAtUtc is not null || e.State != "RECONCILING" || now < a.LeaseExpiresAtUtc) return Reject(409);
+        if (r.Operation == "recoverGrant")
+        {
+            if (!ValidRecoveryId(r.RequestId)) return Reject(400);
+            var grants = db.ResearchWorkerDeliveries.Where(x => x.AttemptId == a.Id && x.Operation == "recoverGrant");
+            var latest = await grants.OrderByDescending(x => x.ReceivedAtUtc).FirstOrDefaultAsync(ct);
+            if (old is not null && (latest is null || latest.RequestId != old.RequestId || now >= old.ReceivedAtUtc.AddSeconds(RecoverySeconds))) return Reject(409);
+            if (old is null && ((latest is not null && now < latest.ReceivedAtUtc.AddSeconds(RecoverySeconds)) || await grants.CountAsync(ct) >= 128)) return Reject(409);
+            var job = await BuildAssignmentAsync(e,a,ct,recovery:true);
+            if (job is null) return Reject(409);
+            if (old is null) db.ResearchWorkerDeliveries.Add(ResearchWorkerDelivery.Record(r.WorkerId,r.RequestId,a.Id,1,"recoverGrant",hash,payload,now,null,0,true));
+            return Ok(new PendingRecovery(job,(old?.ReceivedAtUtc ?? now).AddSeconds(RecoverySeconds)));
+        }
+        const string suffix = "-evidence";
+        if (!r.RequestId.EndsWith(suffix,StringComparison.Ordinal)) return Reject(409);
+        var grantId = r.RequestId[..^suffix.Length];
+        if (!ValidRecoveryId(grantId)) return Reject(409);
+        var grant = await db.ResearchWorkerDeliveries.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.RequestId == grantId && x.AttemptId == a.Id && x.Operation == "recoverGrant",ct);
+        if (grant is null || now >= grant.ReceivedAtUtc.AddSeconds(RecoverySeconds) || now < grant.ReceivedAtUtc) return Reject(409);
+        var evidence = WorkerNativeEvidence.Parse(r.Payload);
+        if (!ValidRecoveredEvidence(evidence,grant.ReceivedAtUtc,now)) return Reject(409);
+        // QEC result requires a boolean launched. Do not fabricate it. A
+        // durable accepted start establishes launch; no RUN_ALLOWED receipt
+        // establishes nonlaunch for the guarded worker. Otherwise retain proof
+        // privately and quarantine until process-history policy is resolved.
+        var startRow = await db.ResearchWorkerDeliveries.AsNoTracking().SingleOrDefaultAsync(x => x.AttemptId == a.Id && x.Operation == "progress" && x.Acknowledged,ct);
+        string? startedAt = null;
+        if (startRow is not null)
+        {
+            using var startDoc = JsonDocument.Parse(startRow.Payload);
+            startedAt = WorkerProcessObservation.Parse(startDoc.RootElement.GetProperty("observation"),"PINNED_SCRIPT_ARGV").Timestamp;
+        }
+        var mayHaveLaunched = await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.AttemptId == a.Id && x.Directive == "RUN_ALLOWED",ct);
+        var settled = startedAt is not null || !mayHaveLaunched;
+        if (settled) SettleRecovery(e,a,startedAt,now);
+        db.ResearchWorkerDeliveries.Add(ResearchWorkerDelivery.Record(r.WorkerId,r.RequestId,a.Id,1,"recovered",hash,payload,now,null,0,settled));
+        return settled ? Ok(new { requestId = r.RequestId, key, accepted = true }) : Reject(503);
+    }
+
+    private static bool ValidRecoveryId(string id)
+    {
+        var parts = id.Split('-');
+        return id.Length <= 100 && parts.Length == 4 && parts[2] == "recovery" &&
+            new[] { parts[0], parts[1], parts[3] }.All(p => p.Length > 0 && p.All(char.IsAsciiDigit));
+    }
+
+    private static bool ValidRecoveredEvidence(WorkerNativeEvidence e, DateTime grant, DateTime now) =>
+        e.Outcome == "RecoveredAfterWorkerLoss" && !e.RequiresReconciliation && e.NeverAllocated is null && !e.GateReleased &&
+        e.SandboxRemoved && e.SourceDisposed && e.CaptureStatus == "Unavailable" && e.ObservedBytes == 0 && e.CapturedBytes == 0 &&
+        e.Stdout.Length == 0 && e.Stderr.Length == 0 && e.ProcessExitCode is null && e.OomKilled is null && e.StopReason is null &&
+        e.ControlSignal is null && e.StopDirective is null && e.CpuUsageUsec is null && e.MemoryLastBytes is null && e.CaptureIssue is null &&
+        e.RuntimeImageId is null && e.ProcessStartObservation is null && e.ProcessExitObservation is null &&
+        e.CleanupObservation is { Method: "RECOVERY_INVENTORY_ABSENT" } cleanup &&
+        QecObservationTime.Parse(cleanup.Timestamp).CompareTo(At(grant)) >= 0 && QecObservationTime.Parse(cleanup.Timestamp).CompareTo(At(now)) <= 0;
+
+    private void SettleRecovery(ResearchExecution e, ResearchExecutionAttempt a, string? startedAt, DateTime now)
+    {
+        var state = e.StopReason switch { "USER_CANCELLED" => "CANCELLED", "DEADLINE_EXCEEDED" => "TIMED_OUT", _ => "FAILED" };
+        var resultId = Guid.NewGuid();
+        using var doc = JsonDocument.Parse(e.SpecificationJson); var spec = doc.RootElement;
+        var source = spec.GetProperty("source").EnumerateObject().Where(p => p.Name is not ("archiveRef" or "archiveSizeBytes")).ToDictionary(p => p.Name,p => p.Value.Clone());
+        var process = new Dictionary<string,object> { ["launched"] = startedAt is not null };
+        if (startedAt is not null) process["startedAt"] = startedAt;
+        var output = new Dictionary<string,object> { ["status"] = startedAt is null ? "NOT_APPLICABLE" : "UNAVAILABLE", ["stdout"] = new { capturedBytes = 0 }, ["stderr"] = new { capturedBytes = 0 } };
+        if (startedAt is not null) output["reason"] = "COLLECTION_FAILED";
+        var result = new Dictionary<string,object> {
+            ["contractVersion"] = "1.0", ["executionId"] = e.Id, ["resultId"] = resultId, ["state"] = state,
+            ["submittedAt"] = ExecutionWire.Utc(e.SubmittedAtUtc), ["completedAt"] = ExecutionWire.Utc(now), ["process"] = process, ["output"] = output,
+            ["diagnostics"] = Array.Empty<object>(), ["structuredResults"] = new { status = "DISABLED", metrics = Array.Empty<object>(), tables = Array.Empty<object>(), charts = Array.Empty<object>() },
+            ["artifacts"] = new { status = "DISABLED", entries = Array.Empty<object>() }, ["resourceUsage"] = new Dictionary<string,long>(),
+            ["reproducibility"] = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string,object>(), datasets = Array.Empty<object>() }
+        };
+        if (e.StopReason is { } reason) result["stopReason"] = reason;
+        if (state == "FAILED") result["error"] = new { code = "INFRASTRUCTURE_FAILURE", message = "Execution authority was lost; verified recovery removed its native resources.", retryable = false };
+        e.SettleRecovered(now,state,resultId,JsonSerializer.Serialize(result,ExecutionWire.Json));
+        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence-1,now,"RESULT_AVAILABLE",JsonSerializer.Serialize(new { resultId },ExecutionWire.Json)));
+        db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence,now,"EXECUTION_COMPLETED",JsonSerializer.Serialize(new { state, stateRevision = e.StateRevision, resultId, completedAt = ExecutionWire.Utc(now) },ExecutionWire.Json)));
+        a.ReleaseRecovered(now);
     }
 }

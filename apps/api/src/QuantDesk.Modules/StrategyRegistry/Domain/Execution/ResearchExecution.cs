@@ -95,6 +95,15 @@ public sealed class ResearchExecution
         Transition("RECONCILING", now);
     }
 
+    internal void SettleRecovered(DateTime now, string state, Guid resultId, string resultJson)
+    {
+        var expected = StopReason switch { "USER_CANCELLED" => "CANCELLED", "DEADLINE_EXCEEDED" => "TIMED_OUT", _ => "FAILED" };
+        if (State != "RECONCILING" || state != expected || resultId == Guid.Empty || string.IsNullOrEmpty(resultJson))
+            throw new InvalidOperationException("Invalid recovered execution outcome.");
+        Transition(state, now);
+        ResultId = resultId; ResultJson = resultJson; CompletedAtUtc = now;
+        LatestEventSequence = checked(LatestEventSequence + 1);
+    }
     internal void BeginVerifiedFinalization(DateTime now)
     {
         if (State is not ("PREPARING" or "RUNNING" or "STOPPING")) throw new InvalidOperationException("Invalid finalization state.");

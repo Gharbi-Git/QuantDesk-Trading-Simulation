@@ -607,6 +607,9 @@ public sealed class ResearchCoordinatorFoundationTests
     [InlineData("cancel")]
     [InlineData("missing-start")]
     [InlineData("wrong-image")]
+    [InlineData("recover-lost-claim")]
+    [InlineData("recover-known-start")]
+    [InlineData("recover-unknown-start")]
     public async Task ObservedRunTransportCommitsOnlyBoundEvidence(string scenario)
     {
         var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -634,7 +637,7 @@ public sealed class ResearchCoordinatorFoundationTests
         }
         ResearchExecutionService Service(QuantDeskDbContext db) => new(db, new ZipSourceArchiveReader(), clock, environments);
         var image = "sha256:" + Hash("image-"+tag);
-        var options = new ResearchAssignmentAcceptanceOptions(true, worker, projectId, environment.Digest, true, image);
+        var options = new ResearchAssignmentAcceptanceOptions(true, worker, projectId, environment.Digest, true, image, EnableRecovery: true);
         const string first = "100-123456789-claim-1", blocked = "100-123456789-claim-2";
         object ClaimPayload(int slots = 1) => new { workerId = worker, freeSlots = slots, capabilities = new[] { "python-entrypoint", "process-output", "cancellation", "observed-process-v1" } };
         try
@@ -680,6 +683,75 @@ public sealed class ResearchCoordinatorFoundationTests
             var response = await Send("claim",first,ClaimPayload()); Assert.Equal(200,response.Status);
             var job = response.Body.GetProperty("job").Deserialize<ResearchWorkerAssignment>(ExecutionWire.Json)!;
             Assert.Equal(sourceDigest,job.SourceDigest); Assert.Equal(originalBytes,Convert.FromHexString(job.ArchiveHex));
+            if (scenario.StartsWith("recover-",StringComparison.Ordinal))
+            {
+                var recordForRecovery = new WorkerSourceRecord(job.Key,job.ResearcherId,job.RevisionId,job.SourceDigest,job.EnvironmentDigest,job.EntryId,job.EntryPath);
+                const string grantId = "200-123456789-recovery-0";
+                var lostClaim = scenario == "recover-lost-claim";
+                var knownStart = scenario == "recover-known-start";
+                if (!lostClaim)
+                {
+                    clock.Current = now.AddSeconds(1);
+                    Assert.Equal(200,(await Send("renew",first+"-lease-0",job.Key)).Status);
+                    if (knownStart)
+                    {
+                        clock.Current = now.AddSeconds(2);
+                        var observation = new WorkerProcessObservation(1,"PINNED_SCRIPT_ARGV",new string('c',64),123,clock.Current.ToUnixTimeSeconds(),0);
+                        Assert.Equal(200,(await Send("progress",first+"-running",new { key = job.Key, phase = "Running", observation })).Status);
+                        await using var db = await OpenAsync();
+                        Assert.Equal(200,(await Service(db).CancelAsync(owner,executionId,default)).Status);
+                    }
+                }
+                Assert.Equal(409,(await Send("recoverGrant",grantId,recordForRecovery)).Status);
+                clock.Current = now.AddSeconds(20);
+                if (lostClaim)
+                {
+                    var resolved = await Send("resolveClaim",first+"-resolve",new { workerId = worker, claimId = first });
+                    Assert.Equal(200,resolved.Status); Assert.False(resolved.Body.GetProperty("resolved").GetBoolean());
+                    Assert.Equal(job,resolved.Body.GetProperty("job").Deserialize<ResearchWorkerAssignment>(ExecutionWire.Json));
+                }
+                Assert.Equal(401,(await Send("recoverGrant",grantId,recordForRecovery,"wrong-credential-"+new string('a',32))).Status);
+                Assert.Equal(409,(await Send("recoverGrant",grantId,recordForRecovery with { RevisionId = Guid.NewGuid().ToString("D") })).Status);
+                var grant = await Send("recoverGrant",grantId,recordForRecovery);
+                Assert.Equal(200,grant.Status); Assert.True(grant.Body.GetProperty("exclusiveAbandonment").GetBoolean());
+                Assert.Equal(job,grant.Body.GetProperty("job").Deserialize<ResearchWorkerAssignment>(ExecutionWire.Json));
+                var ttl = grant.Body.GetProperty("remainingMs").GetInt64();
+                clock.Current = now.AddSeconds(21);
+                var replay = await Send("recoverGrant",grantId,recordForRecovery);
+                Assert.Equal(200,replay.Status); Assert.Equal(ttl-1000,replay.Body.GetProperty("remainingMs").GetInt64());
+                Assert.Equal(409,(await Send("recoverGrant","200-123456789-recovery-1",recordForRecovery)).Status);
+                Assert.Equal(409,(await Send("renew",first+"-lease-0",job.Key)).Status);
+                var cleanupProof = new WorkerCleanupObservation(1,"RECOVERY_INVENTORY_ABSENT",clock.Current.ToUnixTimeSeconds(),0);
+                var recovered = new WorkerNativeEvidence(recordForRecovery,"RecoveredAfterWorkerLoss",null,null,null,null,null,false,null,true,true,false,"Unavailable","","",0,0,null,null,0,0,0,0,null,null,cleanupProof);
+                Assert.Equal(409,(await Send("recovered","200-123456789-recovery-1-evidence",recovered)).Status);
+                Assert.Equal(409,(await Send("recovered",grantId+"-evidence",recovered with { CleanupObservation = cleanupProof with { UnixSeconds = now.ToUnixTimeSeconds() } })).Status);
+                var settled = lostClaim || knownStart;
+                Assert.Equal(settled ? 200 : 503,(await Send("recovered",grantId+"-evidence",recovered)).Status);
+                clock.Current = now.AddSeconds(90);
+                Assert.Equal(settled ? 200 : 503,(await Send("recovered",grantId+"-evidence",recovered)).Status);
+                Assert.Equal(409,(await Send("recoverGrant",grantId,recordForRecovery)).Status);
+                await using (var db = await OpenAsync())
+                {
+                    var physical = await db.ResearchExecutionAttempts.SingleAsync(x => x.ExecutionId == executionId);
+                    Assert.True(physical.Quarantined); Assert.Equal(2L,physical.FenceGeneration); Assert.Equal(settled,physical.ReleasedAtUtc.HasValue);
+                    var result = await Service(db).ResultAsync(owner,executionId,default);
+                    Assert.Equal(settled ? 200 : 409,result.Status);
+                    if (settled)
+                    {
+                        var body = Body(result);
+                        Assert.Equal(knownStart ? "CANCELLED" : "FAILED",body.GetProperty("state").GetString());
+                        Assert.Equal(knownStart,body.GetProperty("process").GetProperty("launched").GetBoolean());
+                        Assert.False(body.GetProperty("process").TryGetProperty("exitCode",out _));
+                    }
+                    else Assert.Equal("RECONCILING",Body(await Service(db).GetAsync(owner,executionId,default)).GetProperty("state").GetString());
+                }
+                if (settled)
+                {
+                    var resolved = await Send("resolveClaim",first+"-resolve",new { workerId = worker, claimId = first });
+                    Assert.True(resolved.Body.GetProperty("resolved").GetBoolean());
+                }
+                return;
+            }
             Assert.Equal(200,(await Send("progress",first+"-preparing",new { key = job.Key, phase = "Preparing" })).Status);
             Assert.Equal(409,(await Send("renew",first+"-lease-1",job.Key)).Status);
             clock.Current = now.AddSeconds(1);

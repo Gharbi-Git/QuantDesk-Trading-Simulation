@@ -134,6 +134,17 @@ impl Journal {
         self.sync()
     }
     pub fn stage_delivery(&self, delivery: &Delivery) -> Result<(), String> {
+        self.stage_delivery_inner(delivery, false)
+    }
+    // Only the recovery supervisor calls this after a fresh grant and verified
+    // cleanup. Preserve the old delivery until its replacement is fsynced.
+    pub fn stage_recovery_delivery(&self, delivery: &Delivery) -> Result<(), String> {
+        if delivery.operation != "recovered" {
+            return Err("not a recovery delivery".into());
+        }
+        self.stage_delivery_inner(delivery, true)
+    }
+    fn stage_delivery_inner(&self, delivery: &Delivery, recovery: bool) -> Result<(), String> {
         let key = &delivery.evidence.record.key;
         let pending = self.path(key, "pending")?;
         let record: Record =
@@ -158,7 +169,12 @@ impl Journal {
             if super::native::read_bounded(&path, MAX_MESSAGE)? == bytes {
                 return Ok(());
             }
-            return Err("conflicting staged delivery".into());
+            if !recovery {
+                return Err("conflicting staged delivery".into());
+            }
+            if self.delivery(&record)?.is_none() {
+                return Err("missing previous recovery delivery".into());
+            }
         }
         let tmp = self.path(key, "delivery-tmp")?;
         let mut f = OpenOptions::new()
@@ -304,6 +320,17 @@ mod tests {
             let j = Journal::open(&path, uid).unwrap();
             assert_eq!(j.pending().unwrap(), vec![record.clone()]);
             assert_eq!(j.delivery(&record).unwrap().unwrap().request_id, "stable");
+            let replacement = Delivery {
+                request_id: "recovered".into(),
+                operation: "recovered".into(),
+                evidence: Evidence::unlaunched(record.clone(), "RecoveredAfterWorkerLoss", false),
+            };
+            assert!(j.stage_delivery(&replacement).is_err());
+            j.stage_recovery_delivery(&replacement).unwrap();
+            assert_eq!(
+                j.delivery(&record).unwrap().unwrap().request_id,
+                "recovered"
+            );
             j.complete(&record.key).unwrap();
             assert!(j.delivery(&record).unwrap().is_none());
             assert!(j.pending().unwrap().is_empty());

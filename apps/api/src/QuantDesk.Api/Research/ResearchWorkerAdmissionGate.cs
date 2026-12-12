@@ -31,7 +31,7 @@ public static class ResearchWorkerAdmissionGate
                 var reply = await intake.ReceiveAsync(body,token,ct);
                 return Results.Json(reply.Body, ExecutionWire.Json, statusCode: reply.Status);
             }
-            if (body.Operation is "claim" or "resolveClaim" or "progress" or "renew")
+            if (body.Operation is "claim" or "resolveClaim" or "progress" or "renew" or "recoverGrant" or "recovered")
             {
                 var reply = await acceptance.ExchangeAsync(body,token,ct);
                 return Results.Json(reply.Body, ExecutionWire.Json, statusCode: reply.Status);

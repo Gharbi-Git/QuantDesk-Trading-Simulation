@@ -22,7 +22,7 @@ public static class ResearchExecutionRegistration
         var enabled = section.GetValue<bool>("Enabled");
         var acceptance = enabled ? new ResearchAssignmentAcceptanceOptions(true, section["WorkerId"] ?? "",
             section.GetValue<Guid>("ProjectId"), section["EnvironmentDigest"] ?? "",
-            section.GetValue<bool>("EnableObservedRuns"), section["RuntimeImageId"]) : ResearchAssignmentAcceptanceOptions.Disabled;
+            section.GetValue<bool>("EnableObservedRuns"), section["RuntimeImageId"], section.GetValue<bool>("EnableRecovery")) : ResearchAssignmentAcceptanceOptions.Disabled;
         if (enabled && (!host.IsDevelopment() || !configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance") ||
             !acceptance.Valid || !environments.Any(e => e.Digest == acceptance.EnvironmentDigest)))
             throw new InvalidOperationException("Assignment acceptance requires explicit local Development configuration and an approved environment.");

@@ -462,9 +462,22 @@ impl Worker {
             if reply["requestId"] != id
                 || reply["workerId"] != self.settings.worker_id
                 || reply["claimId"] != original
-                || reply["resolved"] != true
             {
-                return Err("uncertain claim remains unresolved".into());
+                return Err("claim resolution identity mismatch".into());
+            }
+            if reply["resolved"] != true {
+                // A fenced assignment returned for recovery is never dispatched.
+                // Persist its original record before dropping the claim intent.
+                let job: Job = decode(reply["job"].clone())?;
+                job.validate(&self.settings.worker_id)?;
+                let record = job.record();
+                if self.journal.seen(&record.key)? {
+                    if !self.journal.pending()?.contains(&record) {
+                        return Err("claim recovery journal mismatch".into());
+                    }
+                } else {
+                    self.journal.begin(&record)?;
+                }
             }
             self.journal.clear_claim()?;
         }
@@ -473,12 +486,16 @@ impl Worker {
                 return Err("journal belongs to different worker".into());
             }
             if let Some(delivery) = self.journal.delivery(&record)? {
-                send_delivery(self.coordinator.as_ref(), &delivery).await?;
-                if delivery.operation != "reconciliationRequired" {
+                // An accepted ordinary result may have lost its response. Replay
+                // first; never downgrade it. A failed replay is not evidence of
+                // abandonment: only a separate fenced recovery grant permits cleanup.
+                let replayed = send_delivery(self.coordinator.as_ref(), &delivery)
+                    .await
+                    .is_ok();
+                if replayed && delivery.operation != "reconciliationRequired" {
                     self.journal.complete(&record.key)?;
                     continue;
                 }
-                self.journal.clear_delivery(&record.key)?;
             }
             let id = format!("{session}-recovery-{index}");
             let sent = Instant::now();
@@ -510,7 +527,7 @@ impl Worker {
                 request_id: format!("{id}-evidence"),
                 evidence,
             };
-            self.journal.stage_delivery(&delivery)?;
+            self.journal.stage_recovery_delivery(&delivery)?;
             send_delivery(self.coordinator.as_ref(), &delivery).await?;
             self.journal.complete(&record.key)?;
         }

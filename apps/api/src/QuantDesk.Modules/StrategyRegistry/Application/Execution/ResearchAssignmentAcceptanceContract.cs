@@ -5,7 +5,7 @@ namespace QuantDesk.Modules.StrategyRegistry.Application.Execution;
 /// opt-in. Neither switch enables production dispatch.
 /// </summary>
 public sealed record ResearchAssignmentAcceptanceOptions(bool Enabled, string WorkerId, Guid ProjectId, string EnvironmentDigest,
-    bool EnableObservedRuns = false, string? RuntimeImageId = null)
+    bool EnableObservedRuns = false, string? RuntimeImageId = null, bool EnableRecovery = false)
 {
     public static ResearchAssignmentAcceptanceOptions Disabled { get; } = new(false, "", Guid.Empty, "");
     public bool Valid => Enabled && ExecutionWire.Identifier(WorkerId) && ProjectId != Guid.Empty && ExecutionWire.Digest(EnvironmentDigest) &&
