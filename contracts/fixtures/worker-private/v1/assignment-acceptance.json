@@ -36,5 +36,23 @@
       "requestedAt": "2026-12-11T12:00:00.000000Z",
       "stateRevision": 3
     }
+  },
+  "environmentSync": {
+    "protocol": "qd-local-worker-v1",
+    "operation": "environmentSync",
+    "requestId": "100-123456789-claim-10-environment",
+    "payload": {
+      "workerId": "assignment-fixture",
+      "environmentDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "runtimeImageId": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "state": "MISSING",
+      "canPrepare": true
+    }
+  },
+  "environmentSyncReply": {
+    "requestId": "100-123456789-claim-10-environment",
+    "workerId": "assignment-fixture",
+    "claimAllowed": false,
+    "prepareDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
 }

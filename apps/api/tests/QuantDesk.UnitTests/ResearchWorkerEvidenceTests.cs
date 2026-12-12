@@ -83,6 +83,24 @@ public sealed class ResearchWorkerEvidenceTests
     }
 
     [Fact]
+    public void EnvironmentPreflightFixtureIsBoundAndStrict()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"ResearchWorkerAssignmentFixture.json")));
+        var request = WorkerPrivateProtocol.Parse(Encoding.UTF8.GetBytes(fixture.RootElement.GetProperty("environmentSync").GetRawText()));
+        var reply = fixture.RootElement.GetProperty("environmentSyncReply");
+        Assert.Equal("environmentSync",request.Operation);
+        Assert.Equal(request.WorkerId,reply.GetProperty("workerId").GetString());
+        Assert.Equal(request.RequestId,reply.GetProperty("requestId").GetString());
+        Assert.Equal(request.Payload.GetProperty("environmentDigest").GetString(),reply.GetProperty("prepareDigest").GetString());
+        Assert.False(reply.GetProperty("claimAllowed").GetBoolean());
+        var raw = request.Payload.GetRawText();
+        using var malformed = JsonDocument.Parse(raw.Replace("MISSING","PREPARED",StringComparison.Ordinal));
+        Assert.Throws<JsonException>(() => Parse("environmentSync",request.RequestId,malformed.RootElement));
+        Assert.Throws<JsonException>(() => Parse("environmentSync",request.RequestId,new { workerId = request.WorkerId, environmentDigest = "invalid", runtimeImageId = request.Payload.GetProperty("runtimeImageId").GetString(), state = "MISSING", canPrepare = true }));
+        Assert.False(new ResearchAssignmentAcceptanceOptions(true,"w",Guid.NewGuid(),request.Payload.GetProperty("environmentDigest").GetString()!,EnableEnvironmentCoordination:true).Valid);
+    }
+
+    [Fact]
     public void AssignmentWireFixtureMatchesRustJobShape()
     {
         using var fixture = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "ResearchWorkerAssignmentFixture.json")));

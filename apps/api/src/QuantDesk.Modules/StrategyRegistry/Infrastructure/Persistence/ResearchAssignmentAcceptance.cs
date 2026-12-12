@@ -30,7 +30,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
     }
     private string ClaimHash(int slots) => ClaimHash(options, slots);
     private static string ClaimHash(ResearchAssignmentAcceptanceOptions config, int slots) => config.EnableObservedRuns
-        ? Hash(JsonSerializer.Serialize(new { protocol = "qd-observed-run-acceptance-v1", config.ProjectId, config.EnvironmentDigest, config.RuntimeImageId, slots, caps = ObservedCapabilities }, ExecutionWire.Json))
+        ? Hash(JsonSerializer.Serialize(new { protocol = config.EnableEnvironmentCoordination ? "qd-environment-coordination-v1" : "qd-observed-run-acceptance-v1", config.ProjectId, config.EnvironmentDigest, config.RuntimeImageId, slots, caps = ObservedCapabilities }, ExecutionWire.Json))
         : Hash(JsonSerializer.Serialize(new { protocol = "qd-assignment-acceptance-v1", config.ProjectId, config.EnvironmentDigest, slots, caps = Capabilities }, ExecutionWire.Json));
     private bool PilotReceipt(ResearchWorkerClaimReceipt receipt) => MatchesReceipt(options,receipt);
     internal static bool MatchesReceipt(ResearchAssignmentAcceptanceOptions config, ResearchWorkerClaimReceipt receipt) =>
@@ -77,13 +77,14 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                 requestId = request.RequestId, payload = request.Payload }, ExecutionWire.Json));
         }
         catch (JsonException) { return Reject(400); }
-        if (r.WorkerId != request.WorkerId || r.Operation is not ("claim" or "resolveClaim" or "progress" or "renew" or "recoverGrant" or "recovered")) return Reject(503);
+        if (r.WorkerId != request.WorkerId || r.Operation is not ("claim" or "resolveClaim" or "progress" or "renew" or "recoverGrant" or "recovered" or "environmentSync")) return Reject(503);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await ResearchCoordinatorTransaction.LockAsync(db, ct);
         if (await AuthenticateLockedAsync(r.WorkerId, token, ct) is null) return Reject(401);
         var now = ResearchCoordinatorTransaction.Now(clock);
         var response = r.Operation switch
         {
+            "environmentSync" => await EnvironmentSyncAsync(r, now, ct),
             "claim" => await ClaimAsync(r, now, ct),
             "resolveClaim" => await ResolveAsync(r, now, ct),
             "recoverGrant" or "recovered" => await RecoveryAsync(r, now, ct),
@@ -174,6 +175,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             ResearchCoordinatorTransaction.Advance(db, e, a, afterRead, true);
             return replay is null || !CanExchange(e, a, afterRead) ? Reject(409) : Ok(new { requestId = r.RequestId, job = replay });
         }
+        if (options.EnableEnvironmentCoordination && !await HasFreshEnvironmentAsync(r.WorkerId,r.RequestId,now,ct)) return Reject(409);
         ResearchWorkerAssignment? job = null;
         // Pilot is always one attempt per worker, independent of advertised slots.
         if (slots > 0 && !await db.ResearchExecutionAttempts.AnyAsync(x => x.WorkerId == r.WorkerId && x.ReleasedAtUtc == null, ct) &&
@@ -188,7 +190,8 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                 job = await BuildAssignmentAsync(e, a, ct);
                 if (job is null) continue;
                 var afterRead = ResearchCoordinatorTransaction.Now(clock);
-                if (afterRead >= a.LeaseExpiresAtUtc || afterRead >= e.QueueDeadlineUtc) { job = null; break; }
+                if (afterRead >= a.LeaseExpiresAtUtc || afterRead >= e.QueueDeadlineUtc ||
+                    (options.EnableEnvironmentCoordination && !await HasFreshEnvironmentAsync(r.WorkerId,r.RequestId,afterRead,ct))) { job = null; break; }
                 e.MarkClaimed(now); ResearchCoordinatorTransaction.StateEvent(db, e);
                 if (!options.EnableObservedRuns)
                 {
@@ -400,4 +403,80 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence,now,"EXECUTION_COMPLETED",JsonSerializer.Serialize(new { state, stateRevision = e.StateRevision, resultId, completedAt = ExecutionWire.Utc(now) },ExecutionWire.Json)));
         a.ReleaseRecovered(now);
     }
+
+    private const int InventorySeconds = 30;
+    private const string EnvironmentSuffix = "-environment";
+
+    private async Task<bool> HasFreshEnvironmentAsync(string worker, string claimId, DateTime now, CancellationToken ct)
+    {
+        var ticket = await db.ResearchEnvironmentPreflights.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == worker && x.ClaimId == claimId,ct);
+        if (ticket is null || !ticket.Current || ticket.Decision != "READY" || ticket.Digest != options.EnvironmentDigest ||
+            now < ticket.RecordedAtUtc || now >= ticket.RecordedAtUtc.AddSeconds(InventorySeconds)) return false;
+        var matching = environments.Where(x => x.Digest == ticket.Digest).ToArray();
+        if (matching.Length != 1) return false;
+        var env = matching[0];
+        return await db.ResearchEnvironmentIdentities.AnyAsync(x => x.Digest == ticket.Digest && x.RuntimeImageId == options.RuntimeImageId &&
+            x.EnvironmentId == env.EnvironmentId && x.Version == env.Version && x.ProfileId == env.ProfileId && x.PythonVersion == env.PythonVersion,ct);
+    }
+
+    // Called under the same transaction/advisory lock as claim and settlement.
+    // The local host must be exclusively owned by this authenticated worker.
+    private async Task<ExecutionReply> EnvironmentSyncAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
+    {
+        if (!options.EnableEnvironmentCoordination || !options.EnableObservedRuns || !r.RequestId.EndsWith(EnvironmentSuffix,StringComparison.Ordinal)) return Reject(503);
+        var claimId = r.RequestId[..^EnvironmentSuffix.Length];
+        if (!ClaimId(claimId) || await OtherReceiptAsync(r.WorkerId,r.RequestId,ct) || await OtherReceiptAsync(r.WorkerId,claimId,ct) ||
+            await db.ResearchWorkerClaimReceipts.AnyAsync(x => x.WorkerId == r.WorkerId && (x.RequestId == claimId || x.RequestId == r.RequestId),ct)) return Reject(409);
+        var digest = r.Payload.GetProperty("environmentDigest").GetString()!;
+        var image = r.Payload.GetProperty("runtimeImageId").GetString()!;
+        if (digest != options.EnvironmentDigest || image != options.RuntimeImageId) return Reject(409);
+        // Unreleased attempts, including quarantined attempts, prohibit all cache maintenance.
+        if (await db.ResearchExecutionAttempts.AnyAsync(x => x.WorkerId == r.WorkerId && x.ReleasedAtUtc == null,ct)) return Reject(409);
+        var matching = environments.Where(x => x.Digest == digest).ToArray();
+        if (matching.Length != 1) return Reject(409);
+        var env = matching[0];
+        var identity = await db.ResearchEnvironmentIdentities.SingleOrDefaultAsync(x => x.Digest == digest,ct);
+        if (identity is not null && (identity.EnvironmentId != env.EnvironmentId || identity.Version != env.Version ||
+            identity.ProfileId != env.ProfileId || identity.PythonVersion != env.PythonVersion || identity.RuntimeImageId != image)) return Reject(409);
+        if (identity is null && await db.ResearchEnvironmentIdentities.AnyAsync(x => x.EnvironmentId == env.EnvironmentId && x.Version == env.Version,ct)) return Reject(409);
+        var hash = Hash(r.Payload.GetRawText());
+        var old = await db.ResearchEnvironmentPreflights.SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.ClaimId == claimId,ct);
+        if (old is not null)
+        {
+            if (!old.Current || old.Digest != digest || old.PayloadHash != hash || now < old.RecordedAtUtc || now >= old.RecordedAtUtc.AddSeconds(InventorySeconds)) return Reject(409);
+            return SyncReply(r,old.Decision,digest);
+        }
+        // Check demand without allocating an attempt. Immutable specification is
+        // verified again by BuildAssignmentAsync before any source disclosure.
+        var queued = await db.ResearchExecutions.AsNoTracking().Where(e => e.ProjectId == options.ProjectId && e.State == "QUEUED" && e.QueueDeadlineUtc > now).Select(e => e.SpecificationJson).Take(32).ToListAsync(ct);
+        var demand = queued.Any(spec => MatchesEnvironment(spec,env));
+        var ready = r.Payload.GetProperty("state").GetString() == "READY";
+        var decision = !demand ? "WAIT" : ready ? "READY" : r.Payload.GetProperty("canPrepare").GetBoolean() ? "PREPARE" : "WAIT";
+        // A fresh idle observation supersedes any previous ticket before issuing
+        // a new one. Save the invalidation before INSERT to respect the unique
+        // partial index, but commit both writes in the enclosing transaction.
+        var previous = await db.ResearchEnvironmentPreflights.Where(x => x.WorkerId == r.WorkerId && x.Current).ToListAsync(ct);
+        foreach (var ticket in previous) ticket.Supersede();
+        if (previous.Count != 0) await db.SaveChangesAsync(ct);
+        if (identity is null) db.ResearchEnvironmentIdentities.Add(ResearchEnvironmentIdentity.Record(digest,env.EnvironmentId,env.Version,env.ProfileId,env.PythonVersion,image,now));
+        // No durable WAIT receipt is needed for an idle poll with no demand;
+        // no claim or maintenance authority is created in that response.
+        if (demand) db.ResearchEnvironmentPreflights.Add(ResearchEnvironmentPreflight.Record(r.WorkerId,claimId,digest,hash,decision,now));
+        return SyncReply(r,decision,digest);
+    }
+
+    private static bool MatchesEnvironment(string specification, ApprovedExecutionEnvironment env)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(specification);
+            var value = doc.RootElement.GetProperty("environment");
+            return value.GetProperty("digest").GetString() == env.Digest && value.GetProperty("profileId").GetString() == env.ProfileId &&
+                value.GetProperty("environmentId").GetString() == env.EnvironmentId && value.GetProperty("version").GetString() == env.Version && value.GetProperty("pythonVersion").GetString() == env.PythonVersion;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { return false; }
+    }
+
+    private static ExecutionReply SyncReply(WorkerDeliveryRequest r,string decision,string digest) =>
+        Ok(new { requestId = r.RequestId, workerId = r.WorkerId, claimAllowed = decision == "READY", prepareDigest = decision == "PREPARE" ? digest : null });
 }

@@ -15,6 +15,48 @@ pub fn digest(value: &str) -> bool {
     })
 }
 
+/// Local pilot-only preclaim cache observation. Paths and installation commands
+/// are never provided by the coordinator; only the registered digest is selectable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentInventory {
+    pub worker_id: String,
+    pub environment_digest: String,
+    pub runtime_image_id: String,
+    pub state: String,
+    pub can_prepare: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentSyncReply {
+    pub request_id: String,
+    pub worker_id: String,
+    pub claim_allowed: bool,
+    pub prepare_digest: Option<String>,
+}
+
+impl EnvironmentSyncReply {
+    pub fn validate(&self, id: &str, inventory: &EnvironmentInventory) -> Result<(), String> {
+        if self.request_id != id
+            || self.worker_id != inventory.worker_id
+            || !digest(&inventory.environment_digest)
+            || !digest(&inventory.runtime_image_id)
+            || !matches!(inventory.state.as_str(), "READY" | "MISSING")
+            || (inventory.state == "READY" && inventory.can_prepare)
+            || (self.claim_allowed && (inventory.state != "READY" || self.prepare_digest.is_some()))
+            || self.prepare_digest.as_ref().is_some_and(|d| {
+                d != &inventory.environment_digest
+                    || inventory.state != "MISSING"
+                    || !inventory.can_prepare
+            })
+        {
+            return Err("invalid environment coordination response".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Key {

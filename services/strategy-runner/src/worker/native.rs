@@ -1,5 +1,5 @@
 //! Adapter over the E/D runtime. Never launches Docker directly.
-use super::contracts::{CleanupObservation, Evidence, Job, Record};
+use super::contracts::{CleanupObservation, EnvironmentInventory, Evidence, Job, Record};
 use crate::runtime::{
     dependency_environment::{DependencyBinding, DependencyLock},
     docker_engine::verify_engine,
@@ -192,6 +192,48 @@ impl NativeRuntime {
         }
         Ok((env, registered.reference.clone()))
     }
+    // This observation must be made with exclusive host ownership and no active
+    // attempt. Missing receipt is not the same as a malformed existing receipt.
+    pub async fn environment_inventory(
+        &self,
+        worker_id: &str,
+        digest: &str,
+        maintenance_available: bool,
+    ) -> Result<EnvironmentInventory, String> {
+        let registered = self
+            .environments
+            .get(digest)
+            .ok_or("environment not registered")?;
+        let missing = if let Some((_, receipt)) = &registered.paths {
+            !receipt.try_exists().map_err(err)?
+        } else {
+            false
+        };
+        if missing {
+            if !self.lazy {
+                return Err("missing receipt for eager environment".into());
+            }
+            verify_image(
+                &self.transport,
+                &self.engine_id,
+                &registered.base,
+                &registered.reference,
+                Instant::now() + Duration::from_secs(30),
+            )
+            .await
+            .map_err(err)?;
+        } else {
+            self.verify_environment(digest).await?;
+        }
+        Ok(EnvironmentInventory {
+            worker_id: worker_id.into(),
+            environment_digest: digest.into(),
+            runtime_image_id: registered.base.image_id().into(),
+            state: if missing { "MISSING" } else { "READY" }.into(),
+            can_prepare: missing && maintenance_available,
+        })
+    }
+
     pub async fn verify_environment(&self, digest: &str) -> Result<(), String> {
         let (env, base) = self.load_environment(digest)?;
         let deadline = Instant::now() + Duration::from_secs(30);

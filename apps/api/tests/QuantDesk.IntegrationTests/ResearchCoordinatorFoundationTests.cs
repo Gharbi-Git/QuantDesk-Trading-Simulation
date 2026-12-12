@@ -610,13 +610,14 @@ public sealed class ResearchCoordinatorFoundationTests
     [InlineData("recover-lost-claim")]
     [InlineData("recover-known-start")]
     [InlineData("recover-unknown-start")]
+    [InlineData("environment-coordination")]
     public async Task ObservedRunTransportCommitsOnlyBoundEvidence(string scenario)
     {
         var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var clock = new TestClock(now);
         var owner = Guid.NewGuid(); var tag = owner.ToString("N"); var worker = "assignment-" + tag;
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var environment = new ApprovedExecutionEnvironment("python-default", "test-only", "fixture-1", "sha256:" + Hash(tag), "3.12.0");
+        var environment = new ApprovedExecutionEnvironment("python-default", "test-only", scenario == "environment-coordination" ? "fixture-"+tag : "fixture-1", "sha256:" + Hash(tag), "3.12.0");
         var environments = new[] { environment };
         Guid projectId, revisionId; string sourceDigest; byte[] originalBytes;
         await using (var db = await OpenAsync())
@@ -637,7 +638,7 @@ public sealed class ResearchCoordinatorFoundationTests
         }
         ResearchExecutionService Service(QuantDeskDbContext db) => new(db, new ZipSourceArchiveReader(), clock, environments);
         var image = "sha256:" + Hash("image-"+tag);
-        var options = new ResearchAssignmentAcceptanceOptions(true, worker, projectId, environment.Digest, true, image, EnableRecovery: true);
+        var options = new ResearchAssignmentAcceptanceOptions(true, worker, projectId, environment.Digest, true, image, EnableRecovery: true, EnableEnvironmentCoordination: scenario == "environment-coordination");
         const string first = "100-123456789-claim-1", blocked = "100-123456789-claim-2";
         object ClaimPayload(int slots = 1) => new { workerId = worker, freeSlots = slots, capabilities = new[] { "python-entrypoint", "process-output", "cancellation", "observed-process-v1" } };
         try
@@ -680,9 +681,44 @@ public sealed class ResearchCoordinatorFoundationTests
             Assert.True((await Send("health", "health-1", new { workerId = worker })).Body.GetProperty("ready").GetBoolean());
             // An old worker must not accidentally get launch authority.
             Assert.Equal(400,(await Send("claim",first,new { workerId = worker, freeSlots = 1, capabilities = new[] { "python-entrypoint","process-output","cancellation" } })).Status);
+            object Inventory(string state, bool prepare = true, string? digest = null, string? runtime = null) => new { workerId = worker,
+                environmentDigest = digest ?? environment.Digest, runtimeImageId = runtime ?? image, state, canPrepare = prepare };
+            if (options.EnableEnvironmentCoordination)
+            {
+                const string cold = "100-123456789-claim-10", stale = "100-123456789-claim-11";
+                Assert.Equal(409,(await Send("claim",first,ClaimPayload())).Status);
+                Assert.Equal(401,(await Send("environmentSync",cold+"-environment",Inventory("MISSING"),new string('a',64))).Status);
+                Assert.Equal(409,(await Send("environmentSync",cold+"-environment",Inventory("MISSING",digest:image))).Status);
+                Assert.Equal(409,(await Send("environmentSync",cold+"-environment",Inventory("MISSING",runtime:environment.Digest))).Status);
+                var prepare = await Send("environmentSync",cold+"-environment",Inventory("MISSING"));
+                Assert.Equal(200,prepare.Status);
+                Assert.False(prepare.Body.GetProperty("claimAllowed").GetBoolean());
+                Assert.Equal(environment.Digest,prepare.Body.GetProperty("prepareDigest").GetString());
+                Assert.True(JsonElement.DeepEquals(prepare.Body,(await Send("environmentSync",cold+"-environment",Inventory("MISSING"))).Body));
+                Assert.Equal(409,(await Send("environmentSync",cold+"-environment",Inventory("READY",false))).Status);
+                Assert.Equal(409,(await Send("claim",cold,ClaimPayload())).Status);
+                await using (var db = await OpenAsync())
+                {
+                    Assert.False(await db.ResearchExecutionAttempts.AnyAsync(x => x.ExecutionId == executionId));
+                    Assert.Equal("QUEUED",Body(await Service(db).GetAsync(owner,executionId,default)).GetProperty("state").GetString());
+                    var identity = await db.ResearchEnvironmentIdentities.SingleAsync(x => x.Digest == environment.Digest);
+                    Assert.Equal(image,identity.RuntimeImageId);
+                }
+                var ready = await Send("environmentSync",stale+"-environment",Inventory("READY",false));
+                Assert.Equal(200,ready.Status); Assert.True(ready.Body.GetProperty("claimAllowed").GetBoolean());
+                Assert.Equal(JsonValueKind.Null,ready.Body.GetProperty("prepareDigest").ValueKind);
+                Assert.Equal(409,(await Send("environmentSync",cold+"-environment",Inventory("MISSING"))).Status);
+                now = now.AddSeconds(31); clock.Current = now;
+                Assert.Equal(409,(await Send("claim",stale,ClaimPayload())).Status);
+                ready = await Send("environmentSync",first+"-environment",Inventory("READY",false));
+                Assert.Equal(200,ready.Status); Assert.True(ready.Body.GetProperty("claimAllowed").GetBoolean());
+                Assert.Equal(409,(await Send("claim",stale,ClaimPayload())).Status);
+            }
             var response = await Send("claim",first,ClaimPayload()); Assert.Equal(200,response.Status);
             var job = response.Body.GetProperty("job").Deserialize<ResearchWorkerAssignment>(ExecutionWire.Json)!;
             Assert.Equal(sourceDigest,job.SourceDigest); Assert.Equal(originalBytes,Convert.FromHexString(job.ArchiveHex));
+            if (options.EnableEnvironmentCoordination)
+                Assert.Equal(409,(await Send("environmentSync",blocked+"-environment",Inventory("MISSING"))).Status);
             if (scenario.StartsWith("recover-",StringComparison.Ordinal))
             {
                 var recordForRecovery = new WorkerSourceRecord(job.Key,job.ResearcherId,job.RevisionId,job.SourceDigest,job.EnvironmentDigest,job.EntryId,job.EntryPath);
@@ -758,7 +794,8 @@ public sealed class ResearchCoordinatorFoundationTests
             var lease = await Send("renew",first+"-lease-0",job.Key);
             Assert.Equal(200,lease.Status); Assert.Equal("RUN_ALLOWED",lease.Body.GetProperty("directive").GetString());
             Assert.Equal(409,(await Send("claim",first,ClaimPayload())).Status);
-            Assert.Equal(JsonValueKind.Null,(await Send("claim",blocked,ClaimPayload())).Body.GetProperty("job").ValueKind);
+            if (options.EnableEnvironmentCoordination) Assert.Equal(409,(await Send("claim",blocked,ClaimPayload())).Status);
+            else Assert.Equal(JsonValueKind.Null,(await Send("claim",blocked,ClaimPayload())).Body.GetProperty("job").ValueKind);
             clock.Current = now.AddSeconds(2);
             var start = new WorkerProcessObservation(1,"PINNED_SCRIPT_ARGV",new string('c',64),123,clock.Current.ToUnixTimeSeconds(),0);
             var started = new { key = job.Key, phase = "Running", observation = start };
@@ -795,7 +832,7 @@ public sealed class ResearchCoordinatorFoundationTests
             var evidence = new WorkerNativeEvidence(record,"Succeeded",null,null,stopDirective,0,false,true,null,true,true,false,"Complete",
                 "42\n","",3,3,1000,1024,3,0,3,0,null,scenario == "wrong-image" ? "sha256:"+new string('d',64) : image,cleanup,start,exit);
             clock.Current = now.AddSeconds(6);
-            var accepted = scenario is "success" or "cancel";
+            var accepted = scenario is "success" or "cancel" or "environment-coordination";
             Assert.Equal(accepted ? 200 : 503,(await Send("result",first+"-result",evidence)).Status);
             Assert.Equal(accepted ? 200 : 503,(await Send("result",first+"-result",evidence)).Status);
             Assert.Equal(409,(await Send("result",first+"-result",evidence with { CpuUsageUsec = 2000 })).Status);
@@ -804,7 +841,7 @@ public sealed class ResearchCoordinatorFoundationTests
                 var attempt = await db.ResearchExecutionAttempts.SingleAsync(x => x.ExecutionId == executionId);
                 Assert.Equal(accepted,attempt.ReleasedAtUtc.HasValue); Assert.Equal(!accepted,attempt.Quarantined);
                 var status = Body(await Service(db).GetAsync(owner,executionId,default));
-                Assert.Equal(scenario == "success" ? "SUCCEEDED" : scenario == "cancel" ? "CANCELLED" : "RECONCILING",status.GetProperty("state").GetString());
+                Assert.Equal(scenario is "success" or "environment-coordination" ? "SUCCEEDED" : scenario == "cancel" ? "CANCELLED" : "RECONCILING",status.GetProperty("state").GetString());
                 var result = await Service(db).ResultAsync(owner,executionId,default);
                 Assert.Equal(accepted ? 200 : 409,result.Status);
                 if (accepted)
@@ -818,10 +855,20 @@ public sealed class ResearchCoordinatorFoundationTests
                     Assert.Equal(404,(await Service(db).ResultAsync(Guid.NewGuid(),executionId,default)).Status);
                 }
             }
+            if (options.EnableEnvironmentCoordination)
+            {
+                var wait = await Send("environmentSync",blocked+"-environment",Inventory("MISSING"));
+                Assert.Equal(200,wait.Status); Assert.False(wait.Body.GetProperty("claimAllowed").GetBoolean());
+                Assert.Equal(JsonValueKind.Null,wait.Body.GetProperty("prepareDigest").ValueKind);
+                await using var db = await OpenAsync();
+                Assert.False(await db.ResearchEnvironmentPreflights.AnyAsync(x => x.WorkerId == worker && x.Current));
+            }
         }
         finally
         {
             await using var db = await OpenAsync(); await using var tx = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_environment_preflights WHERE worker_id = {worker}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_environment_identities WHERE digest = {environment.Digest}");
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_deliveries WHERE worker_id = {worker}");
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_renewal_receipts WHERE worker_id = {worker}");
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM research_worker_claim_receipts WHERE worker_id = {worker}");

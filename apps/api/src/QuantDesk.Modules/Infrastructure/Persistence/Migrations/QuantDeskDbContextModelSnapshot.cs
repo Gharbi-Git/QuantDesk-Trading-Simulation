@@ -939,6 +939,120 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchEnvironmentIdentity", b =>
+                {
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("character varying(71)")
+                        .HasColumnName("digest")
+                        .UseCollation("C");
+
+                    b.Property<string>("EnvironmentId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("environment_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("ProfileId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("profile_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("PythonVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("python_version")
+                        .UseCollation("C");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at_utc");
+
+                    b.Property<string>("RuntimeImageId")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("character varying(71)")
+                        .HasColumnName("runtime_image_id")
+                        .UseCollation("C");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("version")
+                        .UseCollation("C");
+
+                    b.HasKey("Digest").HasName("pk_research_environment_identities");
+
+                    b.HasIndex("EnvironmentId", "Version").IsUnique().HasDatabaseName("ux_research_environment_version");
+
+                    b.ToTable("research_environment_identities", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_environment_identity", "digest ~ '^sha256:[0-9a-f]{64}$' AND runtime_image_id ~ '^sha256:[0-9a-f]{64}$'");
+                        });
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchEnvironmentPreflight", b =>
+                {
+                    b.Property<string>("ClaimId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("claim_id")
+                        .UseCollation("C");
+
+                    b.Property<bool>("Current")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_current");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("decision")
+                        .UseCollation("C");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("character varying(71)")
+                        .HasColumnName("digest")
+                        .UseCollation("C");
+
+                    b.Property<string>("PayloadHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("payload_hash")
+                        .UseCollation("C");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at_utc");
+
+                    b.Property<string>("WorkerId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("worker_id")
+                        .UseCollation("C");
+
+                    b.HasKey("WorkerId", "ClaimId").HasName("pk_research_environment_preflights");
+
+                    b.HasIndex("WorkerId").IsUnique().HasFilter("is_current").HasDatabaseName("ux_research_environment_current");
+                    b.HasIndex("Digest").HasDatabaseName("ix_research_environment_digest");
+
+                    b.ToTable("research_environment_preflights", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_research_environment_preflight", "payload_hash ~ '^[0-9a-f]{64}$' AND decision IN ('READY','PREPARE','WAIT')");
+                        });
+                });
+
             modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", b =>
                 {
                     b.Property<bool>("Enabled")
@@ -1466,6 +1580,23 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_research_attempt_worker");
 
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchEnvironmentPreflight", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchEnvironmentIdentity", null)
+                        .WithMany()
+                        .HasForeignKey("Digest")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_environment_identity");
+
+                    b.HasOne("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchExecutionWorker", null)
+                        .WithMany()
+                        .HasForeignKey("WorkerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_research_environment_worker");
                 });
 
             modelBuilder.Entity("QuantDesk.Modules.StrategyRegistry.Domain.Execution.ResearchWorkerClaimReceipt", b =>

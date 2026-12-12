@@ -47,9 +47,14 @@ public DbSet<DatasetAttachment> DatasetAttachments =>
     public DbSet<ResearchWorkerDelivery> ResearchWorkerDeliveries => Set<ResearchWorkerDelivery>();
     public DbSet<ResearchExecutionEvent> ResearchExecutionEvents => Set<ResearchExecutionEvent>();
 
+    public DbSet<ResearchEnvironmentIdentity> ResearchEnvironmentIdentities => Set<ResearchEnvironmentIdentity>();
+    public DbSet<ResearchEnvironmentPreflight> ResearchEnvironmentPreflights => Set<ResearchEnvironmentPreflight>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyConfiguration(new ResearchEnvironmentIdentityConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchEnvironmentPreflightConfiguration());
         modelBuilder.ApplyConfiguration(new ResearchExecutionConfiguration());
         modelBuilder.ApplyConfiguration(new ResearchExecutionWorkerConfiguration());
         modelBuilder.ApplyConfiguration(new ResearchExecutionAttemptConfiguration());

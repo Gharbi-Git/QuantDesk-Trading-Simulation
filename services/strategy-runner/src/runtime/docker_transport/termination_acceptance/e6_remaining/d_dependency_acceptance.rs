@@ -260,6 +260,7 @@ mod worker_acceptance {
             poll_ms: 100,
             drain_ms: 120000,
             observed_run_acceptance: false,
+            environment_coordination_digest: None,
         }
     }
     fn job(f: &Fixture, environment: &AcceptanceEnvironment, user: &str) -> Job {
@@ -530,6 +531,20 @@ mod worker_acceptance {
         runtime.ready().await.unwrap();
         assert!(runtime.registered(&digest));
         assert!(!runtime.has_environment(&digest));
+        runtime.verify_idle_inventory().await.unwrap();
+        let missing = runtime
+            .environment_inventory("worker-linux-acceptance", &digest, true)
+            .await
+            .unwrap();
+        assert_eq!(missing.state, "MISSING");
+        assert!(missing.can_prepare);
+        assert_eq!(missing.runtime_image_id, environment.approved.image_id());
+        assert!(
+            runtime
+                .environment_inventory("worker-linux-acceptance", "sha256:invalid", true)
+                .await
+                .is_err()
+        );
         let guard =
             crate::worker::lease_guard::LeaseGuard::new(Instant::now() + Duration::from_secs(60))
                 .unwrap();
@@ -542,8 +557,22 @@ mod worker_acceptance {
             .await;
         assert_eq!(evidence.outcome, "EnvironmentNotReady");
         assert_eq!(evidence.never_allocated, Some(true));
+        // Invalid existing receipt is not a cold cache or preparation request.
+        fs::write(&receipt, b"invalid receipt").unwrap();
+        assert!(
+            runtime
+                .environment_inventory("worker-linux-acceptance", &digest, true)
+                .await
+                .is_err()
+        );
         fs::copy("/qd-d-receipt.json", &receipt).unwrap();
         runtime.verify_environment(&digest).await.unwrap();
+        let ready = runtime
+            .environment_inventory("worker-linux-acceptance", &digest, true)
+            .await
+            .unwrap();
+        assert_eq!(ready.state, "READY");
+        assert!(!ready.can_prepare);
         let coordinator = CoordinatorFixture {
             renewals: Cell::new(0),
             revoke_after: None,
@@ -568,6 +597,7 @@ mod worker_acceptance {
         assert!(!runtime.has_environment(&digest));
         fs::remove_dir(receipt_directory).unwrap();
         fs::remove_dir(directory).unwrap();
+        println!("M05_P9B_ENVIRONMENT_INVENTORY_OK");
         println!("M05_W8_LAZY_RECEIPT_OK");
     }
     /// Measure real native adapter throughput for fixed warm fixture workloads.

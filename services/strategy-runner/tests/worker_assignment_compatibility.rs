@@ -3,7 +3,9 @@ use quantdesk_strategy_runner::runtime::source_archive::{
 };
 use quantdesk_strategy_runner::runtime::validated_workspace::validate_workspace_paths;
 use quantdesk_strategy_runner::runtime::workspace_manifest::validate_workspace_hierarchy;
-use quantdesk_strategy_runner::worker::contracts::{Directive, Job, Lease};
+use quantdesk_strategy_runner::worker::contracts::{
+    Directive, EnvironmentInventory, EnvironmentSyncReply, Job, Lease,
+};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -44,4 +46,36 @@ fn decodes_assignment_archive_and_stop_only_lease() {
             .is_ok()
     );
     assert!(job.validate("different-worker").is_err());
+}
+
+#[test]
+fn environment_preflight_binds_preparation_to_registered_digest() {
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let request = &fixture["environmentSync"];
+    let id = request["requestId"].as_str().unwrap();
+    let inventory: EnvironmentInventory =
+        serde_json::from_value(request["payload"].clone()).unwrap();
+    let reply: EnvironmentSyncReply =
+        serde_json::from_value(fixture["environmentSyncReply"].clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&inventory).unwrap(),
+        request["payload"]
+    );
+    assert!(reply.validate(id, &inventory).is_ok());
+    assert!(reply.validate("wrong-request", &inventory).is_err());
+    let mut wrong = reply.clone();
+    wrong.prepare_digest = Some(inventory.runtime_image_id.clone());
+    assert!(wrong.validate(id, &inventory).is_err());
+    let mut wrong = reply.clone();
+    wrong.claim_allowed = true;
+    assert!(wrong.validate(id, &inventory).is_err());
+    let mut ready = inventory.clone();
+    ready.state = "READY".into();
+    ready.can_prepare = false;
+    assert!(reply.validate(id, &ready).is_err());
+    let mut allowed = reply;
+    allowed.claim_allowed = true;
+    allowed.prepare_digest = None;
+    assert!(allowed.validate(id, &ready).is_ok());
+    assert!(allowed.validate(id, &inventory).is_err());
 }

@@ -48,6 +48,14 @@ mod linux_worker {
         let config: Config = serde_json::from_slice(&read_bounded(&path, 1024 * 1024)?)
             .map_err(|_| "invalid worker configuration")?;
         config.settings.validate()?;
+        if config.settings.environment_coordination_digest.is_some()
+            && config
+                .dependency_maintenance
+                .as_ref()
+                .is_some_and(|m| !m.on_demand)
+        {
+            return Err("coordinated environment maintenance must be on demand".into());
+        }
         let journal = Journal::open(&config.journal_directory, config.owner_uid)?;
         let transport = DockerTransport::new(
             config.docker_executable,

@@ -107,6 +107,11 @@ public static class WorkerPrivateProtocol
                 var unique = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var c in caps.EnumerateArray()) Require(unique.Add(Id(c)));
                 break;
+            case "environmentSync":
+                Shape(p,"workerId environmentDigest runtimeImageId state canPrepare"); worker = Id(Get(p,"workerId"));
+                _ = Digest(Get(p,"environmentDigest")); _ = Digest(Get(p,"runtimeImageId"));
+                var state = Text(Get(p,"state"),16); var canPrepare = Bool(Get(p,"canPrepare"));
+                Require(state == "MISSING" || (state == "READY" && !canPrepare)); break;
             case "resolveClaim": Shape(p,"workerId claimId"); worker = Id(Get(p,"workerId")); _ = Id(Get(p,"claimId")); break;
             case "renew": key = Key(p); worker = key.WorkerId; break;
             case "recoverGrant": record = Record(p); key = record.Key; worker = key.WorkerId; break;

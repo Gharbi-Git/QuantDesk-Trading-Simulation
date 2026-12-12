@@ -3,7 +3,9 @@
 use super::{
     bridge::Coordinator,
     capacity::{Budget, Reservations},
-    contracts::{Directive, Evidence, Job, Key, Lease, StopDirective},
+    contracts::{
+        Directive, EnvironmentSyncReply, Evidence, Job, Key, Lease, StopDirective, digest,
+    },
     journal::{Delivery, Journal},
     lease_guard::LeaseGuard,
     native::NativeRuntime,
@@ -31,11 +33,23 @@ pub struct Settings {
     pub drain_ms: u64,
     #[serde(default)]
     pub observed_run_acceptance: bool,
+    #[serde(default)]
+    pub environment_coordination_digest: Option<String>,
 }
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         crate::runtime::workspace_manifest::validate_identifier(&self.worker_id)
             .map_err(|_| "worker ID")?;
+        if self
+            .environment_coordination_digest
+            .as_ref()
+            .is_some_and(|d| !self.observed_run_acceptance || !digest(d))
+        {
+            return Err(
+                "environment coordination requires observed-run acceptance and a registered digest"
+                    .into(),
+            );
+        }
         if !self.budget.valid()
             || !(100..=10_000).contains(&self.heartbeat_ms)
             || !(250..=10_000).contains(&self.margin_ms)
@@ -538,6 +552,14 @@ impl Worker {
     pub async fn run(&self, shutdown: Rc<AtomicBool>) -> Result<(), String> {
         let session = session()?;
         eprintln!("worker state=Starting");
+        if self
+            .settings
+            .environment_coordination_digest
+            .as_ref()
+            .is_some_and(|d| !self.runtime.registered(d))
+        {
+            return Err("environment coordination digest not in local registry".into());
+        }
         self.runtime.ready().await?;
         let health_id = format!("{session}-health");
         let health: Health = decode(
@@ -605,6 +627,33 @@ impl Worker {
                         eprintln!("worker cache ready digest={digest}");wanted=None;continue;
                     }
                     sequence+=1;let id=format!("{session}-claim-{sequence}");
+                    if let Some(digest) = self.settings.environment_coordination_digest.as_ref() {
+                        // Pilot grants only one physical attempt. Never perform a cache
+                        // mutation while a reservation, journal entry or claim is unresolved.
+                        if !tasks.is_empty() || reservations.active() != 0 { continue; }
+                        if !self.journal.pending()?.is_empty() || self.journal.pending_claim()?.is_some() { fault=true; continue; }
+                        self.runtime.verify_idle_inventory().await?;
+                        let inventory = self.runtime.environment_inventory(&self.settings.worker_id,digest,self.maintenance.is_some()).await?;
+                        let sync_id = format!("{id}-environment");
+                        let sync_request = message("environmentSync",&sync_id,json!(inventory));
+                        let mut sync = self.coordinator.call(sync_request.clone()).await.and_then(decode::<EnvironmentSyncReply>);
+                        if sync.is_err() { sync = self.coordinator.call(sync_request).await.and_then(decode::<EnvironmentSyncReply>); }
+                        let Ok(reply) = sync else { fault=true; continue; };
+                        if reply.validate(&sync_id,&inventory).is_err() { fault=true; continue; }
+                        if shutdown.load(Ordering::Acquire) { continue; }
+                        if let Some(selected) = reply.prepare_digest {
+                            let Some(m) = self.maintenance.as_ref() else { fault=true; continue; };
+                            // Selected digest is locally registered, verified and missing.
+                            // Existing maintenance validates locks and exclusive cache ownership.
+                            self.runtime.verify_idle_inventory().await?;
+                            m.plan.run_selected(&m.engine,&m.docker_config,&m.registered,Some(&selected)).await?;
+                            self.runtime.verify_environment(&selected).await?;
+                            self.runtime.verify_idle_inventory().await?;
+                            eprintln!("worker preclaim environment ready digest={selected}");
+                            continue;
+                        }
+                        if !reply.claim_allowed { continue; }
+                    }
                     let mut capabilities=vec!["python-entrypoint","process-output","cancellation"];
                     if self.settings.observed_run_acceptance { capabilities.push("observed-process-v1"); }
                     let request=message("claim",&id,json!({"workerId":self.settings.worker_id,"freeSlots":reservations.free(),"capabilities":capabilities}));
@@ -612,13 +661,14 @@ impl Worker {
                     let mut response=self.coordinator.call(request.clone()).await.and_then(decode::<Claim>);
                     if response.is_err(){response=self.coordinator.call(request).await.and_then(decode::<Claim>);}
                     let Ok(claim)=response else{fault=true;continue;};if claim.request_id!=id{fault=true;continue;}let Some(job)=claim.job else{if self.journal.clear_claim().is_err(){fault=true;}continue;};
+                    if self.settings.environment_coordination_digest.as_ref().is_some_and(|d| d != &job.environment_digest) { fault=true; continue; }
                     let key=job.key.clone();
                     // Do not acknowledge a malformed or foreign identity as our attempt.
                     if key.identity().is_err()||key.worker_id!=self.settings.worker_id{fault=true;continue;}
                     let seen=match self.journal.seen(&key){Ok(v)=>v,Err(_)=>{fault=true;continue;}};
                     if seen{fault=true;continue;}
                     let reason=if shutdown.load(Ordering::Acquire){Some("WorkerDraining")}else if job.validate(&self.settings.worker_id).is_err(){Some("InvalidAssignment")}else if !self.runtime.has_environment(&job.environment_digest){
-                        if self.maintenance.is_some()&&self.runtime.registered(&job.environment_digest){wanted=Some(job.environment_digest.clone());}
+                        if self.settings.environment_coordination_digest.is_none()&&self.maintenance.is_some()&&self.runtime.registered(&job.environment_digest){wanted=Some(job.environment_digest.clone());}
                         Some("EnvironmentNotReady")
                     }else if !reservations.reserve_environment(&key,&job.researcher_id,&job.environment_digest){Some("CapacityUnavailable")}else{None};
                     if let Some(reason)=reason{if ack(self.coordinator.as_ref(),"decline",&format!("{id}-decline"),&key,json!({"key":key,"reason":reason})).await.is_err() || self.journal.clear_claim().is_err(){fault=true;}continue;}
