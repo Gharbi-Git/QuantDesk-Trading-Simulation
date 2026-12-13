@@ -1,0 +1,2 @@
+# Install into existing quant-engine .venv after ML03
+scikit-learn==1.8.0

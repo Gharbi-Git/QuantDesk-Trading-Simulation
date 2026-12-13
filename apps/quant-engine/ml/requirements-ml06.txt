@@ -1,0 +1,2 @@
+# Tested against ML04 scikit-learn 1.8.0 / Python 3.13
+shap==0.50.0
