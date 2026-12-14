@@ -30,6 +30,7 @@
       "fenceGeneration": 1
     },
     "remainingMs": 15000,
+    "ownershipRemainingMs": 15000,
     "directive": "STOP_ONLY",
     "stopDirective": {
       "reason": "POLICY_REVOKED",

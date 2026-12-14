@@ -74,6 +74,11 @@ class MappingTests(unittest.TestCase):
                 self.assertEqual(c.report(worker,reports[-1],verified=True),'TERMINAL_COMMITTED')
                 self.assertEqual(c.read(owner,eid).state,'SUCCEEDED')
 
+    def test_split_authority_faults_require_recovery(self):
+        for signal in ('CoordinationAuthorityLost', 'OwnershipAuthorityLost', 'CoordinationAuthorityUnverified'):
+            e,f=fixture();e['controlSignal']=signal
+            with self.subTest(signal=signal), self.assertRaises(ValueError):
+                batch(e,f)
     def test_reject_uncertain_or_substituted(self):
         for mutate in [lambda e,f:e.update(requiresReconciliation=True),lambda e,f:f['key'].update(fenceGeneration=2),lambda e,f:e.update(sourceDisposed=False),lambda e,f:f.pop('processStartedRef'),lambda e,f:e.update(stopReason='UserCancelled'),lambda e,f:e.update(oomKilled=True),lambda e,f:f['cleanupEvidence'].update(verifiedAt='2026-12-10T00:00:00Z')]:
             e,f=fixture();mutate(e,f)

@@ -79,7 +79,17 @@ internal static class ResearchObservedRunSettlement
         if (evidence.StopDirective is { } directive && (e.StopReason is null || directive.GetProperty("reason").GetString() != e.StopReason ||
             directive.GetProperty("stateRevision").GetInt64() != e.StateRevision ||
             Time(directive.GetProperty("requestedAt").GetString()!).CompareTo(Time(e.StopRequestedAtUtc!.Value)) != 0)) return null;
-        if (evidence.ControlSignal is not (null or "CoordinatorOrServiceStop") || (evidence.ControlSignal is not null && e.StopReason is null)) return null;
+        // Control signals are transport observations, never public stop authority.
+        // Accept coordinator-directed stops only with an existing durable stop;
+        // lease expiry is not itself a user cancel or a wall-clock deadline.
+        if (evidence.ControlSignal switch
+            {
+                null => false,
+                "CoordinatorOrServiceStop" or "CoordinatorStopOrFinalize" => e.StopReason is null,
+                "ExecutionAuthorityExpired" or "ExecutionRenewalUnavailable" =>
+                    e.StopReason != "DEADLINE_EXCEEDED" && nativeStop != "DEADLINE_EXCEEDED",
+                _ => true
+            }) return null;
         var stopReason = e.StopReason ?? nativeStop ?? (evidence.OomKilled == true || evidence.Outcome == "OutputLimit" ? "RESOURCE_LIMIT" : null);
         if (evidence.Outcome is not ("Succeeded" or "Failed" or "Cancelled" or "TimedOut" or "ResourceLimit" or "OutputLimit" or "PolicyRevoked" or "InfrastructureFailure" or "StoppedByControl") ||
             (evidence.Outcome == "Succeeded" && (evidence.ProcessExitCode != 0 || evidence.StopReason is not null || evidence.OomKilled != false || evidence.CaptureStatus != "Complete")) ||

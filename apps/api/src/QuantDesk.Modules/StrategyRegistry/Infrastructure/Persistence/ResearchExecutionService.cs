@@ -23,22 +23,92 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         db.ResearchProjects.Any(p => p.Id == e.ProjectId && p.OwnerUserId == owner && p.DeletedAtUtc == null));
     private static object Receipt(ResearchExecution e) => new { contractVersion = "1.0", executionId = e.Id,
         state = "QUEUED", submittedAt = ExecutionWire.Utc(e.SubmittedAtUtc) };
-    private static object Status(ResearchExecution e)
+private async Task<object> StatusAsync(
+    ResearchExecution e,
+    CancellationToken ct)
+{
+    var result = new Dictionary<string, object>
     {
-        var result = new Dictionary<string, object> { ["contractVersion"] = "1.0", ["executionId"] = e.Id,
-            ["state"] = e.State, ["stateRevision"] = e.StateRevision, ["submittedAt"] = ExecutionWire.Utc(e.SubmittedAtUtc),
-            ["stateChangedAt"] = ExecutionWire.Utc(e.StateChangedAtUtc), ["latestEventSequence"] = e.LatestEventSequence };
-        if (e.CompletedAtUtc is { } completed)
-        {
-            result["completedAt"] = ExecutionWire.Utc(completed); result["resultId"] = e.ResultId!.Value;
+        ["contractVersion"] = "1.0",
+        ["executionId"] = e.Id,
+        ["state"] = e.State,
+        ["stateRevision"] = e.StateRevision,
+        ["submittedAt"] = ExecutionWire.Utc(e.SubmittedAtUtc),
+        ["stateChangedAt"] = ExecutionWire.Utc(e.StateChangedAtUtc),
+        ["latestEventSequence"] = e.LatestEventSequence
+    };
 
-        }
-        if (e.StopReason is { } reason && e.StopRequestedAtUtc is { } requested)
-        {
-            result["stopReason"] = reason; result["stopRequestedAt"] = ExecutionWire.Utc(requested);
-        }
-        return result;
+    if (e.CompletedAtUtc is { } completed)
+    {
+        result["completedAt"] = ExecutionWire.Utc(completed);
+        result["resultId"] = e.ResultId!.Value;
     }
+
+    if (e.StopReason is { } reason &&
+        e.StopRequestedAtUtc is { } requested)
+    {
+        result["stopReason"] = reason;
+        result["stopRequestedAt"] = ExecutionWire.Utc(requested);
+    }
+
+    if (e.ResultJson is { } resultJson)
+    {
+        using var document = JsonDocument.Parse(resultJson);
+
+        var terminal = document.RootElement;
+
+        if (terminal.TryGetProperty("process", out var process) &&
+            process.TryGetProperty("startedAt", out var startedAt))
+        {
+            result["startedAt"] = startedAt.GetString()!;
+        }
+
+        if (terminal.TryGetProperty("error", out var error))
+        {
+            result["error"] = error.Clone();
+        }
+    }
+    else if (e.State is "RUNNING" or "STOPPING"
+             or "FINALIZING" or "RECONCILING")
+    {
+        var payload = await (
+            from delivery in db.ResearchWorkerDeliveries.AsNoTracking()
+            join attempt in db.ResearchExecutionAttempts.AsNoTracking()
+                on delivery.AttemptId equals attempt.Id
+            where attempt.ExecutionId == e.Id
+                && delivery.WorkerId == attempt.WorkerId
+                && delivery.Operation == "progress"
+                && delivery.Acknowledged
+            select delivery.Payload
+        ).SingleOrDefaultAsync(ct);
+
+        if (payload is not null)
+        {
+            using var document = JsonDocument.Parse(payload);
+
+            var observation = WorkerProcessObservation.Parse(
+                document.RootElement.GetProperty("observation"),
+                "PINNED_SCRIPT_ARGV");
+
+            result["startedAt"] = observation.Timestamp;
+        }
+    }
+
+    if ((e.State is "RUNNING" or "SUCCEEDED") &&
+        !result.ContainsKey("startedAt"))
+    {
+        throw new InvalidOperationException(
+            "Execution has no verified process-start evidence.");
+    }
+
+    if (e.State == "FAILED" && !result.ContainsKey("error"))
+    {
+        throw new InvalidOperationException(
+            "Failed execution has no authoritative error.");
+    }
+
+    return result;
+}
     private static object Limits() => new { cpuMillicores = 1000, memoryBytes = 1073741824, wallTimeMs = 60000,
         maxProcesses = 32, writableBytes = 268435456, maxWritableFiles = 1024, maxOutputBytes = 1048576,
         maxDatasetBytes = 0, maxDatasetCount = 0, maxArtifactBytes = 0, maxArtifactFileBytes = 0, maxArtifactCount = 0 };
@@ -156,12 +226,18 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
             }
             await db.SaveChangesAsync(ct);
         }
-        await tx.CommitAsync(ct); return Ok(Status(e));
+        var status = await StatusAsync(e, ct);
+
+await tx.CommitAsync(ct);
+
+return Ok(status);
     }
     public async Task<ExecutionReply> GetAsync(Guid owner, Guid id, CancellationToken ct)
     {
         var e = await Owned(owner).AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-        return e is null ? Missing() : Ok(Status(e));
+        return e is null
+    ? Missing()
+    : Ok(await StatusAsync(e, ct));
     }
     public async Task<ExecutionReply> ResultAsync(Guid owner, Guid id, CancellationToken ct)
     {
@@ -175,7 +251,20 @@ public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchi
         if (limit is < 1 or > 200) return ExecutionWire.Error(400, "INVALID_REQUEST", "Limit must be 1 to 200.");
         if (!await db.ResearchProjects.AnyAsync(p => p.Id == project && p.OwnerUserId == owner && p.DeletedAtUtc == null, ct)) return Missing();
         var entries = await Owned(owner).AsNoTracking().Where(e => e.ProjectId == project).OrderByDescending(e => e.SubmittedAtUtc).ThenBy(e => e.Id).Take(limit).ToListAsync(ct);
-        return Ok(entries.Select(e => new { status = Status(e), revisionId = e.RevisionId, entryPointFileId = e.EntryPointFileId, entryPointPath = e.EntryPointPath }).ToArray());
+        var history = new List<object>(entries.Count);
+
+foreach (var e in entries)
+{
+    history.Add(new
+    {
+        status = await StatusAsync(e, ct),
+        revisionId = e.RevisionId,
+        entryPointFileId = e.EntryPointFileId,
+        entryPointPath = e.EntryPointPath
+    });
+}
+
+return Ok(history.ToArray());
     }
     public async Task<ExecutionReply> EventsAsync(Guid owner, Guid id, long after, int limit, CancellationToken ct)
     {

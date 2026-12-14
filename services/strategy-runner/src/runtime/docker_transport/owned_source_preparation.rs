@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use super::{
     CapturedOutput, DockerTransport, MAX_DOCKER_STDERR_BYTES, MAX_DOCKER_STDOUT_BYTES,
-    TransportError, run_command_with_input,
+    TransportError,
 };
 
 use crate::runtime::docker_engine::{EngineError, verify_engine};
@@ -318,14 +318,24 @@ pub(super) async fn call(
         MAX_DOCKER_STDOUT_BYTES
     };
 
-    let output = run_command_with_input(
-        command,
-        input,
-        deadline,
-        stdout_limit,
-        MAX_DOCKER_STDERR_BYTES,
-    )
-    .await?;
+    // Allocating or launching helpers requires computation admission; inspection
+    // and removal retain independent ownership authority after a stop.
+    let computation = matches!(
+        arguments.get(1).map(String::as_str),
+        Some("create" | "start")
+    ) || arguments
+        .first()
+        .is_some_and(|a| a == "create" || a == "run");
+    let output = transport
+        .run_scoped(
+            command,
+            input,
+            deadline,
+            stdout_limit,
+            MAX_DOCKER_STDERR_BYTES,
+            computation,
+        )
+        .await?;
 
     require(
         output.stderr().is_empty(),

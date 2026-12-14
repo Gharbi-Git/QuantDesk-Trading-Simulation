@@ -19,7 +19,7 @@ internal static class ResearchNeverAllocatedSettlement
             evidence.SandboxRemoved || evidence.SourceDisposed || evidence.ProcessExitCode is not null || evidence.OomKilled is not null ||
             evidence.ObservedBytes != 0 || evidence.CapturedBytes != 0 || evidence.Stdout.Length != 0 || evidence.Stderr.Length != 0 ||
             evidence.CaptureStatus != "NotApplicable" || evidence.CaptureIssue is not null || evidence.CpuUsageUsec is not null || evidence.MemoryLastBytes is not null ||
-            evidence.RuntimeImageId is not null || evidence.StopReason is not null || evidence.ControlSignal == "CoordinationAuthorityLost" ||
+            evidence.RuntimeImageId is not null || evidence.StopReason is not null || evidence.ControlSignal is ("CoordinationAuthorityLost" or "OwnershipAuthorityLost" or "CoordinationAuthorityUnverified") ||
             evidence.Outcome is not ("StoppedBeforePreparation" or "EnvironmentNotReady" or "PreparationUnavailable" or "InvalidAssignment" or "InfrastructureFailure" or "PreparationFailed")) return null;
 
         // Exact worker observation time. Fail closed on clock skew; never

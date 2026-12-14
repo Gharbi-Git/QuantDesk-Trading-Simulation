@@ -82,7 +82,7 @@ def batch(evidence, facts):
         require(stop in STOP, 'authority must arbitrate observed stop')
     if stop is not None:
         require(stop in STOP, 'invalid authoritative stop'); identity(facts['stopEvidenceRef'])
-    if evidence.get('controlSignal') == 'CoordinationAuthorityLost':
+    if evidence.get('controlSignal') in ('CoordinationAuthorityLost', 'OwnershipAuthorityLost', 'CoordinationAuthorityUnverified'):
         raise ValueError('lost authority requires recovery')
     streams = {}; texts = {}; total = 0
     for name in ('stdout','stderr'):

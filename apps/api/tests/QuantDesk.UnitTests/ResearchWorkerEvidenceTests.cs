@@ -32,6 +32,8 @@ public sealed class ResearchWorkerEvidenceTests
         var e = WorkerNativeEvidence.Parse(first.GetProperty("evidence"));
         var facts = first.GetProperty("facts").Deserialize<QecResolvedFacts>(ExecutionWire.Json)!;
         Assert.Throws<JsonException>(() => QecTerminalMapper.Build(e with { RequiresReconciliation = true },facts));
+        foreach (var signal in new[] { "CoordinationAuthorityLost", "OwnershipAuthorityLost", "CoordinationAuthorityUnverified" })
+            Assert.Throws<JsonException>(() => QecTerminalMapper.Build(e with { ControlSignal = signal }, facts));
         Assert.Throws<JsonException>(() => QecTerminalMapper.Build(e,facts with { Key = facts.Key with { FenceGeneration = 2 } }));
         Assert.Throws<JsonException>(() => QecTerminalMapper.Build(e,facts with { ProcessStartedRef = null }));
         Assert.Throws<JsonException>(() => QecTerminalMapper.Build(e with { OomKilled = true },facts));

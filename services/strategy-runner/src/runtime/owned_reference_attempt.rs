@@ -413,7 +413,9 @@ impl OwnedReferenceAttempt {
 
         // Exclusively allocate and pin the native
         // parent before any container is created.
-        let parent = AttemptParent::provision(&self.cgroup_plan, owner_uid)?;
+        let parent = transport.with_native_authority(deadline, true, || {
+            AttemptParent::provision(&self.cgroup_plan, owner_uid)
+        })??;
 
         self.parent = Some(parent);
 
@@ -1071,10 +1073,11 @@ impl OwnedReferenceAttempt {
         // The native operation independently verifies
         // ownership, directory identity, population
         // and freeze state.
-        self.parent
+        let parent = self
+            .parent
             .as_mut()
-            .ok_or(OwnedAttemptError::ParentUnavailable)?
-            .remove_empty()?;
+            .ok_or(OwnedAttemptError::ParentUnavailable)?;
+        transport.with_native_authority(deadline, false, || parent.remove_empty())??;
 
         // Finalize only after verified Docker absence
         // and verified native parent removal.

@@ -238,7 +238,7 @@ mod worker_acceptance {
                     return Err("injected coordination loss".into());
                 }
                 Ok(
-                    json!({"key":request["payload"],"requestId":request["requestId"],"remainingMs":if next==1 {2000} else {120000},"directive":"RUN_ALLOWED"}),
+                    json!({"key":request["payload"],"requestId":request["requestId"],"remainingMs":if next==1 {2000} else {120000},"ownershipRemainingMs":120000,"directive":"RUN_ALLOWED"}),
                 )
             })
         }
@@ -349,7 +349,7 @@ mod worker_acceptance {
                 Box::pin(async move {
                     match request["operation"].as_str().unwrap() {
                         "renew" => Ok(
-                            json!({"key":request["payload"],"requestId":request["requestId"],"remainingMs":120000,"directive":"STOP_ONLY","stopDirective":{"reason":"POLICY_REVOKED","requestedAt":"2026-12-09T00:00:00Z","stateRevision":5}}),
+                            json!({"key":request["payload"],"requestId":request["requestId"],"remainingMs":120000,"ownershipRemainingMs":120000,"directive":"STOP_ONLY","stopDirective":{"reason":"POLICY_REVOKED","requestedAt":"2026-12-09T00:00:00Z","stateRevision":5}}),
                         ),
                         "stopAck" => {
                             assert_eq!(request["payload"]["directiveStateRevision"], 5);
@@ -435,20 +435,35 @@ mod worker_acceptance {
             &shutdown,
         )
         .await;
-        assert!(evidence.requires_reconciliation);
-        assert_eq!(
+        assert_ne!(evidence.outcome, "Succeeded");
+        assert!(matches!(
             evidence.control_signal.as_deref(),
-            Some("CoordinationAuthorityLost")
-        );
-        let recovered = runtime
-            .recover(
-                &interrupted.record(),
-                &interrupted,
-                Instant::now() + RECOVERY_BUDGET,
+            Some(
+                "ExecutionRenewalUnavailable"
+                    | "ExecutionAuthorityExpired"
+                    | "OwnershipAuthorityLost"
+                    | "CoordinationAuthorityUnverified"
             )
-            .await
-            .unwrap();
-        assert!(recovered.sandbox_removed && recovered.source_disposed);
+        ));
+        // Transport loss does not itself erase a still-valid ownership grant.
+        // Either verified closure/no allocation or explicit recovery is required.
+        if evidence.requires_reconciliation {
+            let recovered = runtime
+                .recover(
+                    &interrupted.record(),
+                    &interrupted,
+                    Instant::now() + RECOVERY_BUDGET,
+                )
+                .await
+                .unwrap();
+            assert!(recovered.sandbox_removed && recovered.source_disposed);
+        } else {
+            assert!(
+                evidence.never_allocated == Some(true)
+                    || (evidence.sandbox_removed && evidence.source_disposed)
+            );
+            assert!(evidence.cleanup_observation.is_some());
+        }
         fs::remove_dir(directory).unwrap();
         println!("M05_W_NATIVE_ADAPTER_OK");
     }
@@ -698,7 +713,7 @@ mod worker_acceptance {
                             Ok(json!({"requestId":id,"job":self.jobs.borrow_mut().pop_front()}))
                         }
                         "renew" => Ok(
-                            json!({"requestId":id,"key":payload,"remainingMs":120000,"directive":"RUN_ALLOWED"}),
+                            json!({"requestId":id,"key":payload,"remainingMs":120000,"ownershipRemainingMs":120000,"directive":"RUN_ALLOWED"}),
                         ),
                         "progress" => {
                             Ok(json!({"requestId":id,"key":payload["key"],"accepted":true}))

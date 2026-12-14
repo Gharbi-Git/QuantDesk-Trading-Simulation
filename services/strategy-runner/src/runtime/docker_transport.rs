@@ -26,6 +26,9 @@ use std::time::{Duration, Instant};
 
 use super::sandbox_specification::ApprovedEnvironment;
 use super::source_provisioning_input::MAX_SOURCE_INPUT_BYTES;
+#[cfg(target_os = "linux")]
+use crate::worker::lease_guard::{LeaseGuard, LeasePermit};
+use crate::worker::lease_guard::{OwnershipDispatchGuard, OwnershipPermit};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin};
 use tokio::time::{timeout, timeout_at};
@@ -168,14 +171,48 @@ fn valid_container_runtime_id(runtime_id: &str) -> bool {
 /// The executable, configuration directory and
 /// their ancestors must be controlled by trusted
 /// infrastructure throughout their use.
-#[derive(Debug)]
 pub struct DockerTransport {
     executable: PathBuf,
     config_directory: PathBuf,
+    ownership: Option<OwnershipPermit>,
+    #[cfg(target_os = "linux")]
+    computation: Option<LeasePermit>,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) termination_fault: std::sync::atomic::AtomicU8,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) output_fault: std::sync::atomic::AtomicU8,
+}
+
+impl fmt::Debug for DockerTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DockerTransport")
+            .field("attempt_scoped", &self.ownership.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+enum DispatchAuthority<'a> {
+    Unrestricted,
+    Ownership(&'a OwnershipPermit),
+    #[cfg(target_os = "linux")]
+    Execution(&'a LeasePermit),
+}
+
+impl DispatchAuthority<'_> {
+    fn authorize(&self, deadline: Instant) -> TransportResult<Option<OwnershipDispatchGuard<'_>>> {
+        match self {
+            Self::Unrestricted => Ok(None),
+            Self::Ownership(permit) => permit
+                .authorize_dispatch(deadline)
+                .map(Some)
+                .ok_or(TransportError::DeadlineExceeded),
+            #[cfg(target_os = "linux")]
+            Self::Execution(permit) => permit
+                .authorize_dispatch(deadline)
+                .map(Some)
+                .ok_or(TransportError::DeadlineExceeded),
+        }
+    }
 }
 
 impl DockerTransport {
@@ -183,6 +220,9 @@ impl DockerTransport {
         let transport = Self {
             executable,
             config_directory,
+            ownership: None,
+            #[cfg(target_os = "linux")]
+            computation: None,
             #[cfg(all(test, target_os = "linux"))]
             termination_fault: Default::default(),
             #[cfg(all(test, target_os = "linux"))]
@@ -192,6 +232,92 @@ impl DockerTransport {
         transport.validate_configuration()?;
 
         Ok(transport)
+    }
+
+    /// A separate transport per attempt: never attach authority to the shared
+    /// host transport (concurrent attempts must not overwrite each other's grants).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn for_attempt(&self, lease: &LeaseGuard) -> TransportResult<Self> {
+        let ownership = lease.ownership_permit();
+        if self.ownership.is_some() || ownership.deadline().is_none() {
+            return Err(TransportError::DeadlineExceeded);
+        }
+        let mut scoped = Self::new(self.executable.clone(), self.config_directory.clone())?;
+        scoped.ownership = Some(ownership);
+        scoped.computation = Some(lease.permit());
+        Ok(scoped)
+    }
+
+    fn authority(&self, computation: bool) -> DispatchAuthority<'_> {
+        #[cfg(target_os = "linux")]
+        if computation && let Some(permit) = &self.computation {
+            return DispatchAuthority::Execution(permit);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = computation;
+        self.ownership.as_ref().map_or(
+            DispatchAuthority::Unrestricted,
+            DispatchAuthority::Ownership,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn with_native_authority<T>(
+        &self,
+        deadline: Instant,
+        computation: bool,
+        action: impl FnOnce() -> T,
+    ) -> TransportResult<T> {
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+        let authority = self.authority(computation);
+        let authorization = authority.authorize(deadline)?;
+        let result = action();
+        drop(authorization);
+        Ok(result)
+    }
+
+    async fn run_command(
+        &self,
+        command: Command,
+        deadline: Instant,
+        stdout_limit: usize,
+        stderr_limit: usize,
+    ) -> TransportResult<CapturedOutput> {
+        self.run_scoped(command, None, deadline, stdout_limit, stderr_limit, false)
+            .await
+    }
+
+    async fn run_execution_command(
+        &self,
+        command: Command,
+        deadline: Instant,
+        stdout_limit: usize,
+        stderr_limit: usize,
+    ) -> TransportResult<CapturedOutput> {
+        self.run_scoped(command, None, deadline, stdout_limit, stderr_limit, true)
+            .await
+    }
+
+    async fn run_scoped(
+        &self,
+        command: Command,
+        input: Option<&[u8]>,
+        deadline: Instant,
+        stdout_limit: usize,
+        stderr_limit: usize,
+        computation: bool,
+    ) -> TransportResult<CapturedOutput> {
+        run_command_authorized(
+            command,
+            input,
+            deadline,
+            stdout_limit,
+            stderr_limit,
+            self.authority(computation),
+        )
+        .await
     }
 
     pub fn endpoint(&self) -> &'static str {
@@ -218,7 +344,7 @@ impl DockerTransport {
 
         let command = self.build_command(query);
 
-        run_command(
+        self.run_command(
             command,
             deadline,
             MAX_DOCKER_STDOUT_BYTES,
@@ -368,7 +494,7 @@ impl DockerTransport {
 
         self.validate_configuration()?;
 
-        run_command(
+        self.run_command(
             self.build_image_inspect_command(approved.image_id()),
             deadline,
             MAX_DOCKER_STDOUT_BYTES,
@@ -422,7 +548,7 @@ impl DockerTransport {
 
         self.validate_configuration()?;
 
-        run_command(
+        self.run_command(
             self.build_source_volume_inspect_command(plan.name()),
             deadline,
             MAX_DOCKER_STDOUT_BYTES,
@@ -440,7 +566,7 @@ impl DockerTransport {
             return Err(TransportError::DeadlineExceeded);
         }
         self.validate_configuration()?;
-        run_command(
+        self.run_command(
             self.build_source_volume_inspect_command(binding.volume()),
             deadline,
             MAX_DOCKER_STDOUT_BYTES,
@@ -484,7 +610,8 @@ impl DockerTransport {
 
         command.args(plan.arguments());
 
-        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+        self.run_execution_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES)
+            .await
     }
     /// Independently inspects the exact container
     /// identified by a successful creation receipt.
@@ -509,7 +636,7 @@ impl DockerTransport {
             receipt.identity().runtime_id(),
         ]);
 
-        run_command(
+        self.run_command(
             command,
             deadline,
             MAX_DOCKER_STDOUT_BYTES,
@@ -552,7 +679,7 @@ impl DockerTransport {
             return Err(TransportError::InvalidConfiguration);
         }
 
-        run_command(
+        self.run_command(
             self.build_created_container_presence_command(runtime_id),
             deadline,
             4096,
@@ -586,7 +713,7 @@ impl DockerTransport {
             return Err(TransportError::InvalidConfiguration);
         }
 
-        run_command(
+        self.run_command(
             self.build_attempt_container_list_command(receipt.plan().labels()),
             deadline,
             4096,
@@ -621,7 +748,7 @@ impl DockerTransport {
             return Err(TransportError::InvalidConfiguration);
         }
 
-        run_command(
+        self.run_command(
             self.build_named_container_list_command(receipt.plan().name()),
             deadline,
             4096,
@@ -697,7 +824,8 @@ impl DockerTransport {
 
         command.args(["container", "start", receipt.identity().runtime_id()]);
 
-        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+        self.run_execution_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES)
+            .await
     }
     /// Requests termination of exactly one allocated sandbox.
     ///
@@ -728,7 +856,8 @@ impl DockerTransport {
             receipt.identity().runtime_id(),
         ]);
 
-        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+        self.run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES)
+            .await
     }
 
     /// Removes exactly the container bound to its retained creation receipt.
@@ -770,7 +899,8 @@ impl DockerTransport {
             receipt.identity().runtime_id(),
         ));
 
-        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+        self.run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES)
+            .await
     }
 
     #[cfg(target_os = "linux")]
@@ -805,7 +935,8 @@ impl DockerTransport {
         if cancellation.load(std::sync::atomic::Ordering::Acquire) {
             return Err(TransportError::InvalidConfiguration);
         }
-        run_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES).await
+        self.run_execution_command(command, deadline, 4096, MAX_DOCKER_STDERR_BYTES)
+            .await
     }
 }
 
@@ -823,6 +954,7 @@ fn configure_platform_environment(_command: &mut Command) {
 /// without supplying standard input.
 ///
 /// Preserves the original transport interface.
+#[cfg(test)]
 async fn run_command(
     command: Command,
     deadline: Instant,
@@ -844,12 +976,32 @@ async fn run_command(
 ///
 /// This function does not establish daemon-side
 /// cancellation, helper termination or rollback.
+#[cfg(test)]
 async fn run_command_with_input(
     command: Command,
     input: Option<&[u8]>,
     deadline: Instant,
     stdout_limit: usize,
     stderr_limit: usize,
+) -> TransportResult<CapturedOutput> {
+    run_command_authorized(
+        command,
+        input,
+        deadline,
+        stdout_limit,
+        stderr_limit,
+        DispatchAuthority::Unrestricted,
+    )
+    .await
+}
+
+async fn run_command_authorized(
+    command: Command,
+    input: Option<&[u8]>,
+    deadline: Instant,
+    stdout_limit: usize,
+    stderr_limit: usize,
+    authority: DispatchAuthority<'_>,
 ) -> TransportResult<CapturedOutput> {
     if Instant::now() >= deadline {
         return Err(TransportError::DeadlineExceeded);
@@ -875,7 +1027,20 @@ async fn run_command_with_input(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let mut child = command.spawn().map_err(|_| TransportError::SpawnFailed)?;
+    // No await while holding the mutex. The local spawn linearizes against
+    // stop/revocation. A dispatched daemon RPC may still be uncertain.
+    let (mut child, deadline) = {
+        let authorization = authority.authorize(deadline)?;
+        let deadline = authorization
+            .as_ref()
+            .map_or(deadline, |grant| grant.deadline());
+        if Instant::now() >= deadline {
+            return Err(TransportError::DeadlineExceeded);
+        }
+        let child = command.spawn().map_err(|_| TransportError::SpawnFailed)?;
+        drop(authorization);
+        (child, deadline)
+    };
 
     // Take ownership of all configured pipes
     // before waiting for the process.
@@ -1160,6 +1325,9 @@ mod tests {
             executable: std::env::current_exe().unwrap(),
 
             config_directory: std::env::temp_dir(),
+            ownership: None,
+            #[cfg(target_os = "linux")]
+            computation: None,
             #[cfg(all(test, target_os = "linux"))]
             termination_fault: Default::default(),
             #[cfg(all(test, target_os = "linux"))]
@@ -1268,6 +1436,76 @@ mod tests {
         assert!(stdout.contains("QD_STDOUT_MARKER"));
 
         assert!(stderr.contains("QD_STDERR_MARKER"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn split_dispatch_blocks_computation_but_keeps_cleanup_until_revoked() {
+        let now = Instant::now();
+        let guard = LeaseGuard::new_split(
+            Some(now + Duration::from_secs(20)),
+            now + Duration::from_secs(30),
+        )
+        .unwrap();
+        let mut transport = test_transport();
+        transport.ownership = Some(guard.ownership_permit());
+        transport.computation = Some(guard.permit());
+        transport
+            .run_execution_command(fixture_command("success"), budget(), 16384, 16384)
+            .await
+            .unwrap();
+        guard.stop();
+        let error = transport
+            .run_execution_command(fixture_command("success"), budget(), 16384, 16384)
+            .await
+            .unwrap_err();
+        assert_eq!(error, TransportError::DeadlineExceeded);
+        let output = transport
+            .run_command(fixture_command("success"), budget(), 16384, 16384)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(output.stdout()).contains("QD_STDOUT_MARKER"));
+        guard.lose_ownership();
+        let error = transport
+            .run_command(fixture_command("success"), budget(), 16384, 16384)
+            .await
+            .unwrap_err();
+        assert_eq!(error, TransportError::DeadlineExceeded);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn split_dispatch_keeps_attempt_authorities_independent() {
+        let now = Instant::now();
+        let left = LeaseGuard::new_split(
+            Some(now + Duration::from_secs(20)),
+            now + Duration::from_secs(30),
+        )
+        .unwrap();
+        let right = LeaseGuard::new_split(
+            Some(now + Duration::from_secs(20)),
+            now + Duration::from_secs(30),
+        )
+        .unwrap();
+        let mut a = test_transport();
+        a.ownership = Some(left.ownership_permit());
+        a.computation = Some(left.permit());
+        let mut b = test_transport();
+        b.ownership = Some(right.ownership_permit());
+        b.computation = Some(right.permit());
+        left.lose_ownership();
+        assert_eq!(
+            a.run_command(fixture_command("success"), budget(), 16384, 16384)
+                .await
+                .unwrap_err(),
+            TransportError::DeadlineExceeded
+        );
+        b.run_execution_command(fixture_command("success"), budget(), 16384, 16384)
+            .await
+            .unwrap();
+        b.run_command(fixture_command("success"), budget(), 16384, 16384)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

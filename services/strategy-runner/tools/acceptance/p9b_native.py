@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 TERMINAL = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"}
-MIGRATION = "20261212170000_ResearchEnvironmentCoordination"
+MIGRATION = "20261212213000_ResearchRenewalOwnershipAuthority"
 MAX_HTTP = 8 * 1024 * 1024
 
 
@@ -117,7 +117,24 @@ class Client:
         except urllib.error.HTTPError as exc:
             response = exc
         with response:
-            require(response.status in expected, f"{method} {path}: unexpected HTTP {response.status}")
+            if response.status not in expected:
+                error_code = "UNKNOWN"
+
+                try:
+                    payload = parse(response.read(MAX_HTTP + 1))
+                    candidate = payload.get("error", {}).get("code")
+
+                    if isinstance(candidate, str) and re.fullmatch(
+                        r"[A-Z0-9_]{1,128}", candidate
+                    ):
+                        error_code = candidate
+                except (ValueError, AttributeError, Failure):
+                    pass
+
+                raise Failure(
+                    f"{method} {path}: unexpected HTTP "
+                    f"{response.status}; code={error_code}"
+                )
             if authenticated:
                 for raw in response.headers.get_all("Set-Cookie", []):
                     jar = http.cookies.SimpleCookie()
@@ -147,10 +164,33 @@ class Schemas:
         self.validators = {s["$id"].split("/json-schema/")[1]: Draft202012Validator(s, registry=registry, format_checker=FormatChecker()) for s in schemas}
 
     def check(self, kind, value, family="api"):
-        validator = self.validators[f"{family}/v1/research-execution-{kind}.schema.json"]
+        validator = self.validators[
+            f"{family}/v1/research-execution-{kind}.schema.json"
+        ]
+
         error = next(validator.iter_errors(value), None)
-        require(error is None, f"QEC {kind} schema rejected response" if error is None else
-                f"QEC {kind} schema rejected path {'/'.join(map(str,error.absolute_path))} ({error.validator})")
+
+        if error is None:
+            return
+
+        path = "/".join(map(str, error.absolute_path)) or "/"
+
+        detail = ""
+
+        if error.validator == "required":
+            missing = [
+                name
+                for name in error.validator_value
+                if name not in error.instance
+            ]
+
+            detail = f"; missing properties: {', '.join(missing)}"
+
+        require(
+            False,
+            f"QEC {kind} schema rejected path "
+            f"{path} ({error.validator}){detail}"
+        )
 
 
 class Database:
@@ -243,6 +283,15 @@ def verify(events, result, status, audit, worker, revision, archive, env, expect
         require(result["output"]["status"] == "COMPLETE", "successful output not complete")
 
 
+def verify_public_status(schemas, status, result):
+    """Status and result must represent the same terminal facts, not just IDs."""
+    schemas.check("status", status)
+    schemas.check("result", result)
+    for field in ("executionId", "resultId", "state", "submittedAt", "completedAt", "stopReason", "error"):
+        require(status.get(field) == result.get(field), f"status/result mismatch: {field}")
+    require(status.get("startedAt") == result["process"].get("startedAt"), "status/result mismatch: startedAt")
+
+
 def run_case(client, schemas, db, cfg, name, cold):
     project = cfg.project
     prefix = f"/api/research/projects/{project}"
@@ -292,7 +341,10 @@ def run_case(client, schemas, db, cfg, name, cold):
             if name == "cancel":
                 # Allow the synthetic script to emit its marker after the interpreter observation.
                 time.sleep(1)
-                client.request("POST", path + "/cancel")
+                cancel_status = client.request("POST", path + "/cancel")
+                schemas.check("status", cancel_status)
+                require(cancel_status["executionId"] == execution and cancel_status["stateRevision"] >= last_revision,
+                        "cancel response identity/revision mismatch")
                 cancelled = True
         if state in TERMINAL:
             break
@@ -301,7 +353,7 @@ def run_case(client, schemas, db, cfg, name, cold):
         raise Failure("execution did not settle within bounded acceptance deadline; do not resubmit")
     require(name != "cancel" or cancelled, "cancel scenario never observed RUNNING")
     result = client.request("GET", path + "/result")
-    schemas.check("result", result)
+    verify_public_status(schemas, status, result)
     require(client.request("GET", path + "/result") == result, "result read replay differs")
     events = collect_events(client, schemas, path, execution, status["latestEventSequence"])
     audit = db.audit(execution, cfg.worker)
@@ -312,7 +364,9 @@ def run_case(client, schemas, db, cfg, name, cold):
         if cfg.numerical:
             require("numerical-ok" in "".join(e["payload"]["text"] for e in events if e["type"] == "STDOUT"), "approved numerical environment did not execute")
     history = client.request("GET", prefix + "/executions?limit=100")
-    require(sum(x["status"]["executionId"] == execution for x in history) == 1, "execution history missing or duplicate")
+    matching = [x["status"] for x in history if x["status"]["executionId"] == execution]
+    require(len(matching) == 1, "execution history missing or duplicate")
+    verify_public_status(schemas, matching[0], result)
     return {"case": name, "executionId": execution, "revisionId": revision, "state": expected,
             "prepareReceipts": audit["prepare"], "firstRunningPollMs": running_ms,
             "endToEndMs": round((time.monotonic() - start) * 1000), "events": len(events)}

@@ -29,7 +29,7 @@ foreach ($database in @('quantdesk_test','quantdesk_m03_test')) {
 }
 ```
 
-Latest migration must be `20261212170000_ResearchEnvironmentCoordination` in **both**. No new migration is required. If missing, follow the exact two-test-database procedure in `PHASE9B-ENVIRONMENT-COORDINATION.md`. Use the already configured test connections. Never apply these steps to production. Install no dependencies inside researcher containers. The Python driver uses stdlib plus the existing QEC development dependency (`jsonschema`, `referencing`) from `tests/contracts/requirements-qec.txt`.
+Latest migration must be `20261212213000_ResearchRenewalOwnershipAuthority` in **both** for the split-authority checkpoint. This migration already exists in the uploaded backend. No additional migration is introduced by the split-authority overlay. If missing, follow the exact two-test-database procedure in `PHASE9B-ENVIRONMENT-COORDINATION.md`. Use the already configured test connections. Never apply these steps to production. Install no dependencies inside researcher containers. The Python driver uses stdlib plus the existing QEC development dependency (`jsonschema`, `referencing`) from `tests/contracts/requirements-qec.txt`.
 
 ```powershell
 foreach ($suite in @('UnitTests','ArchitectureTests','IntegrationTests')) {

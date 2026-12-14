@@ -88,6 +88,7 @@ public sealed class ResearchWorkerRenewalReceiptConfiguration : IEntityTypeConfi
         e.Property(x => x.Directive).HasColumnName("directive").HasMaxLength(16).UseCollation("C");
         e.Property(x => x.FenceGeneration).HasColumnName("fence_generation");
         e.Property(x => x.LeaseExpiresAtUtc).HasColumnName("lease_expires_at_utc");
+        e.Property(x => x.OwnershipExpiresAtUtc).HasColumnName("ownership_expires_at_utc");
         e.Property(x => x.RequestId).HasColumnName("request_id").HasMaxLength(128).UseCollation("C").ValueGeneratedNever();
         e.Property(x => x.WorkerId).HasColumnName("worker_id").HasMaxLength(128).UseCollation("C").ValueGeneratedNever();
         e.HasIndex(x => x.AttemptId).HasDatabaseName("ix_research_renewal_attempt");

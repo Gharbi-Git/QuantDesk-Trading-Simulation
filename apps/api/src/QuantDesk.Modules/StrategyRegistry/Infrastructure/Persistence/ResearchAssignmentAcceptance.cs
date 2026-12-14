@@ -101,12 +101,15 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         if (response.Body is PendingLease lease)
         {
             // Compute remaining validity AFTER the commit. Never replay a full TTL.
-            var remaining = (long)Math.Floor((lease.ExpiresAtUtc - ResearchCoordinatorTransaction.Now(clock)).TotalMilliseconds);
-            if (remaining <= 0 || remaining > 120000) return Reject(409);
-            return lease.StopReason is { } reason
-                ? Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, directive = "STOP_ONLY",
-                    stopDirective = new { reason, requestedAt = ExecutionWire.Utc(lease.StopRequestedAtUtc!.Value), stateRevision = lease.StateRevision } })
-                : Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, directive = "RUN_ALLOWED" });
+            var responseNow = ResearchCoordinatorTransaction.Now(clock);
+            var remaining = (long)Math.Floor((lease.ExpiresAtUtc - responseNow).TotalMilliseconds);
+            var ownershipRemaining = (long)Math.Floor((lease.OwnershipExpiresAtUtc - responseNow).TotalMilliseconds);
+            if (remaining <= 0 || remaining > 120000 || ownershipRemaining < remaining || ownershipRemaining > 120000) return Reject(409);
+            if (lease.StopReason is not null && ownershipRemaining != remaining) return Reject(409);
+            return lease.StopReason is { } stopReason
+                ? Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, ownershipRemainingMs = ownershipRemaining, directive = "STOP_ONLY",
+                    stopDirective = new { reason = stopReason, requestedAt = ExecutionWire.Utc(lease.StopRequestedAtUtc!.Value), stateRevision = lease.StateRevision } })
+                : Ok(new { requestId = r.RequestId, key = r.Key, remainingMs = remaining, ownershipRemainingMs = ownershipRemaining, directive = "RUN_ALLOWED" });
         }
         return response;
     }
@@ -244,7 +247,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         e.ProjectId == options.ProjectId && !a.Quarantined && a.ReleasedAtUtc is null && a.FenceGeneration == 1 && now < a.LeaseExpiresAtUtc &&
         (options.EnableObservedRuns ? e.State is ("PREPARING" or "RUNNING" or "STOPPING") : e.State == "STOPPING" && e.StopReason == "POLICY_REVOKED");
 
-    private sealed record PendingLease(DateTime ExpiresAtUtc, string? StopReason, DateTime? StopRequestedAtUtc, long StateRevision);
+    private sealed record PendingLease(DateTime ExpiresAtUtc, DateTime OwnershipExpiresAtUtc, string? StopReason, DateTime? StopRequestedAtUtc, long StateRevision);
 
     private async Task<ExecutionReply> AttemptExchangeAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
     {
@@ -274,11 +277,14 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         // Progress is a read-only readiness echo: no state change, no permission to launch.
         if (r.Operation == "progress") return old is not null ? Reject(409) : Ok(new { requestId = r.RequestId, key, accepted = true });
         var directive = e.StopReason is null ? "RUN_ALLOWED" : "STOP_ONLY";
-        DateTime cap;
+        DateTime cap, ownershipCap;
         if (old is not null)
         {
             if (old.AttemptId != a.Id || old.FenceGeneration != key.FenceGeneration || old.Directive != directive) return Reject(409);
             cap = old.LeaseExpiresAtUtc < a.LeaseExpiresAtUtc ? old.LeaseExpiresAtUtc : a.LeaseExpiresAtUtc;
+            // Replaying an old receipt may never borrow a newer ownership lease.
+            var recordedOwnership = old.OwnershipExpiresAtUtc ?? old.LeaseExpiresAtUtc;
+            ownershipCap = recordedOwnership < a.LeaseExpiresAtUtc ? recordedOwnership : a.LeaseExpiresAtUtc;
         }
         else
         {
@@ -287,11 +293,24 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                 var expectedSequence = await db.ResearchWorkerRenewalReceipts.CountAsync(x => x.AttemptId == a.Id,ct);
                 if (r.RequestId != claim.RequestId + "-lease-" + expectedSequence.ToString(System.Globalization.CultureInfo.InvariantCulture)) return Reject(409);
             }
-            if (!a.Renew(now,a.StageDeadline(e))) return Reject(409);
-            cap = a.LeaseExpiresAtUtc;
-            db.ResearchWorkerRenewalReceipts.Add(ResearchWorkerRenewalReceipt.Record(a, r.RequestId, directive));
+            var stage = a.StageDeadline(e);
+            var renewed = options.EnableObservedRuns
+                ? a.RenewObservedOwnership(now, stage)
+                : a.Renew(now, stage);
+            if (!renewed) return Reject(409);
+            // The execution grant retains its original stage cap. Ownership is
+            // independently recorded, including on receipts used for exact replay.
+            cap = a.LeaseExpiresAtUtc < stage ? a.LeaseExpiresAtUtc : stage;
+            ownershipCap = a.LeaseExpiresAtUtc;
+            db.ResearchWorkerRenewalReceipts.Add(ResearchWorkerRenewalReceipt.Record(a, r.RequestId, directive, cap, ownershipCap));
         }
-        return cap <= now ? Reject(409) : Ok(new PendingLease(cap, e.StopReason, e.StopRequestedAtUtc, e.StateRevision));
+        // A replay is bounded by both the immutable original grant and the
+        // current stage (which may have shortened after an accepted stop).
+        var currentStage = a.StageDeadline(e);
+        if (currentStage < cap) cap = currentStage;
+        if (e.StopReason is not null && currentStage < ownershipCap) ownershipCap = currentStage;
+        if (ownershipCap < cap) cap = ownershipCap;
+        return cap <= now || ownershipCap <= now ? Reject(409) : Ok(new PendingLease(cap, ownershipCap, e.StopReason, e.StopRequestedAtUtc, e.StateRevision));
     }
 
     private const int RecoverySeconds = 60;

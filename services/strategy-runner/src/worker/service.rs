@@ -1,3 +1,5 @@
+// FILE: services/strategy-runner/src/worker/service.rs
+
 //! Long-running worker coordination. All mutations are owned by existing native
 //! runtime primitives. The private coordinator adapter is not a QEC publisher.
 use super::{
@@ -145,17 +147,35 @@ async fn deliver(
     }
     Err("result acknowledgement unavailable; preserve journal".into())
 }
+
+/// Returns independent monotonic deadlines.
+///
+/// Ownership is mandatory and is never inferred from the execution grant.
+/// An expired execution grant does not invalidate a still-valid ownership grant.
 async fn renew(
     coordinator: &dyn Coordinator,
     key: &Key,
     id: &str,
     margin: Duration,
-) -> Result<(Lease, Instant), String> {
+) -> Result<(Lease, Option<Instant>, Instant), String> {
     let sent = Instant::now();
     let lease: Lease = decode(coordinator.call(message("renew", id, json!(key))).await?)?;
-    let deadline = lease.deadline(key, id, sent, margin)?;
-    Ok((lease, deadline))
+
+    let ownership_deadline = lease.ownership_deadline(key, id, sent, margin)?;
+
+    let execution_deadline = if lease.directive == Directive::RunAllowed {
+        lease.deadline(key, id, sent, margin).ok()
+    } else {
+        None
+    };
+
+    if execution_deadline.is_some_and(|deadline| deadline > ownership_deadline) {
+        return Err("execution deadline exceeds ownership deadline".into());
+    }
+
+    Ok((lease, execution_deadline, ownership_deadline))
 }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StopAck {
@@ -189,9 +209,10 @@ async fn acknowledge_stop(
     Err("stop acknowledgement mismatch".into())
 }
 
-/// The lease timer is independent of Tokio. Renewals may extend its monotonic
-/// window but cannot revive expired authority or extend the fixed policy limit.
-/// The native gate sees the same sticky cancellation flag as the watchdog.
+/// Execution authority and resource ownership are independent.
+///
+/// Losing permission to compute stops Python, but verified native cleanup may
+/// continue until the separately granted ownership deadline expires.
 pub async fn run_attempt(
     runtime: &NativeRuntime,
     coordinator: &dyn Coordinator,
@@ -202,22 +223,35 @@ pub async fn run_attempt(
 ) -> Evidence {
     let margin = Duration::from_millis(settings.margin_ms);
     let first = renew(coordinator, &job.key, &format!("{id}-lease-0"), margin).await;
-    let Ok((lease, initial_deadline)) = first else {
+
+    let Ok((lease, initial_execution_deadline, initial_ownership_deadline)) = first else {
         return Evidence::unlaunched(job.record(), "LeaseUnavailable", true);
     };
+
+    // No computation is admitted under STOP_ONLY or FINALIZE_ONLY.
     if lease.directive != Directive::RunAllowed {
         let mut evidence = Evidence::unlaunched(job.record(), "StoppedBeforePreparation", false);
-        evidence.control_signal = Some("CoordinatorStopBeforePreparation".into());
+
+        evidence.control_signal = Some(
+            match lease.directive {
+                Directive::StopOnly => "CoordinatorStopBeforePreparation",
+                Directive::FinalizeOnly => "CoordinatorFinalizeBeforePreparation",
+                Directive::RunAllowed => unreachable!(),
+            }
+            .into(),
+        );
+
         evidence.stop_directive = lease.stop_directive.clone();
+
         if let Some(d) = lease.stop_directive
             && !matches!(
                 tokio::time::timeout_at(
-                    tokio::time::Instant::from_std(initial_deadline),
+                    tokio::time::Instant::from_std(initial_ownership_deadline),
                     acknowledge_stop(
                         coordinator,
                         &job.key,
                         &format!("{id}-stop-{}", d.state_revision),
-                        &d
+                        &d,
                     )
                 )
                 .await,
@@ -227,36 +261,107 @@ pub async fn run_attempt(
             evidence.requires_reconciliation = true;
             evidence.outcome = "ReconciliationRequired".into();
         }
+
         return evidence.observe_no_allocation();
     }
-    let Ok(guard) = LeaseGuard::new(initial_deadline) else {
+
+    let Some(initial_execution_deadline) = initial_execution_deadline else {
+        return Evidence::unlaunched(job.record(), "StoppedBeforePreparation", false)
+            .observe_no_allocation();
+    };
+
+    let Ok(guard) =
+        LeaseGuard::new_split(Some(initial_execution_deadline), initial_ownership_deadline)
+    else {
         return Evidence::unlaunched(job.record(), "LeaseUnavailable", true);
     };
+
+    // This fixed policy deadline is not extended by lease renewal.
     let policy_deadline = Instant::now() + Duration::from_secs(120);
+
     let (finished, mut completion) = oneshot::channel::<()>();
+
     let mut stop: Option<StopDirective> = None;
     let mut start_acked = false;
-    let mut last_deadline = initial_deadline;
+
+    let mut execution_deadline = Some(initial_execution_deadline);
+    let mut ownership_deadline = initial_ownership_deadline;
+    let mut last_execution_deadline = Some(initial_execution_deadline);
+
+    let mut execution_revoked = false;
+    let mut coordinator_revoked = false;
+    let mut authority_fault = false;
+
+    // Independent lease monitor.
     let monitor = async {
-        let mut deadline = initial_deadline;
         let mut seq = 1u64;
+
         loop {
-            let wake =
-                (Instant::now() + Duration::from_millis(settings.heartbeat_ms)).min(deadline);
-            tokio::select! { _=&mut completion=>break, _=tokio::time::sleep_until(tokio::time::Instant::from_std(wake))=>{} }
             if shutdown.load(Ordering::Acquire) {
                 guard.stop();
+                execution_revoked = true;
             }
-            if guard.lost() {
-                guard.lose();
+
+            // Ownership expiry is terminal for native cleanup authority.
+            if guard.ownership_lost() {
+                authority_fault = true;
                 break;
             }
+
+            // Execution expiry is irreversible, but does not erase ownership.
+            if guard.lost() {
+                guard.stop();
+                execution_revoked = true;
+            }
+
+            let renewal_deadline = if guard.stopped() || execution_revoked {
+                ownership_deadline
+            } else {
+                execution_deadline.unwrap_or(ownership_deadline)
+            };
+
+            let wake = (Instant::now() + Duration::from_millis(settings.heartbeat_ms))
+                .min(renewal_deadline);
+
+            tokio::select! {
+                _ = &mut completion => break,
+                _ = tokio::time::sleep_until(
+                    tokio::time::Instant::from_std(wake)
+                ) => {}
+            }
+
+            if shutdown.load(Ordering::Acquire) {
+                guard.stop();
+                execution_revoked = true;
+            }
+
+            if guard.ownership_lost() {
+                authority_fault = true;
+                break;
+            }
+
+            if guard.lost() {
+                guard.stop();
+                execution_revoked = true;
+            }
+
+            // A start observation is acknowledged only while execution authority
+            // remains valid. Failure stops computation but preserves ownership.
             if settings.observed_run_acceptance
                 && !start_acked
+                && !guard.stopped()
+                && !execution_revoked
                 && let Some(observed) = guard.start_observation()
             {
+                let Some(start_deadline) = last_execution_deadline else {
+                    guard.stop();
+                    execution_revoked = true;
+                    execution_deadline = None;
+                    continue;
+                };
+
                 let reply = tokio::time::timeout_at(
-                    tokio::time::Instant::from_std(deadline),
+                    tokio::time::Instant::from_std(start_deadline),
                     ack(
                         coordinator,
                         "progress",
@@ -266,79 +371,187 @@ pub async fn run_attempt(
                     ),
                 )
                 .await;
-                if !matches!(reply, Ok(Ok(()))) {
-                    guard.lose();
-                    break;
+
+                if matches!(reply, Ok(Ok(()))) {
+                    start_acked = true;
+                } else {
+                    guard.stop();
+                    execution_revoked = true;
+                    execution_deadline = None;
+                    last_execution_deadline = None;
+                    authority_fault = true;
                 }
-                start_acked = true;
             }
+
+            // Once execution is stopped, renewal is bounded by ownership rather
+            // than by the already-revoked execution deadline.
+            let request_deadline = if guard.stopped() || execution_revoked {
+                ownership_deadline
+            } else {
+                execution_deadline.unwrap_or(ownership_deadline)
+            };
+
             let request_id = format!("{id}-lease-{seq}");
-            seq += 1;
-            let reply = tokio::select! {_=&mut completion=>break,r=tokio::time::timeout_at(tokio::time::Instant::from_std(deadline),renew(coordinator,&job.key,&request_id,margin))=>r};
+
+            let reply = tokio::select! {
+                _ = &mut completion => break,
+                response = tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(request_deadline),
+                    renew(coordinator, &job.key, &request_id, margin),
+                ) => response,
+            };
+
             match reply {
-                Ok(Ok((lease, next))) => {
+                Ok(Ok((lease, next_execution_deadline, next_ownership_deadline))) => {
+                    // A lost response must not skip the coordinator's next exact
+                    // renewal sequence. Replaying the same ID uses its original cap.
+                    seq += 1;
                     if lease.directive != Directive::RunAllowed {
+                        // Coordinator revocation is sticky.
+                        coordinator_revoked = true;
                         guard.stop();
-                    }
-                    if guard.renew(next).is_err() {
-                        guard.lose();
-                        break;
-                    }
-                    deadline = next;
-                    last_deadline = next;
-                    if let Some(d) = lease.stop_directive {
-                        if let Some(old) = &stop {
-                            if old != &d {
-                                guard.lose();
-                                break;
-                            }
-                        } else {
-                            stop = Some(d.clone());
-                            let result = tokio::time::timeout_at(
-                                tokio::time::Instant::from_std(deadline),
-                                acknowledge_stop(
-                                    coordinator,
-                                    &job.key,
-                                    &format!("{id}-stop-{}", d.state_revision),
-                                    &d,
-                                ),
-                            )
-                            .await;
-                            if !matches!(result, Ok(Ok(()))) {
-                                guard.lose();
-                                break;
+                        execution_revoked = true;
+                        execution_deadline = None;
+                        last_execution_deadline = None;
+
+                        let mut new_stop = None;
+
+                        if let Some(d) = lease.stop_directive {
+                            if let Some(old) = &stop {
+                                if old != &d {
+                                    authority_fault = true;
+                                    break;
+                                }
+                            } else {
+                                stop = Some(d.clone());
+                                new_stop = Some(d);
                             }
                         }
-                    } else if stop.is_some()
-                        || (guard.stopped()
-                            && lease.directive == Directive::RunAllowed
-                            && !shutdown.load(Ordering::Acquire))
-                    {
-                        guard.lose();
+
+                        // Update only ownership authority.
+                        if guard.renew_split(None, next_ownership_deadline).is_err() {
+                            authority_fault = true;
+                            break;
+                        }
+
+                        ownership_deadline = next_ownership_deadline;
+
+                        if let Some(d) = new_stop
+                            && !matches!(
+                                tokio::time::timeout_at(
+                                    tokio::time::Instant::from_std(ownership_deadline),
+                                    acknowledge_stop(
+                                        coordinator,
+                                        &job.key,
+                                        &format!("{id}-stop-{}", d.state_revision),
+                                        &d,
+                                    ),
+                                )
+                                .await,
+                                Ok(Ok(()))
+                            )
+                        {
+                            authority_fault = true;
+                            break;
+                        }
+                    } else if coordinator_revoked {
+                        // Never accept RUN_ALLOWED after a coordinator stop/finalize.
+                        authority_fault = true;
                         break;
+                    } else if guard.stopped() || execution_revoked {
+                        // Local shutdown or execution expiry can renew ownership,
+                        // but cannot restore computation permission.
+                        if guard.renew_split(None, next_ownership_deadline).is_err() {
+                            authority_fault = true;
+                            break;
+                        }
+
+                        ownership_deadline = next_ownership_deadline;
+                        execution_deadline = None;
+                        last_execution_deadline = None;
+                    } else if let Some(next_execution_deadline) = next_execution_deadline {
+                        if guard
+                            .renew_split(Some(next_execution_deadline), next_ownership_deadline)
+                            .is_ok()
+                        {
+                            execution_deadline = Some(next_execution_deadline);
+                            last_execution_deadline = Some(next_execution_deadline);
+                            ownership_deadline = next_ownership_deadline;
+                        } else {
+                            // Execution renewal cannot revive expired authority.
+                            // Preserve only a separately valid ownership renewal.
+                            guard.stop();
+                            execution_revoked = true;
+                            execution_deadline = None;
+                            last_execution_deadline = None;
+
+                            if guard.renew_split(None, next_ownership_deadline).is_err() {
+                                authority_fault = true;
+                                break;
+                            }
+
+                            ownership_deadline = next_ownership_deadline;
+                        }
+                    } else {
+                        // The execution grant has consumed its safety margin.
+                        // The independent ownership grant may still be usable.
+                        guard.stop();
+                        execution_revoked = true;
+                        execution_deadline = None;
+                        last_execution_deadline = None;
+
+                        if guard.renew_split(None, next_ownership_deadline).is_err() {
+                            authority_fault = true;
+                            break;
+                        }
+
+                        ownership_deadline = next_ownership_deadline;
                     }
                 }
                 _ => {
-                    guard.lose();
-                    break;
+                    // Failed or late renewal cannot extend either deadline.
+                    // Stop computation and retry ownership renewal under the
+                    // previously received ownership grant.
+                    guard.stop();
+                    execution_revoked = true;
+                    execution_deadline = None;
+                    last_execution_deadline = None;
+
+                    if guard.ownership_lost() {
+                        authority_fault = true;
+                        break;
+                    }
                 }
             }
         }
+        if authority_fault {
+            guard.stop();
+        }
     };
+
+    // The native runtime retains responsibility for termination and verified
+    // cleanup. It receives the same split guard used by the lease monitor.
     let work = async {
         if shutdown.load(Ordering::Acquire) {
             guard.stop();
         }
+
         let result = runtime.execute(job, &guard, policy_deadline).await;
+
         let _ = finished.send(());
         result
     };
+
     let (mut result, ()) = tokio::join!(work, monitor);
-    // If a short (but observed) script completed between heartbeat ticks, commit
-    // its running observation before sending any result. Never invent a start.
+
+    // A short script may complete between heartbeat ticks. Commit its running
+    // observation only if execution authority is still valid.
     if settings.observed_run_acceptance
         && !start_acked
+        && !guard.stopped()
         && !guard.lost()
+        && !execution_revoked
+        && let Some(last_deadline) = last_execution_deadline
         && let Some(observed) = guard.start_observation()
     {
         let reply = tokio::time::timeout_at(
@@ -352,10 +565,13 @@ pub async fn run_attempt(
             ),
         )
         .await;
+
         if !matches!(reply, Ok(Ok(()))) {
-            guard.lose();
+            guard.stop();
+            authority_fault = true;
         }
     }
+
     if settings.observed_run_acceptance
         && result.gate_released
         && (result.process_start_observation.is_none() || result.process_exit_observation.is_none())
@@ -363,17 +579,43 @@ pub async fn run_attempt(
         result.requires_reconciliation = true;
         result.outcome = "ReconciliationRequired".into();
     }
+
     result.stop_directive = stop;
-    if guard.lost() {
+
+    if guard.ownership_lost() || authority_fault {
         result.outcome = "ReconciliationRequired".into();
         result.requires_reconciliation = true;
-        result.control_signal = Some("CoordinationAuthorityLost".into());
+        result.control_signal = Some(
+            if guard.ownership_lost() {
+                "OwnershipAuthorityLost"
+            } else {
+                "CoordinationAuthorityUnverified"
+            }
+            .into(),
+        );
+    } else if guard.lost() {
+        // Execution authority expired, but ownership may still have permitted
+        // verified termination and cleanup.
+        result.control_signal = Some("ExecutionAuthorityExpired".into());
     } else if guard.stopped() {
-        result.control_signal = Some("CoordinatorOrServiceStop".into());
+        result.control_signal = Some(
+            if coordinator_revoked {
+                "CoordinatorStopOrFinalize"
+            } else if shutdown.load(Ordering::Acquire) {
+                "ServiceShutdown"
+            } else if execution_revoked {
+                "ExecutionRenewalUnavailable"
+            } else {
+                "CoordinatorOrServiceStop"
+            }
+            .into(),
+        );
+
         if result.outcome == "Cancelled" {
             result.outcome = "StoppedByControl".into();
         }
     }
+
     result
 }
 
@@ -712,6 +954,7 @@ mod tests {
     use super::*;
     use crate::worker::contracts::Record;
     use std::{cell::RefCell, future::Future, pin::Pin};
+
     struct RetryCoordinator {
         requests: RefCell<Vec<Value>>,
     }
@@ -732,6 +975,7 @@ mod tests {
             })
         }
     }
+
     #[tokio::test]
     async fn result_retries_identical_payload() {
         let c = RetryCoordinator {
@@ -756,5 +1000,73 @@ mod tests {
         let requests = c.requests.borrow();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0], requests[1]);
+    }
+
+    struct StaticCoordinator {
+        reply: Value,
+    }
+    impl Coordinator for StaticCoordinator {
+        fn call(
+            &self,
+            _request: Value,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + '_>> {
+            let reply = self.reply.clone();
+            Box::pin(async move { Ok(reply) })
+        }
+    }
+
+    fn lease_key() -> Key {
+        Key {
+            execution_id: "execution".into(),
+            attempt_id: "attempt".into(),
+            worker_id: "worker".into(),
+            fence_generation: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn renewal_preserves_ownership_when_execution_grant_is_exhausted() {
+        let key = lease_key();
+        let lease = Lease {
+            key: key.clone(),
+            request_id: "renew-1".into(),
+            remaining_ms: 250,
+            ownership_remaining_ms: Some(15_000),
+            directive: Directive::RunAllowed,
+            stop_directive: None,
+        };
+        let coordinator = StaticCoordinator {
+            reply: serde_json::to_value(lease).unwrap(),
+        };
+
+        let (_, execution_deadline, ownership_deadline) =
+            renew(&coordinator, &key, "renew-1", Duration::from_millis(500))
+                .await
+                .unwrap();
+
+        assert!(execution_deadline.is_none());
+        assert!(ownership_deadline > Instant::now());
+    }
+
+    #[tokio::test]
+    async fn renewal_rejects_missing_independent_ownership_grant() {
+        let key = lease_key();
+        let lease = Lease {
+            key: key.clone(),
+            request_id: "renew-2".into(),
+            remaining_ms: 15_000,
+            ownership_remaining_ms: None,
+            directive: Directive::RunAllowed,
+            stop_directive: None,
+        };
+        let coordinator = StaticCoordinator {
+            reply: serde_json::to_value(lease).unwrap(),
+        };
+
+        assert!(
+            renew(&coordinator, &key, "renew-2", Duration::from_millis(500),)
+                .await
+                .is_err()
+        );
     }
 }

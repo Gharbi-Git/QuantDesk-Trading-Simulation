@@ -65,7 +65,7 @@ fn fixture() -> Result<(), Box<dyn std::error::Error>> {
             json!({"requestId":id,"workerId":key["workerId"],"claimId":payload["claimId"],"resolved":true})
         }
         "renew" if payload == key && state["allowRecovery"] != true => {
-            json!({"requestId":id,"key":key,"remainingMs":120000,"directive":"RUN_ALLOWED"})
+            json!({"requestId":id,"key":key,"remainingMs":120000,"ownershipRemainingMs":120000,"directive":"RUN_ALLOWED"})
         }
         "progress" if &payload["key"] == key => json!({"requestId":id,"key":key,"accepted":true}),
         "recoverGrant" if &payload["key"] == key && state["allowRecovery"] == true => {

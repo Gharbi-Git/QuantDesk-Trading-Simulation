@@ -351,6 +351,9 @@ impl NativeRuntime {
     ) -> Evidence {
         let cancel = lease.cancellation();
         let record = job.record();
+        let Ok(transport) = self.transport.for_attempt(lease) else {
+            return Evidence::unlaunched(record, "StoppedBeforePreparation", false);
+        };
         if cancel.load(Ordering::Acquire) || Instant::now() >= hard_deadline {
             return Evidence::unlaunched(record, "StoppedBeforePreparation", false);
         }
@@ -392,7 +395,7 @@ impl NativeRuntime {
         };
         if attempt
             .prepare(
-                &self.transport,
+                &transport,
                 job.metadata.as_bytes(),
                 &archive,
                 cancel,
@@ -424,7 +427,7 @@ impl NativeRuntime {
         let cleanup_deadline = execution_deadline + Duration::from_secs(90);
         let run = execution
             .run(
-                &self.transport,
+                &transport,
                 self.owner_uid,
                 cancel,
                 execution_deadline,
@@ -482,7 +485,7 @@ impl NativeRuntime {
         };
         if execution.can_dispose_source()
             && execution
-                .dispose_source(&self.transport, Instant::now() + Duration::from_secs(30))
+                .dispose_source(&transport, Instant::now() + Duration::from_secs(30))
                 .await
                 .is_ok()
         {

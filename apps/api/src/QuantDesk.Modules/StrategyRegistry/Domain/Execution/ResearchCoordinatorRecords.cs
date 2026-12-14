@@ -71,6 +71,22 @@ public sealed class ResearchExecutionAttempt
         LeaseExpiresAtUtc = proposed < limit ? proposed : limit;
         return true;
     }
+    // Native observed-run pilot: keep bounded ownership beyond the current
+    // execution stage so the same fence can deliver verified cleanup. This is
+    // NOT permission to run past the stage. The transport must separately cap
+    // its RUN_ALLOWED grant to StageDeadline(e).
+    internal bool RenewObservedOwnership(DateTime now, DateTime stageDeadline)
+    {
+        if (Quarantined || ReleasedAtUtc is not null || now.Kind != DateTimeKind.Utc ||
+            now < ClaimedAtUtc || now >= LeaseExpiresAtUtc || now >= stageDeadline)
+            return false;
+        var stage = stageDeadline < AbsoluteDeadlineUtc ? stageDeadline : AbsoluteDeadlineUtc;
+        var limit = CleanupDeadlineUtc ?? stage.AddSeconds(30);
+        if (now >= limit) return false;
+        var proposed = now.AddSeconds(15);
+        LeaseExpiresAtUtc = proposed < limit ? proposed : limit;
+        return true;
+    }
     // Called only in the same transaction as verified terminal publication.
     internal void ReleaseObservedRun(DateTime now) => ReleaseNeverAllocated(now);
     internal void ReleaseNeverAllocated(DateTime now)
@@ -119,9 +135,15 @@ public sealed class ResearchWorkerRenewalReceipt
     public long FenceGeneration { get; private set; }
     public DateTime LeaseExpiresAtUtc { get; private set; }
     public string Directive { get; private set; } = "";
-    internal static ResearchWorkerRenewalReceipt Record(ResearchExecutionAttempt attempt, string request, string directive) =>
+    // Null for legacy receipts: their original grant was the only recorded authority.
+    public DateTime? OwnershipExpiresAtUtc { get; private set; }
+    // Persist the grant actually issued, not the potentially longer ownership
+    // lease. Replays and process-start validation must not acquire extra authority.
+    internal static ResearchWorkerRenewalReceipt Record(ResearchExecutionAttempt attempt, string request, string directive,
+        DateTime? grantExpiresAtUtc = null, DateTime? ownershipExpiresAtUtc = null) =>
         new() { WorkerId = attempt.WorkerId, RequestId = request, AttemptId = attempt.Id,
-            FenceGeneration = attempt.FenceGeneration, LeaseExpiresAtUtc = attempt.LeaseExpiresAtUtc, Directive = directive };
+            FenceGeneration = attempt.FenceGeneration, LeaseExpiresAtUtc = grantExpiresAtUtc ?? attempt.LeaseExpiresAtUtc,
+            OwnershipExpiresAtUtc = ownershipExpiresAtUtc, Directive = directive };
 }
 
 public sealed class ResearchExecutionEvent

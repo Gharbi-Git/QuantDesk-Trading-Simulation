@@ -91,7 +91,39 @@ class DriverTests(unittest.TestCase):
         changed['reports'][-1]['reportSequence']=99
         with self.assertRaises(q.Failure):
             verify(changed)
+    def test_status_diagnostic_identifies_missing_started_at(self):
+        schemas = q.Schemas()
 
+        path = (
+            q.ROOT
+            / "contracts/fixtures/executions/research/valid"
+            / "status-succeeded.json"
+        )
+
+        status = q.parse(path.read_bytes())
+
+        schemas.check("status", status)
+
+        del status["startedAt"]
+
+        with self.assertRaisesRegex(
+            q.Failure,
+            "missing properties: startedAt"
+        ):
+            schemas.check("status", status)
+
+    def test_public_status_matches_terminal_result(self):
+        schemas = q.Schemas()
+        fixtures = q.ROOT / 'contracts/fixtures/executions/research/valid'
+        result = q.parse((fixtures / 'b-result-script.json').read_bytes())
+        status = q.parse((fixtures / 'status-succeeded.json').read_bytes())
+        for field in ('executionId', 'resultId', 'state', 'submittedAt', 'completedAt'):
+            status[field] = result[field]
+        status['startedAt'] = result['process']['startedAt']
+        q.verify_public_status(schemas, status, result)
+        wrong = dict(status, startedAt='2026-01-01T00:00:00Z')
+        with self.assertRaisesRegex(q.Failure, 'status/result mismatch: startedAt'):
+            q.verify_public_status(schemas, wrong, result)
 
 if __name__ == '__main__':
     unittest.main()

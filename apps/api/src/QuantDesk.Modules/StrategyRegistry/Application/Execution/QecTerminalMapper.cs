@@ -45,7 +45,7 @@ public static class QecTerminalMapper
         // Revalidate the typed input too: public record constructors do not imply trust.
         var e = WorkerNativeEvidence.Parse(JsonSerializer.SerializeToElement(evidence, ExecutionWire.Json));
         Require(e.Record.Key == facts.Key && !e.RequiresReconciliation && e.Outcome is not ("RecoveredAfterWorkerLoss" or "ReconciliationRequired" or "NotCompleted"));
-        Require(e.ControlSignal != "CoordinationAuthorityLost");
+        Require(e.ControlSignal is not ("CoordinationAuthorityLost" or "OwnershipAuthorityLost" or "CoordinationAuthorityUnverified"));
         var observed = QecObservationTime.Parse(facts.ObservedAt);
         var cleanup = facts.CleanupEvidence; var verified = QecObservationTime.Parse(cleanup.VerifiedAt);
         Require(ExecutionWire.Identifier(cleanup.EvidenceRef) && verified.CompareTo(observed) <= 0);
