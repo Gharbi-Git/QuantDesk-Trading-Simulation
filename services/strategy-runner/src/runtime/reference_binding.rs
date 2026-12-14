@@ -84,6 +84,7 @@ pub enum RuntimeBindingError {
     EngineVerificationFailed,
     TransportFailed,
     InvalidMutationResponse,
+    LaunchJournalUnavailable,
     LifecycleTransitionFailed,
     CancelledBeforeLaunch,
     CancelledBeforeRelease,
@@ -1321,7 +1322,21 @@ pub(super) async fn execute_bound_reference(
             Ok(ReleasedOutcome::Stop(reason))
         }
         (Ok(None), None) => Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure)),
-        (Ok(None), Some(release_deadline)) => {
+        (Ok(None), Some(release_deadline)) => async {
+            // The intent must be durable before the one gate mutation. A
+            // missing marker on restart is still UNKNOWN, including legacy runs.
+            if let Some(lease) = control.lease {
+                lease.persist_launch_intent().await
+                    .map_err(|_| RuntimeBindingError::LaunchJournalUnavailable)?;
+                // Fsync may consume the remaining authority. Never extend the
+                // originally selected dispatch deadline or revive a stopped lease.
+                if Instant::now() >= release_deadline || lease.deadline().is_none() {
+                    return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
+                }
+            }
+            if let Some(reason) = pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref()) {
+                return Ok(ReleasedOutcome::Stop(reason));
+            }
             binding.release_requested = true;
             binding
                 .capture
@@ -1340,7 +1355,18 @@ pub(super) async fn execute_bound_reference(
                 }
             };
 
-            match release.and_then(|output| verify_mutation_response(&output, creation)) {
+            let release = release.and_then(|output| verify_mutation_response(&output, creation));
+            if release.is_ok() {
+                binding.release_acknowledged = true;
+                // Keep the process observation if it is already available,
+                // but do not publish it until the release acknowledgement is durable.
+                binding.observe_script(&process, &expected_gate);
+                if let Some(lease) = control.lease {
+                    lease.persist_launch_ack().await
+                        .map_err(|_| RuntimeBindingError::LaunchJournalUnavailable)?;
+                }
+            }
+            match release {
                 Ok(())
                     if control
                         .lease
@@ -1349,14 +1375,12 @@ pub(super) async fn execute_bound_reference(
                     // Verified Docker acknowledgement establishes the mutation,
                     // not that it completed within the grant. Contain through the
                     // existing owned termination path; never report normal success.
-                    binding.release_acknowledged = true;
                     let reason =
                         pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
                             .unwrap_or(StopReason::InfrastructureFailure);
                     Ok(ReleasedOutcome::Stop(reason))
                 }
                 Ok(()) => {
-                    binding.release_acknowledged = true;
                     binding.observe_script(&process, &expected_gate);
                     if let (Some(lease), Some(observed)) =
                         (control.lease, binding.script_observation())
@@ -1388,7 +1412,7 @@ pub(super) async fn execute_bound_reference(
                 }
                 Err(error) => Err(error),
             }
-        }
+        }.await,
     };
 
     // Capture the stop decision before awaiting watchdog finalization, so

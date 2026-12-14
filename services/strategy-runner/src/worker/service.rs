@@ -129,7 +129,8 @@ async fn deliver(
     // Same exact serialized payload and ID on every retry; never rerun Python.
     let payload = serde_json::to_value(evidence).map_err(|_| "result encoding")?;
     for i in 0..3 {
-        if ack(
+        let started = Instant::now();
+        match ack(
             coordinator,
             operation,
             id,
@@ -137,15 +138,62 @@ async fn deliver(
             payload.clone(),
         )
         .await
-        .is_ok()
         {
-            return Ok(());
+            Ok(()) => {
+                if i > 0 {
+                    eprintln!(
+                        "worker delivery acknowledged attempt={} elapsed_ms={}",
+                        i + 1,
+                        started.elapsed().as_millis()
+                    );
+                }
+                return Ok(());
+            }
+            Err(error) => {
+                let category = if error == "coordinator did not acknowledge exact attempt" {
+                    "acknowledgement_rejected"
+                } else {
+                    renewal_category(&error)
+                };
+                eprintln!(
+                    "worker delivery attempt={} category={} elapsed_ms={}",
+                    i + 1,
+                    category,
+                    started.elapsed().as_millis()
+                );
+            }
         }
         if i < 2 {
             tokio::time::sleep(Duration::from_millis(200 * (i + 1))).await;
         }
     }
     Err("result acknowledgement unavailable; preserve journal".into())
+}
+
+// Never log arbitrary coordinator strings, request payloads, or researcher data.
+fn renewal_category(error: &str) -> &'static str {
+    match error {
+        "bridge_http_400" => "http_400",
+        "bridge_http_401" => "http_401",
+        "bridge_http_403" => "http_403",
+        "bridge_http_409" => "http_409",
+        "bridge_http_429" => "http_429",
+        "bridge_http_503" => "http_503",
+        "bridge_http_other" => "http_other",
+        "bridge_socket_timeout" => "socket_timeout",
+        "bridge_tls_error" => "tls_error",
+        "bridge_io_error" => "bridge_io_error",
+        "bridge_invalid_data" => "bridge_invalid_data",
+        "bridge_terminated" => "bridge_terminated",
+        "coordinator RPC timed out" => "rpc_timeout",
+        "lease binding or duration invalid" => "invalid_lease_binding",
+        "missing ownership grant" => "missing_ownership",
+        "lease safety margin exhausted" => "margin_exhausted",
+        "lease expired" => "lease_expired",
+        "execution deadline exceeds ownership deadline" => "invalid_split_deadline",
+        "invalid coordinator reply" | "invalid coordinator response" => "invalid_reply",
+        _ => "bridge_or_lease_failure",
+    }
 }
 
 /// Returns independent monotonic deadlines.
@@ -164,7 +212,16 @@ async fn renew(
     let ownership_deadline = lease.ownership_deadline(key, id, sent, margin)?;
 
     let execution_deadline = if lease.directive == Directive::RunAllowed {
-        lease.deadline(key, id, sent, margin).ok()
+        match lease.deadline(key, id, sent, margin) {
+            Ok(deadline) => Some(deadline),
+            Err(error) => {
+                eprintln!(
+                    "worker renewal computation grant unavailable category={}",
+                    renewal_category(&error)
+                );
+                None
+            }
+        }
     } else {
         None
     };
@@ -174,6 +231,73 @@ async fn renew(
     }
 
     Ok((lease, execution_deadline, ownership_deadline))
+}
+fn retryable_renewal_error(error: &str) -> bool {
+    matches!(
+        error,
+        "bridge_socket_timeout"
+            | "coordinator RPC timed out"
+            | "bridge_http_429"
+            | "bridge_http_503"
+    )
+}
+
+async fn renew_with_retry(
+    coordinator: &dyn Coordinator,
+    key: &Key,
+    id: &str,
+    margin: Duration,
+    request_deadline: Instant,
+    guard: &LeaseGuard,
+) -> Result<(Lease, Option<Instant>, Instant), String> {
+    let error = match renew(coordinator, key, id, margin).await {
+        Ok(grant) => return Ok(grant),
+        Err(error) => error,
+    };
+
+    // Authentication, protocol, fencing and invalid authority
+    // errors must never enter the transient retry path.
+    if !retryable_renewal_error(&error)
+        || guard.execution_deadline().is_none()
+        || guard.ownership_lost()
+        || Instant::now() >= request_deadline
+    {
+        return Err(error);
+    }
+
+    eprintln!(
+        "worker renewal retry=1 category={} remaining_budget_ms={}",
+        renewal_category(&error),
+        request_deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+    );
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Do not dispatch a retry after computation authority
+    // has expired or been irreversibly revoked.
+    if guard.execution_deadline().is_none()
+        || guard.ownership_lost()
+        || Instant::now() >= request_deadline
+    {
+        return Err(error);
+    }
+
+    // Reuse the exact request ID. The coordinator will replay
+    // the original receipt rather than issue another grant.
+    let response = tokio::time::timeout_at(
+        tokio::time::Instant::from_std(request_deadline),
+        renew(coordinator, key, id, margin),
+    )
+    .await
+    .map_err(|_| "coordinator RPC timed out".to_owned())?;
+
+    if response.is_ok() {
+        eprintln!("worker renewal retry=1 response=received");
+    }
+
+    response
 }
 
 #[derive(Deserialize)]
@@ -221,11 +345,30 @@ pub async fn run_attempt(
     id: &str,
     shutdown: &AtomicBool,
 ) -> Evidence {
+    run_attempt_with_journal(runtime, coordinator, settings, job, id, shutdown, None).await
+}
+
+async fn run_attempt_with_journal(
+    runtime: &NativeRuntime,
+    coordinator: &dyn Coordinator,
+    settings: &Settings,
+    job: &Job,
+    id: &str,
+    shutdown: &AtomicBool,
+    journal: Option<Arc<Journal>>,
+) -> Evidence {
     let margin = Duration::from_millis(settings.margin_ms);
     let first = renew(coordinator, &job.key, &format!("{id}-lease-0"), margin).await;
 
-    let Ok((lease, initial_execution_deadline, initial_ownership_deadline)) = first else {
-        return Evidence::unlaunched(job.record(), "LeaseUnavailable", true);
+    let (lease, initial_execution_deadline, initial_ownership_deadline) = match first {
+        Ok(grant) => grant,
+        Err(error) => {
+            eprintln!(
+                "worker renewal sequence=0 category={}",
+                renewal_category(&error)
+            );
+            return Evidence::unlaunched(job.record(), "LeaseUnavailable", true);
+        }
     };
 
     // No computation is admitted under STOP_ONLY or FINALIZE_ONLY.
@@ -270,11 +413,15 @@ pub async fn run_attempt(
             .observe_no_allocation();
     };
 
-    let Ok(guard) =
+    let Ok(mut guard) =
         LeaseGuard::new_split(Some(initial_execution_deadline), initial_ownership_deadline)
     else {
         return Evidence::unlaunched(job.record(), "LeaseUnavailable", true);
     };
+
+    if let Some(journal) = journal {
+        guard.bind_launch_journal(journal, job.record());
+    }
 
     // This fixed policy deadline is not extended by lease renewal.
     let policy_deadline = Instant::now() + Duration::from_secs(120);
@@ -392,15 +539,40 @@ pub async fn run_attempt(
             };
 
             let request_id = format!("{id}-lease-{seq}");
+            let renewal_started = Instant::now();
+            let remaining_budget_ms = request_deadline
+                .saturating_duration_since(renewal_started)
+                .as_millis();
 
             let reply = tokio::select! {
                 _ = &mut completion => break,
                 response = tokio::time::timeout_at(
                     tokio::time::Instant::from_std(request_deadline),
-                    renew(coordinator, &job.key, &request_id, margin),
+                    renew_with_retry(
+                                    coordinator,
+                                    &job.key,
+                                    &request_id,
+                                    margin,
+                                    request_deadline,
+                                    &guard,
+                                ),
                 ) => response,
             };
 
+            // Diagnostic-only: inspect the response without changing its ownership,
+            // sequence advancement, deadline, or fail-closed handling below.
+            match &reply {
+                Err(_) => eprintln!(
+                    "worker renewal sequence={seq} category=authority_deadline_timeout elapsed_ms={} budget_ms={remaining_budget_ms}",
+                    renewal_started.elapsed().as_millis()
+                ),
+                Ok(Err(error)) => eprintln!(
+                    "worker renewal sequence={seq} category={} elapsed_ms={} budget_ms={remaining_budget_ms}",
+                    renewal_category(error),
+                    renewal_started.elapsed().as_millis()
+                ),
+                Ok(Ok(_)) => {}
+            }
             match reply {
                 Ok(Ok((lease, next_execution_deadline, next_ownership_deadline))) => {
                     // A lost response must not skip the coordinator's next exact
@@ -478,6 +650,10 @@ pub async fn run_attempt(
                             last_execution_deadline = Some(next_execution_deadline);
                             ownership_deadline = next_ownership_deadline;
                         } else {
+                            eprintln!(
+                                "worker renewal sequence={} category=local_guard_rejected",
+                                seq - 1
+                            );
                             // Execution renewal cannot revive expired authority.
                             // Preserve only a separately valid ownership renewal.
                             guard.stop();
@@ -614,6 +790,16 @@ pub async fn run_attempt(
         if result.outcome == "Cancelled" {
             result.outcome = "StoppedByControl".into();
         }
+
+        // A locally enforced stop after renewal transport failure is not a
+        // researcher cancellation. Preserve independently committed stops.
+        if result.control_signal.as_deref() == Some("ExecutionRenewalUnavailable")
+            && result.stop_directive.is_none()
+            && result.outcome == "StoppedByControl"
+            && matches!(result.stop_reason.as_deref(), None | Some("UserCancelled"))
+        {
+            result.stop_reason = Some("InfrastructureFailure".into());
+        }
     }
 
     result
@@ -741,6 +927,10 @@ impl Worker {
             if record.key.worker_id != self.settings.worker_id {
                 return Err("journal belongs to different worker".into());
             }
+            let launch_stage = self.journal.launch_stage(&record.key)?;
+            eprintln!("worker recovery launch_stage={launch_stage}");
+            // Local markers are diagnostic only. The original coordinator
+            // recovery grant and native cleanup proof remain mandatory.
             if let Some(delivery) = self.journal.delivery(&record)? {
                 // An accepted ordinary result may have lost its response. Replay
                 // first; never downgrade it. A failed replay is not evidence of
@@ -920,7 +1110,7 @@ impl Worker {
                     tasks.spawn_local(async move{
                         let admitted_at=Instant::now();
                         let progress=ack(coordinator.as_ref(),"progress",&format!("{id}-preparing"),&key,json!({"key":key,"phase":"Preparing"})).await;
-                        let evidence=if progress.is_ok(){run_attempt(&runtime,coordinator.as_ref(),&settings,&job,&id,&shutdown).await}else{Evidence::unlaunched(job.record(),"ProgressAuthorityUnavailable",true)};
+                        let evidence=if progress.is_ok(){run_attempt_with_journal(&runtime,coordinator.as_ref(),&settings,&job,&id,&shutdown,Some(journal.clone())).await}else{Evidence::unlaunched(job.record(),"ProgressAuthorityUnavailable",true)};
                         eprintln!("worker finished execution={} attempt={} outcome={}",key.execution_id,key.attempt_id,evidence.outcome);
                         let operation=if evidence.requires_reconciliation{"reconciliationRequired"}else{"result"};
                         let reconciliation=evidence.requires_reconciliation;
@@ -1160,5 +1350,210 @@ mod tests {
             );
         }
     }
+    struct RenewalRetryCoordinator {
+        requests: RefCell<Vec<Value>>,
+        responses: RefCell<std::collections::VecDeque<Result<Value, String>>>,
+    }
 
+    impl Coordinator for RenewalRetryCoordinator {
+        fn call(
+            &self,
+            request: Value,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + '_>> {
+            Box::pin(async move {
+                self.requests.borrow_mut().push(request);
+
+                self.responses
+                    .borrow_mut()
+                    .pop_front()
+                    .expect("unexpected renewal request")
+            })
+        }
+    }
+
+    #[test]
+    fn r2_retry_categories_are_restricted() {
+        for error in [
+            "bridge_socket_timeout",
+            "coordinator RPC timed out",
+            "bridge_http_429",
+            "bridge_http_503",
+        ] {
+            assert!(retryable_renewal_error(error));
+        }
+
+        for error in [
+            "bridge_http_400",
+            "bridge_http_401",
+            "bridge_http_403",
+            "bridge_http_409",
+            "bridge_tls_error",
+            "bridge_invalid_data",
+            "invalid coordinator reply",
+            "lease binding or duration invalid",
+            "lease expired",
+            "missing ownership grant",
+            "unknown error",
+        ] {
+            assert!(!retryable_renewal_error(error));
+        }
+    }
+
+    #[tokio::test]
+    async fn r2_transient_timeout_replays_exact_renewal() {
+        let key = lease_key();
+        let id = "r2-lease-13";
+
+        let lease = Lease {
+            key: key.clone(),
+            request_id: id.into(),
+            remaining_ms: 10_000,
+            ownership_remaining_ms: Some(12_000),
+            directive: Directive::RunAllowed,
+            stop_directive: None,
+        };
+
+        let coordinator = RenewalRetryCoordinator {
+            requests: RefCell::new(Vec::new()),
+            responses: RefCell::new(
+                [
+                    Err("bridge_socket_timeout".into()),
+                    Ok(serde_json::to_value(lease).unwrap()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        };
+
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(5);
+
+        let guard = LeaseGuard::new_split(Some(deadline), now + Duration::from_secs(8)).unwrap();
+
+        let (_, execution, ownership) = renew_with_retry(
+            &coordinator,
+            &key,
+            id,
+            Duration::from_millis(500),
+            deadline,
+            &guard,
+        )
+        .await
+        .unwrap();
+
+        // Receiving a reply does not independently renew the guard.
+        assert_eq!(guard.execution_deadline(), Some(deadline));
+
+        guard.renew_split(execution, ownership).unwrap();
+
+        assert!(!guard.stopped());
+        assert!(!guard.lost());
+
+        let requests = coordinator.requests.borrow();
+
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+    }
+
+    #[tokio::test]
+    async fn r2_permanent_rejection_is_not_retried() {
+        let key = lease_key();
+
+        let coordinator = RenewalRetryCoordinator {
+            requests: RefCell::new(Vec::new()),
+            responses: RefCell::new([Err("bridge_http_409".into())].into_iter().collect()),
+        };
+
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(5);
+
+        let guard = LeaseGuard::new_split(Some(deadline), now + Duration::from_secs(8)).unwrap();
+
+        assert!(
+            renew_with_retry(
+                &coordinator,
+                &key,
+                "r2-rejected",
+                Duration::from_millis(500),
+                deadline,
+                &guard,
+            )
+            .await
+            .is_err()
+        );
+
+        assert_eq!(coordinator.requests.borrow().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn r2_persistent_timeout_is_bounded() {
+        let key = lease_key();
+
+        let coordinator = RenewalRetryCoordinator {
+            requests: RefCell::new(Vec::new()),
+            responses: RefCell::new(
+                [
+                    Err("bridge_socket_timeout".into()),
+                    Err("bridge_socket_timeout".into()),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        };
+
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(5);
+
+        let guard = LeaseGuard::new_split(Some(deadline), now + Duration::from_secs(8)).unwrap();
+
+        assert!(
+            renew_with_retry(
+                &coordinator,
+                &key,
+                "r2-persistent",
+                Duration::from_millis(500),
+                deadline,
+                &guard,
+            )
+            .await
+            .is_err()
+        );
+
+        assert_eq!(coordinator.requests.borrow().len(), 2);
+        assert_eq!(guard.execution_deadline(), Some(deadline));
+    }
+
+    #[tokio::test]
+    async fn r2_revoked_computation_cannot_retry_execution() {
+        let key = lease_key();
+
+        let coordinator = RenewalRetryCoordinator {
+            requests: RefCell::new(Vec::new()),
+            responses: RefCell::new([Err("bridge_socket_timeout".into())].into_iter().collect()),
+        };
+
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(5);
+
+        let guard = LeaseGuard::new_split(Some(deadline), now + Duration::from_secs(8)).unwrap();
+
+        guard.stop();
+
+        assert!(
+            renew_with_retry(
+                &coordinator,
+                &key,
+                "r2-revoked",
+                Duration::from_millis(500),
+                deadline,
+                &guard,
+            )
+            .await
+            .is_err()
+        );
+
+        assert_eq!(coordinator.requests.borrow().len(), 1);
+        assert!(guard.stopped());
+        assert!(guard.execution_deadline().is_none());
+    }
 }

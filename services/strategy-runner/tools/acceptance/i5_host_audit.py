@@ -14,8 +14,19 @@ cfg=json.loads(Path('/pilot/worker.json').read_text(encoding='utf-8'))
 root=Path(cfg['journalDirectory'])
 assert root.is_absolute() and root.is_dir() and not root.is_symlink()
 entries=list(root.iterdir())
-unknown=[p for p in entries if p.name not in ('worker.lock','claim-inflight') and p.suffix not in ('.done','.pending','.delivery','.delivery-tmp')]
+unknown=[p for p in entries if p.name not in ('worker.lock','claim-inflight') and p.suffix not in ('.done','.pending','.delivery','.delivery-tmp','.launch-intent','.launch-ack')]
 unsafe=[p for p in entries if not stat.S_ISREG(p.lstat().st_mode)]
+names={p.name for p in entries}
+for p in entries:
+    if p.suffix not in ('.launch-intent','.launch-ack'): continue
+    m=p.lstat(); stem=p.stem
+    if (not stat.S_ISREG(m.st_mode) or m.st_size!=0 or m.st_nlink!=1
+        or m.st_uid!=root.stat().st_uid or m.st_mode & 0o077):
+        if p not in unsafe: unsafe.append(p)
+    if (len(stem)!=64 or any(c not in '0123456789abcdef' for c in stem)
+        or ((stem+'.pending' in names)==(stem+'.done' in names))
+        or (p.suffix=='.launch-ack' and stem+'.launch-intent' not in names)):
+        unknown.append(p)
 cgroup=Path('/sys/fs/cgroup/quantdesk/m05')
 assert cgroup.is_dir()
 print(json.dumps({'pending':sum(p.suffix=='.pending' for p in entries),'delivery':sum(p.suffix in ('.delivery','.delivery-tmp') for p in entries),'unknown':len(unknown),'unsafe':len(unsafe),'claimInflight':int((root/'claim-inflight').exists()),'attemptCgroups':sum(p.is_dir() for p in cgroup.iterdir())}))

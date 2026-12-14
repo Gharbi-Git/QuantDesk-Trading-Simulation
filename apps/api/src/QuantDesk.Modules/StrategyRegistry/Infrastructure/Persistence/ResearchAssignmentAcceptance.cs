@@ -364,10 +364,11 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         if (grant is null || now >= grant.ReceivedAtUtc.AddSeconds(RecoverySeconds) || now < grant.ReceivedAtUtc) return Reject(409);
         var evidence = WorkerNativeEvidence.Parse(r.Payload);
         if (!ValidRecoveredEvidence(evidence,grant.ReceivedAtUtc,now)) return Reject(409);
-        // QEC result requires a boolean launched. Do not fabricate it. A
-        // durable accepted start establishes launch; no RUN_ALLOWED receipt
-        // establishes nonlaunch for the guarded worker. Otherwise retain proof
-        // privately and quarantine until process-history policy is resolved.
+        // A durable accepted start establishes launch; no RUN_ALLOWED receipt
+        // establishes nonlaunch for the guarded worker. An authority grant alone
+        // does not prove that Python ran. After verified exclusive-host cleanup,
+        // represent unknown launch explicitly in the public result. Never turn
+        // an absence proof into a claim about historical process execution.
         var startRow = await db.ResearchWorkerDeliveries.AsNoTracking().SingleOrDefaultAsync(x => x.AttemptId == a.Id && x.Operation == "progress" && x.Acknowledged,ct);
         string? startedAt = null;
         if (startRow is not null)
@@ -376,10 +377,10 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             startedAt = WorkerProcessObservation.Parse(startDoc.RootElement.GetProperty("observation"),"PINNED_SCRIPT_ARGV").Timestamp;
         }
         var mayHaveLaunched = await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.AttemptId == a.Id && x.Directive == "RUN_ALLOWED",ct);
-        var settled = startedAt is not null || !mayHaveLaunched;
-        if (settled) SettleRecovery(e,a,startedAt,now);
-        db.ResearchWorkerDeliveries.Add(ResearchWorkerDelivery.Record(r.WorkerId,r.RequestId,a.Id,1,"recovered",hash,payload,now,null,0,settled));
-        return settled ? Ok(new { requestId = r.RequestId, key, accepted = true }) : Reject(503);
+        var launchUnknown = startedAt is null && mayHaveLaunched;
+        SettleRecovery(e,a,startedAt,launchUnknown,now);
+        db.ResearchWorkerDeliveries.Add(ResearchWorkerDelivery.Record(r.WorkerId,r.RequestId,a.Id,1,"recovered",hash,payload,now,null,0,true));
+        return Ok(new { requestId = r.RequestId, key, accepted = true });
     }
 
     private static bool ValidRecoveryId(string id)
@@ -398,16 +399,20 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         e.CleanupObservation is { Method: "RECOVERY_INVENTORY_ABSENT" } cleanup &&
         QecObservationTime.Parse(cleanup.Timestamp).CompareTo(At(grant)) >= 0 && QecObservationTime.Parse(cleanup.Timestamp).CompareTo(At(now)) <= 0;
 
-    private void SettleRecovery(ResearchExecution e, ResearchExecutionAttempt a, string? startedAt, DateTime now)
+    private void SettleRecovery(ResearchExecution e, ResearchExecutionAttempt a, string? startedAt, bool launchUnknown, DateTime now)
     {
         var state = e.StopReason switch { "USER_CANCELLED" => "CANCELLED", "DEADLINE_EXCEEDED" => "TIMED_OUT", _ => "FAILED" };
         var resultId = Guid.NewGuid();
         using var doc = JsonDocument.Parse(e.SpecificationJson); var spec = doc.RootElement;
         var source = spec.GetProperty("source").EnumerateObject().Where(p => p.Name is not ("archiveRef" or "archiveSizeBytes")).ToDictionary(p => p.Name,p => p.Value.Clone());
-        var process = new Dictionary<string,object> { ["launched"] = startedAt is not null };
+        // Null is reserved for the public recovered-result variant. The private
+        // worker contracts retain their existing boolean launch semantics.
+        var process = new Dictionary<string,object?> { ["launched"] = launchUnknown ? (object?)null : startedAt is not null };
+        if (launchUnknown) process["launchStatus"] = "UNKNOWN";
         if (startedAt is not null) process["startedAt"] = startedAt;
-        var output = new Dictionary<string,object> { ["status"] = startedAt is null ? "NOT_APPLICABLE" : "UNAVAILABLE", ["stdout"] = new { capturedBytes = 0 }, ["stderr"] = new { capturedBytes = 0 } };
-        if (startedAt is not null) output["reason"] = "COLLECTION_FAILED";
+        var unavailable = launchUnknown || startedAt is not null;
+        var output = new Dictionary<string,object> { ["status"] = unavailable ? "UNAVAILABLE" : "NOT_APPLICABLE", ["stdout"] = new { capturedBytes = 0 }, ["stderr"] = new { capturedBytes = 0 } };
+        if (unavailable) output["reason"] = "COLLECTION_FAILED";
         var result = new Dictionary<string,object> {
             ["contractVersion"] = "1.0", ["executionId"] = e.Id, ["resultId"] = resultId, ["state"] = state,
             ["submittedAt"] = ExecutionWire.Utc(e.SubmittedAtUtc), ["completedAt"] = ExecutionWire.Utc(now), ["process"] = process, ["output"] = output,
@@ -416,7 +421,9 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             ["reproducibility"] = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string,object>(), datasets = Array.Empty<object>() }
         };
         if (e.StopReason is { } reason) result["stopReason"] = reason;
-        if (state == "FAILED") result["error"] = new { code = "INFRASTRUCTURE_FAILURE", message = "Execution authority was lost; verified recovery removed its native resources.", retryable = false };
+        if (state == "FAILED") result["error"] = new { code = "INFRASTRUCTURE_FAILURE", message = launchUnknown
+            ? "Execution authority was lost; verified recovery removed its native resources. Python launch history could not be established."
+            : "Execution authority was lost; verified recovery removed its native resources.", retryable = false };
         e.SettleRecovered(now,state,resultId,JsonSerializer.Serialize(result,ExecutionWire.Json));
         db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence-1,now,"RESULT_AVAILABLE",JsonSerializer.Serialize(new { resultId },ExecutionWire.Json)));
         db.ResearchExecutionEvents.Add(ResearchExecutionEvent.Record(e,e.LatestEventSequence,now,"EXECUTION_COMPLETED",JsonSerializer.Serialize(new { state, stateRevision = e.StateRevision, resultId, completedAt = ExecutionWire.Utc(now) },ExecutionWire.Json)));

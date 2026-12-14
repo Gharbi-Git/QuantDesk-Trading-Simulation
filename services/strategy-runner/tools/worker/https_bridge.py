@@ -3,6 +3,8 @@ The Phase 9 backend must implement and authenticate the adapter contract.
 No redirects or proxy configuration. No request or response logging.
 """
 import json
+import socket
+import urllib.error
 import ssl
 import sys
 import urllib.request
@@ -54,10 +56,25 @@ def main():
     json.loads(result, object_pairs_hook=unique_object)
     sys.stdout.buffer.write(result)
 
+def failure_exit_code(error):
+    """Return only a fixed diagnostic category, never an error message or URL."""
+    if isinstance(error, urllib.error.HTTPError):
+        return {400: 40, 401: 41, 403: 43, 409: 49, 429: 44, 503: 53}.get(error.code, 50)
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return 60
+    if isinstance(error, ssl.SSLError):
+        return 61
+    if isinstance(error, OSError):
+        return 62
+    if isinstance(error, (ValueError, TypeError, KeyError)):
+        return 63
+    return 1
+
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
-        # No credential, URL or researcher output in infrastructure diagnostics.
-        print("trusted coordinator bridge failed", file=sys.stderr)
-        sys.exit(1)
+    except Exception as error:
+        # Only a fixed exit code crosses the trusted bridge boundary.
+        sys.exit(failure_exit_code(error))

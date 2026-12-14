@@ -78,10 +78,30 @@ fn mark_ownership_lost(shared: &Shared, state: &mut State) {
 #[derive(Clone)]
 pub(crate) struct LeasePermit {
     shared: Arc<Shared>,
+    launch_journal: Option<(Arc<super::journal::Journal>, super::contracts::Record)>,
 }
 
 #[cfg(target_os = "linux")]
 impl LeasePermit {
+    // Do not hold the lease lock during fsync. Native expiry remains independent.
+    pub(crate) async fn persist_launch_intent(&self) -> Result<(), String> {
+        let Some((journal, record)) = self.launch_journal.clone() else {
+            return Ok(());
+        };
+        tokio::task::spawn_blocking(move || journal.record_launch_intent(&record))
+            .await
+            .map_err(|_| "launch intent persistence task failed")?
+    }
+
+    pub(crate) async fn persist_launch_ack(&self) -> Result<(), String> {
+        let Some((journal, record)) = self.launch_journal.clone() else {
+            return Ok(());
+        };
+        tokio::task::spawn_blocking(move || journal.record_launch_ack(&record))
+            .await
+            .map_err(|_| "launch acknowledgement persistence task failed")?
+    }
+
     pub(crate) fn authorize_dispatch(
         &self,
         requested_deadline: Instant,
@@ -248,6 +268,8 @@ impl OwnershipPermit {
 pub struct LeaseGuard {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    launch_journal: Option<(Arc<super::journal::Journal>, super::contracts::Record)>,
 }
 
 impl LeaseGuard {
@@ -388,13 +410,25 @@ impl LeaseGuard {
         Ok(Self {
             shared,
             thread: Some(handle),
+            #[cfg(target_os = "linux")]
+            launch_journal: None,
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn bind_launch_journal(
+        &mut self,
+        journal: Arc<super::journal::Journal>,
+        record: super::contracts::Record,
+    ) {
+        self.launch_journal = Some((journal, record));
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn permit(&self) -> LeasePermit {
         LeasePermit {
             shared: self.shared.clone(),
+            launch_journal: self.launch_journal.clone(),
         }
     }
 

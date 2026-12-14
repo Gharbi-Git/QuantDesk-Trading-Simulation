@@ -79,7 +79,7 @@ impl Journal {
             .map_err(io_error)?
             .take(MAX_RECORDS + 1)
             .count()
-            >= MAX_RECORDS
+            >= MAX_RECORDS - 3
         {
             return Err("journal retention limit reached".into());
         }
@@ -94,6 +94,77 @@ impl Journal {
             .map_err(io_error)?;
         self.sync()
     }
+    // Empty immutable markers are bound by the existing SHA-256 key stem.
+    // Their presence records a local observation, never process start or cleanup.
+    fn marker_exists(&self, key: &Key, suffix: &str) -> Result<bool, String> {
+        let path = self.path(key, suffix)?;
+        match fs::symlink_metadata(&path) {
+            Ok(m) => {
+                let uid = fs::metadata(&self.directory).map_err(io_error)?.uid();
+                if !m.is_file()
+                    || m.uid() != uid
+                    || m.nlink() != 1
+                    || m.mode() & 0o077 != 0
+                    || m.len() != 0
+                {
+                    return Err("invalid launch marker; preserve".into());
+                }
+                Ok(true)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(io_error(e)),
+        }
+    }
+
+    fn append_launch_marker(&self, record: &Record, suffix: &str) -> Result<(), String> {
+        let pending: Record = serde_json::from_slice(&super::native::read_bounded(
+            &self.path(&record.key, "pending")?,
+            16 * 1024,
+        )?)
+        .map_err(|_| "invalid pending record")?;
+        if pending != *record
+            || self
+                .path(&record.key, "done")?
+                .try_exists()
+                .map_err(io_error)?
+        {
+            return Err("launch marker binding invalid".into());
+        }
+        let intent = self.marker_exists(&record.key, "launch-intent")?;
+        let ack = self.marker_exists(&record.key, "launch-ack")?;
+        if ack || (suffix == "launch-intent" && intent) || (suffix == "launch-ack" && !intent) {
+            return Err("invalid or duplicate launch marker transition".into());
+        }
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(self.path(&record.key, suffix)?)
+            .map_err(io_error)?;
+        file.sync_all().map_err(io_error)?;
+        self.sync()
+    }
+
+    pub(crate) fn record_launch_intent(&self, record: &Record) -> Result<(), String> {
+        self.append_launch_marker(record, "launch-intent")
+    }
+
+    pub(crate) fn record_launch_ack(&self, record: &Record) -> Result<(), String> {
+        self.append_launch_marker(record, "launch-ack")
+    }
+
+    pub(crate) fn launch_stage(&self, key: &Key) -> Result<&'static str, String> {
+        match (
+            self.marker_exists(key, "launch-intent")?,
+            self.marker_exists(key, "launch-ack")?,
+        ) {
+            (true, true) => Ok("acknowledged"),
+            (true, false) => Ok("intent_only"),
+            (false, false) => Ok("unknown"),
+            (false, true) => Err("launch acknowledgement without intent".into()),
+        }
+    }
+
     pub fn complete(&self, key: &Key) -> Result<(), String> {
         let done = self.path(key, "done")?;
         if done.try_exists().map_err(io_error)? {
@@ -232,6 +303,28 @@ impl Journal {
                 continue;
             }
             let ext = path.extension().and_then(|s| s.to_str());
+            if matches!(ext, Some("launch-intent" | "launch-ack")) {
+                // Historical markers remain beside the completed record. An
+                // orphan or malformed marker is a fail-closed inventory error.
+                let pending = path.with_extension("pending");
+                let done = path.with_extension("done");
+                let pending_exists = pending.try_exists().map_err(io_error)?;
+                let done_exists = done.try_exists().map_err(io_error)?;
+                if pending_exists == done_exists {
+                    return Err("orphan or ambiguous launch marker".into());
+                }
+                let record: Record = serde_json::from_slice(&super::native::read_bounded(
+                    if pending_exists { &pending } else { &done },
+                    16 * 1024,
+                )?)
+                .map_err(|_| "invalid launch marker record")?;
+                record.key.identity()?;
+                if path != self.path(&record.key, ext.unwrap_or_default())? {
+                    return Err("launch marker identity mismatch".into());
+                }
+                self.launch_stage(&record.key)?;
+                continue;
+            }
             if ext == Some("delivery") {
                 let delivery: Delivery =
                     serde_json::from_slice(&super::native::read_bounded(&path, MAX_MESSAGE)?)
@@ -308,6 +401,11 @@ mod tests {
             j.begin(&record).unwrap();
             assert!(j.begin(&record).is_err());
             assert_eq!(j.pending().unwrap(), vec![record.clone()]);
+            assert_eq!(j.launch_stage(&record.key).unwrap(), "unknown");
+            assert!(j.record_launch_ack(&record).is_err());
+            j.record_launch_intent(&record).unwrap();
+            assert!(j.record_launch_intent(&record).is_err());
+            assert_eq!(j.launch_stage(&record.key).unwrap(), "intent_only");
             let delivery = Delivery {
                 request_id: "stable".into(),
                 operation: "result".into(),
@@ -320,6 +418,12 @@ mod tests {
             let j = Journal::open(&path, uid).unwrap();
             assert_eq!(j.pending().unwrap(), vec![record.clone()]);
             assert_eq!(j.delivery(&record).unwrap().unwrap().request_id, "stable");
+            assert_eq!(j.launch_stage(&record.key).unwrap(), "intent_only");
+            // A separate attempt would never use this record's marker. This
+            // models the durable acknowledgement before ordinary completion.
+            j.record_launch_ack(&record).unwrap();
+            assert!(j.record_launch_ack(&record).is_err());
+            assert_eq!(j.launch_stage(&record.key).unwrap(), "acknowledged");
             let replacement = Delivery {
                 request_id: "recovered".into(),
                 operation: "recovered".into(),
@@ -335,6 +439,16 @@ mod tests {
             assert!(j.delivery(&record).unwrap().is_none());
             assert!(j.pending().unwrap().is_empty());
             assert!(j.seen(&record.key).unwrap());
+            assert_eq!(j.launch_stage(&record.key).unwrap(), "acknowledged");
+            assert!(j.record_launch_intent(&record).is_err());
+        }
+        {
+            let j = Journal::open(&path, uid).unwrap();
+            assert!(j.pending().unwrap().is_empty());
+            assert_eq!(j.launch_stage(&record.key).unwrap(), "acknowledged");
+            // An acknowledgement with no matching intent blocks admission.
+            fs::remove_file(j.path(&record.key, "launch-intent").unwrap()).unwrap();
+            assert!(j.pending().is_err());
         }
         fs::remove_dir_all(path).unwrap();
     }

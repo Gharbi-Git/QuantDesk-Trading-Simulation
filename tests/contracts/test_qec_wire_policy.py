@@ -70,7 +70,7 @@ class WirePolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(SemanticError,'^PATH_NORMALIZATION$'):path('src/e\u0301.py')
     def test_37_exact_time_order(self): self.assertLess(dt('2026-11-30T17:00:04.123456789123456780Z'),dt('2026-11-30T17:00:04.123456789123456781Z'))
     def test_38_all_compatibility_inputs(self):
-        cases,_=load_cases();self.assertEqual(len(cases),69)
+        cases,_=load_cases();self.assertEqual(len(cases),70)
         for case in cases:read_wire(case['payload'])
     def test_39_golden_digest(self):
         self.assertEqual(submission_digest('{"parameters":{"a":1}}'), 'sha256:8575941bacb2836db071fc2e48a1afb74cbd63df7d3136434df53bb2ab4bfd50')

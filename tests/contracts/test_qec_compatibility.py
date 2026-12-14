@@ -70,6 +70,13 @@ def load_cases():
         mutate(data)
         cases.append({'name': name, 'schema': c['schema'], 'payload': checked_dump(data)})
 
+    def unknown_recovered(v):
+        v.update(process={'launched': None, 'launchStatus': 'UNKNOWN'},
+                 output={'status': 'UNAVAILABLE', 'reason': 'COLLECTION_FAILED',
+                         'stdout': {'capturedBytes': 0}, 'stderr': {'capturedBytes': 0}},
+                 resourceUsage={}, error={'code': 'INFRASTRUCTURE_FAILURE',
+                     'message': 'Verified recovery; launch history unknown.', 'retryable': False})
+    add('b-result-failed', 'edge-recovered-unknown-launch', unknown_recovered)
     add('status-queued', 'edge-max-safe-sequences', lambda v: v.update(stateRevision=MAX_SAFE, latestEventSequence=MAX_SAFE))
     add('b-event-stdout', 'edge-unicode-log', lambda v: v['payload'].update(text='café e\u0301 العربية 中文 🐍\n\t"\\'))
     add('b-event-stdout', 'edge-fractional-timestamp', lambda v: v.update(occurredAt='2026-11-30T17:00:04.123456789123456789Z'))

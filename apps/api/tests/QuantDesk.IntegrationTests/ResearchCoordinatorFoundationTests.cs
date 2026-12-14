@@ -610,6 +610,10 @@ public sealed class ResearchCoordinatorFoundationTests
     [InlineData("deadline-cancel-at")]
     [InlineData("deadline-cancel-after")]
     [InlineData("renewal-unavailable")]
+    [InlineData("renewal-unavailable-legacy")]
+    [InlineData("renewal-unavailable-normalized")]
+    [InlineData("renewal-unavailable-no-cleanup")]
+    [InlineData("renewal-unavailable-wrong-outcome")]
     [InlineData("cancel")]
     [InlineData("cancel-split-control")]
     [InlineData("unbound-control")]
@@ -618,6 +622,7 @@ public sealed class ResearchCoordinatorFoundationTests
     [InlineData("recover-lost-claim")]
     [InlineData("recover-known-start")]
     [InlineData("recover-unknown-start")]
+    [InlineData("recover-unknown-cancel")]
     [InlineData("environment-coordination")]
     public async Task ObservedRunTransportCommitsOnlyBoundEvidence(string scenario)
     {
@@ -829,6 +834,8 @@ public sealed class ResearchCoordinatorFoundationTests
                 const string grantId = "200-123456789-recovery-0";
                 var lostClaim = scenario == "recover-lost-claim";
                 var knownStart = scenario == "recover-known-start";
+                var unknown = !lostClaim && !knownStart;
+                var cancelled = knownStart || scenario == "recover-unknown-cancel";
                 if (!lostClaim)
                 {
                     clock.Current = now.AddSeconds(1);
@@ -838,6 +845,9 @@ public sealed class ResearchCoordinatorFoundationTests
                         clock.Current = now.AddSeconds(2);
                         var observation = new WorkerProcessObservation(1,"PINNED_SCRIPT_ARGV",new string('c',64),123,clock.Current.ToUnixTimeSeconds(),0);
                         Assert.Equal(200,(await Send("progress",first+"-running",new { key = job.Key, phase = "Running", observation })).Status);
+                    }
+                    if (cancelled)
+                    {
                         await using var db = await OpenAsync();
                         Assert.Equal(200,(await Service(db).CancelAsync(owner,executionId,default)).Status);
                     }
@@ -865,39 +875,46 @@ public sealed class ResearchCoordinatorFoundationTests
                 var recovered = new WorkerNativeEvidence(recordForRecovery,"RecoveredAfterWorkerLoss",null,null,null,null,null,false,null,true,true,false,"Unavailable","","",0,0,null,null,0,0,0,0,null,null,cleanupProof);
                 Assert.Equal(409,(await Send("recovered","200-123456789-recovery-1-evidence",recovered)).Status);
                 Assert.Equal(409,(await Send("recovered",grantId+"-evidence",recovered with { CleanupObservation = cleanupProof with { UnixSeconds = now.ToUnixTimeSeconds() } })).Status);
-                var settled = lostClaim || knownStart;
-                Assert.Equal(settled ? 200 : 503,(await Send("recovered",grantId+"-evidence",recovered)).Status);
+                Assert.Equal(409,(await Send("recovered",grantId+"-evidence",recovered with { CleanupObservation = null })).Status);
+                Assert.Equal(200,(await Send("recovered",grantId+"-evidence",recovered)).Status);
                 clock.Current = now.AddSeconds(90);
-                Assert.Equal(settled ? 200 : 503,(await Send("recovered",grantId+"-evidence",recovered)).Status);
+                Assert.Equal(200,(await Send("recovered",grantId+"-evidence",recovered)).Status);
+                Assert.Equal(409,(await Send("recovered",grantId+"-evidence",recovered with { CleanupObservation = null })).Status);
                 Assert.Equal(409,(await Send("recoverGrant",grantId,recordForRecovery)).Status);
                 await using (var db = await OpenAsync())
                 {
                     var physical = await db.ResearchExecutionAttempts.SingleAsync(x => x.ExecutionId == executionId);
-                    Assert.True(physical.Quarantined); Assert.Equal(2L,physical.FenceGeneration); Assert.Equal(settled,physical.ReleasedAtUtc.HasValue);
+                    Assert.True(physical.Quarantined); Assert.Equal(2L,physical.FenceGeneration); Assert.True(physical.ReleasedAtUtc.HasValue);
                     var result = await Service(db).ResultAsync(owner,executionId,default);
-                    Assert.Equal(settled ? 200 : 409,result.Status);
-                    if (settled)
+                    Assert.Equal(200,result.Status);
+                    var body = Body(result);
+                    var expectedState = cancelled ? "CANCELLED" : "FAILED";
+                    Assert.Equal(expectedState,body.GetProperty("state").GetString());
+                    var process = body.GetProperty("process");
+                    if (unknown)
                     {
-                        var body = Body(result);
-                        Assert.Equal(knownStart ? "CANCELLED" : "FAILED",body.GetProperty("state").GetString());
-                        Assert.Equal(knownStart,body.GetProperty("process").GetProperty("launched").GetBoolean());
-                        Assert.False(body.GetProperty("process").TryGetProperty("exitCode",out _));
-                        await AssertStatusAsync(
-                            db,
-                            executionId,
-                            knownStart ? "CANCELLED" : "FAILED",
-                            knownStart
-                                ? body.GetProperty("process").GetProperty("startedAt").GetString()
-                                : null,
-                            body);
+                        Assert.Equal(JsonValueKind.Null,process.GetProperty("launched").ValueKind);
+                        Assert.Equal("UNKNOWN",process.GetProperty("launchStatus").GetString());
                     }
-                    else Assert.Equal("RECONCILING",Body(await Service(db).GetAsync(owner,executionId,default)).GetProperty("state").GetString());
+                    else
+                    {
+                        Assert.Equal(knownStart,process.GetProperty("launched").GetBoolean());
+                        Assert.False(process.TryGetProperty("launchStatus",out _));
+                    }
+                    Assert.Equal(knownStart,process.TryGetProperty("startedAt",out _));
+                    Assert.False(process.TryGetProperty("exitCode",out _));
+                    Assert.False(process.TryGetProperty("exitedAt",out _));
+                    Assert.False(process.TryGetProperty("terminationSignal",out _));
+                    var recoveredOutput = body.GetProperty("output");
+                    Assert.Equal(lostClaim ? "NOT_APPLICABLE" : "UNAVAILABLE", recoveredOutput.GetProperty("status").GetString());
+                    Assert.Equal(0, recoveredOutput.GetProperty("stdout").GetProperty("capturedBytes").GetInt32());
+                    Assert.Equal(0, recoveredOutput.GetProperty("stderr").GetProperty("capturedBytes").GetInt32());
+                    Assert.Empty(body.GetProperty("resourceUsage").EnumerateObject());
+                    Assert.Equal(1,await db.ResearchWorkerDeliveries.CountAsync(x => x.AttemptId == physical.Id && x.Operation == "recovered" && x.Acknowledged));
+                    await AssertStatusAsync(db,executionId,expectedState,knownStart ? process.GetProperty("startedAt").GetString() : null,body);
                 }
-                if (settled)
-                {
-                    var resolved = await Send("resolveClaim",first+"-resolve",new { workerId = worker, claimId = first });
-                    Assert.True(resolved.Body.GetProperty("resolved").GetBoolean());
-                }
+                var resolvedAfterRecovery = await Send("resolveClaim",first+"-resolve",new { workerId = worker, claimId = first });
+                Assert.True(resolvedAfterRecovery.Body.GetProperty("resolved").GetBoolean());
                 return;
             }
             Assert.Equal(200,(await Send("progress",first+"-preparing",new { key = job.Key, phase = "Preparing" })).Status);
@@ -1120,15 +1137,30 @@ public sealed class ResearchCoordinatorFoundationTests
                 evidence = evidence with { Outcome = "StoppedByControl", StopReason = "UserCancelled",
                     ControlSignal = "CoordinatorStopOrFinalize", ProcessExitCode = 137 };
             }
-            if (scenario == "renewal-unavailable")
+            if (scenario.StartsWith("renewal-unavailable", StringComparison.Ordinal))
             {
-                // A transport failure is not a public cancellation or deadline.
-                // Unverified terminal evidence must not release native capacity.
-                evidence = evidence with { Outcome = "StoppedByControl", StopReason = null,
-                    ControlSignal = "ExecutionRenewalUnavailable", ProcessExitCode = 137 };
+                evidence = evidence with
+                {
+                    Outcome = "StoppedByControl",
+                    StopReason = scenario switch
+                    {
+                        "renewal-unavailable-legacy" => "UserCancelled",
+                        "renewal-unavailable-normalized" => "InfrastructureFailure",
+                        _ => null
+                    },
+                    ControlSignal = "ExecutionRenewalUnavailable",
+                    ProcessExitCode = 137
+                };
+                if (scenario == "renewal-unavailable-no-cleanup")
+                    evidence = evidence with { CleanupObservation = null };
+                // A normally successful exit must still be rejected if it carries
+                // a contradictory renewal-unavailable control signal.
+                if (scenario == "renewal-unavailable-wrong-outcome")
+                    evidence = evidence with { Outcome = "Succeeded", ProcessExitCode = 0 };
             }
             clock.Current = now.AddSeconds(6);
-            var accepted = scenario is "success" or "failure" or "cancel" or "cancel-split-control" or "environment-coordination";
+            var acceptedRenewalFailure = scenario is "renewal-unavailable" or "renewal-unavailable-legacy" or "renewal-unavailable-normalized";
+            var accepted = acceptedRenewalFailure || scenario is "success" or "failure" or "cancel" or "cancel-split-control" or "environment-coordination";
             Assert.Equal(accepted ? 200 : 503,(await Send("result",first+"-result",evidence)).Status);
             Assert.Equal(accepted ? 200 : 503,(await Send("result",first+"-result",evidence)).Status);
             Assert.Equal(409,(await Send("result",first+"-result",evidence with { CpuUsageUsec = 2000 })).Status);
@@ -1139,7 +1171,7 @@ public sealed class ResearchCoordinatorFoundationTests
                 var expectedState = scenario switch
                 {
                     "success" or "environment-coordination" => "SUCCEEDED",
-                    "failure" => "FAILED",
+                    "failure" or "renewal-unavailable" or "renewal-unavailable-legacy" or "renewal-unavailable-normalized" => "FAILED",
                     "cancel" or "cancel-split-control" => "CANCELLED",
                     _ => "RECONCILING"
                 };
@@ -1154,6 +1186,20 @@ public sealed class ResearchCoordinatorFoundationTests
                     {
                         Assert.Equal(7, terminal.GetProperty("process").GetProperty("exitCode").GetInt32());
                         Assert.True(terminal.TryGetProperty("error", out _));
+                    }
+                    if (acceptedRenewalFailure)
+                    {
+                        Assert.Equal("FAILED", terminal.GetProperty("state").GetString());
+                        Assert.Equal("INFRASTRUCTURE_FAILURE", terminal.GetProperty("stopReason").GetString());
+                        var infrastructureError = terminal.GetProperty("error");
+                        Assert.Equal("INFRASTRUCTURE_FAILURE", infrastructureError.GetProperty("code").GetString());
+                        Assert.False(infrastructureError.GetProperty("retryable").GetBoolean());
+                        Assert.Equal(137, terminal.GetProperty("process").GetProperty("exitCode").GetInt32());
+                        Assert.True(terminal.GetProperty("process").GetProperty("launched").GetBoolean());
+                        Assert.Equal(1L, attempt.FenceGeneration);
+                        Assert.False(attempt.Quarantined);
+                        Assert.NotNull(attempt.ReleasedAtUtc);
+                        Assert.Equal(1, await db.ResearchWorkerDeliveries.CountAsync(x => x.AttemptId == attempt.Id && x.Operation == "result" && x.Acknowledged));
                     }
                     var page = Body(await Service(db).EventsAsync(owner,executionId,0,100,default));
                     var events = page.GetProperty("events").EnumerateArray().ToArray();

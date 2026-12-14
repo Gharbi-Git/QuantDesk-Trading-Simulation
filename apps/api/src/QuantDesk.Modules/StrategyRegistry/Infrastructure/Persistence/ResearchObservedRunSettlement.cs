@@ -70,12 +70,35 @@ internal static class ResearchObservedRunSettlement
         // Native local stop and public cancellation are distinct authorities.
         // The already committed coordinator stop wins. Unexplained local cancellation
         // (e.g. worker shutdown) is not a researcher cancellation.
-        var nativeStop = evidence.StopReason switch
+        // A renewal transport failure is not a researcher cancellation.
+        // Only classify it after the existing ownership, process identity,
+        // runtime image and native cleanup checks have passed.
+        var renewalInfrastructureStop =
+            e.StopReason is null &&
+            evidence.StopDirective is null &&
+            evidence.ControlSignal == "ExecutionRenewalUnavailable" &&
+            evidence.Outcome == "StoppedByControl" &&
+            evidence.StopReason is (null or "UserCancelled" or "InfrastructureFailure") &&
+            evidence.ProcessExitCode is not (null or 0) &&
+            evidence.OomKilled == false;
+
+        var nativeStop = renewalInfrastructureStop
+            ? "INFRASTRUCTURE_FAILURE"
+            : evidence.StopReason switch
+            {
+                "DeadlineExceeded" => "DEADLINE_EXCEEDED",
+                "ResourceLimit" => "RESOURCE_LIMIT",
+                "InfrastructureFailure" => "INFRASTRUCTURE_FAILURE",
+                "PolicyRevoked" => "POLICY_REVOKED",
+                _ => null
+            };
+
+        if (evidence.StopReason is "UserCancelled" &&
+            e.StopReason is null &&
+            !renewalInfrastructureStop)
         {
-            "DeadlineExceeded" => "DEADLINE_EXCEEDED", "ResourceLimit" => "RESOURCE_LIMIT", "InfrastructureFailure" => "INFRASTRUCTURE_FAILURE",
-            "PolicyRevoked" => "POLICY_REVOKED", _ => null
-        };
-        if (evidence.StopReason is "UserCancelled" && e.StopReason is null) return null;
+            return null;
+        }
         if (evidence.StopDirective is { } directive && (e.StopReason is null || directive.GetProperty("reason").GetString() != e.StopReason ||
             directive.GetProperty("stateRevision").GetInt64() != e.StateRevision ||
             Time(directive.GetProperty("requestedAt").GetString()!).CompareTo(Time(e.StopRequestedAtUtc!.Value)) != 0)) return null;
@@ -86,7 +109,9 @@ internal static class ResearchObservedRunSettlement
             {
                 null => false,
                 "CoordinatorOrServiceStop" or "CoordinatorStopOrFinalize" => e.StopReason is null,
-                "ExecutionAuthorityExpired" or "ExecutionRenewalUnavailable" =>
+                "ExecutionRenewalUnavailable" =>
+                    !renewalInfrastructureStop && e.StopReason != "DEADLINE_EXCEEDED" && nativeStop != "DEADLINE_EXCEEDED",
+                "ExecutionAuthorityExpired" =>
                     e.StopReason != "DEADLINE_EXCEEDED" && nativeStop != "DEADLINE_EXCEEDED",
                 _ => true
             }) return null;

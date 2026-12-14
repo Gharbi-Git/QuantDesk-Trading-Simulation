@@ -14,6 +14,24 @@ pub struct Bridge {
     arguments: Vec<String>,
     timeout: Duration,
 }
+// Fixed categories from the trusted HTTPS bridge; never expose stderr/body.
+fn bridge_exit_reason(code: Option<i32>) -> &'static str {
+    match code {
+        Some(40) => "bridge_http_400",
+        Some(41) => "bridge_http_401",
+        Some(43) => "bridge_http_403",
+        Some(49) => "bridge_http_409",
+        Some(44) => "bridge_http_429",
+        Some(53) => "bridge_http_503",
+        Some(50) => "bridge_http_other",
+        Some(60) => "bridge_socket_timeout",
+        Some(61) => "bridge_tls_error",
+        Some(62) => "bridge_io_error",
+        Some(63) => "bridge_invalid_data",
+        None => "bridge_terminated",
+        _ => "coordinator bridge failed",
+    }
+}
 impl Bridge {
     pub fn new(
         executable: PathBuf,
@@ -80,13 +98,9 @@ impl Bridge {
                 Ok(result)
             };
             let (_, result) = tokio::try_join!(write, read)?;
-            if !child
-                .wait()
-                .await
-                .map_err(|_| "bridge wait failed")?
-                .success()
-            {
-                return Err("coordinator bridge failed");
+            let status = child.wait().await.map_err(|_| "bridge wait failed")?;
+            if !status.success() {
+                return Err(bridge_exit_reason(status.code()));
             }
             tokio::task::spawn_blocking(move || serde_json::from_slice::<Value>(&result))
                 .await
@@ -102,5 +116,19 @@ impl Bridge {
 impl Coordinator for Bridge {
     fn call(&self, request: Value) -> Pin<Box<dyn Future<Output = Result<Value, String>> + '_>> {
         Box::pin(self.exchange(request))
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::bridge_exit_reason;
+
+    #[test]
+    fn bridge_exit_categories_are_fixed() {
+        assert_eq!(bridge_exit_reason(Some(49)), "bridge_http_409");
+        assert_eq!(bridge_exit_reason(Some(60)), "bridge_socket_timeout");
+        assert_eq!(bridge_exit_reason(Some(61)), "bridge_tls_error");
+        assert_eq!(bridge_exit_reason(None), "bridge_terminated");
+        assert_eq!(bridge_exit_reason(Some(99)), "coordinator bridge failed");
     }
 }
