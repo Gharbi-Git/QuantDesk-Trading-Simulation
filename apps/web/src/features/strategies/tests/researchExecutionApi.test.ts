@@ -701,7 +701,6 @@ describe('Execution API evidence transport', () => {
     )
   })
 
- 
   it('preserves the result-not-ready error', async () => {
     const { client, fetchMock } = setup()
 
@@ -727,7 +726,6 @@ describe('Execution API evidence transport', () => {
 
     expect(error.retryable).toBe(true)
   })
-
 
   it('requests execution events using the exact cursor', async () => {
     const { client, fetchMock } = setup()
