@@ -1,0 +1,8 @@
+Authoring environment offline reference regression (not new C# acceptance):
+- tests/contracts/validate_qec.py: 23 schemas; 60 valid + 115 invalid fixtures passed
+- tests/contracts/test_qec_semantics.py: 92 checks passed
+- tests/contracts/test_qec_lifecycle.py: 67 tests passed
+- tests/contracts/test_qec_wire_policy.py: 39 tests passed
+- services/strategy-runner/tools/worker: test_qec_terminal + test_cache_maintenance: 13 tests passed
+Total: 386 existing Python reference checks passed.
+.NET SDK, PostgreSQL and Docker unavailable here. New C# build, model check, database migration and tests not executed. No native dispatch acceptance claimed.

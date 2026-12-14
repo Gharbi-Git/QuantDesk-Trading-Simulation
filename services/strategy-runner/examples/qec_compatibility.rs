@@ -1,20 +1,28 @@
 //! Test-only serializer adapter; not part of runner production execution.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{env, fs, error::Error};
+use std::{env, error::Error, fs};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WireCase { name: String, schema: String, payload: String }
+struct WireCase {
+    name: String,
+    schema: String,
+    payload: String,
+}
 
-fn round_trip<T: serde::de::DeserializeOwned + Serialize>(payload: &str) -> Result<String, serde_json::Error> {
+fn round_trip<T: serde::de::DeserializeOwned + Serialize>(
+    payload: &str,
+) -> Result<String, serde_json::Error> {
     let value: T = serde_json::from_str(payload)?;
     serde_json::to_string(&value)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().collect();
-    if args.len() != 3 { return Err("Expected input and output paths".into()); }
+    if args.len() != 3 {
+        return Err("Expected input and output paths".into());
+    }
     let mut cases: Vec<WireCase> = serde_json::from_str(&fs::read_to_string(&args[1])?)?;
     for case in &mut cases {
         case.payload = match case.schema.as_str() {
@@ -197,7 +205,10 @@ struct SubmissionMessage {
     entry_point_file_id: String,
     #[serde(rename = "mode")]
     mode: String,
-    #[serde(rename = "environmentProfileId", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "environmentProfileId",
+        skip_serializing_if = "Option::is_none"
+    )]
     environment_profile_id: Option<String>,
     #[serde(rename = "resourceProfileId", skip_serializing_if = "Option::is_none")]
     resource_profile_id: Option<String>,
@@ -298,7 +309,10 @@ struct LeaseResponseMessage {
     authority: String,
     #[serde(rename = "stopDirective", skip_serializing_if = "Option::is_none")]
     stop_directive: Option<Value>,
-    #[serde(rename = "finalizationDeadlineAt", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "finalizationDeadlineAt",
+        skip_serializing_if = "Option::is_none"
+    )]
     finalization_deadline_at: Option<String>,
 }
 

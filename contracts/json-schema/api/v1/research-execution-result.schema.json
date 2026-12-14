@@ -22,7 +22,27 @@
       "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
     },
     "process": {
-      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+      "oneOf": [
+        {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "launched": {
+              "type": "null"
+            },
+            "launchStatus": {
+              "const": "UNKNOWN"
+            }
+          },
+          "required": [
+            "launched",
+            "launchStatus"
+          ],
+          "additionalProperties": false
+        }
+      ]
     },
     "output": {
       "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/output"
@@ -264,6 +284,115 @@
             }
           }
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "process": {
+            "required": [
+              "launched"
+            ],
+            "properties": {
+              "launched": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "enum": [
+              "FAILED",
+              "CANCELLED",
+              "TIMED_OUT"
+            ]
+          },
+          "output": {
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              },
+              "reason": {
+                "const": "COLLECTION_FAILED"
+              },
+              "stdout": {
+                "properties": {
+                  "capturedBytes": {
+                    "const": 0
+                  },
+                  "discardedBytes": {
+                    "const": 0
+                  }
+                }
+              },
+              "stderr": {
+                "properties": {
+                  "capturedBytes": {
+                    "const": 0
+                  },
+                  "discardedBytes": {
+                    "const": 0
+                  }
+                }
+              }
+            }
+          },
+          "structuredResults": {
+            "properties": {
+              "status": {
+                "const": "DISABLED"
+              }
+            }
+          },
+          "artifacts": {
+            "properties": {
+              "status": {
+                "const": "DISABLED"
+              }
+            }
+          },
+          "resourceUsage": {
+            "maxProperties": 0
+          },
+          "diagnostics": {
+            "maxItems": 0
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "FAILED"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "error": {
+                  "properties": {
+                    "code": {
+                      "const": "INFRASTRUCTURE_FAILURE"
+                    },
+                    "retryable": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "error"
+                ]
+              }
+            }
+          }
+        ]
       }
     }
   ]

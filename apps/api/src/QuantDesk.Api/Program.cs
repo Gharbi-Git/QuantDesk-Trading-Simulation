@@ -165,6 +165,8 @@ builder.Services.AddScoped<
     IResearchDatasetAttachmentService,
     ResearchDatasetAttachmentService>();    
 
+builder.Services.AddResearchExecutionAdmission(builder.Configuration, builder.Environment);
+
 // -------------------------------------------------------
 // Keycloak configuration
 // -------------------------------------------------------
@@ -1206,6 +1208,8 @@ app.MapResearchWorkspaceHistoryEndpoints();
 app.MapResearchRunConfigurationEndpoints();
 
 app.MapResearchDatasetAttachmentEndpoints();
+app.MapResearchExecutionEndpoints();
+app.MapResearchWorkerAdmissionGate();
 
 // -------------------------------------------------------
 // Start application

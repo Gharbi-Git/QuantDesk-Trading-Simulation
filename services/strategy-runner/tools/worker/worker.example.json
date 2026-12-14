@@ -1,0 +1,37 @@
+{
+  "settings": {
+    "workerId": "quantdesk-worker-01",
+    "budget": {
+      "slots": 2,
+      "perResearcher": 1,
+      "cpuMillicores": 2000,
+      "memoryBytes": 2147483648,
+      "writableBytes": 536870912,
+      "processes": 64,
+      "outputBytes": 2097152
+    },
+    "heartbeatMs": 1000,
+    "marginMs": 2000,
+    "pollMs": 500,
+    "drainMs": 180000
+  },
+  "engineId": "REPLACE_WITH_VERIFIED_DOCKER_ENGINE_ID",
+  "provisionerImageId": "REPLACE_WITH_IMMUTABLE_PROVISIONER_IMAGE_ID",
+  "ownerUid": 0,
+  "dockerExecutable": "/usr/bin/docker",
+  "dockerConfigDirectory": "/etc/quantdesk/empty-docker-config",
+  "journalDirectory": "/var/lib/quantdesk/worker",
+  "environments": [
+    {
+      "digest": "REPLACE_WITH_APPROVED_ENVIRONMENT_DIGEST",
+      "imageId": "REPLACE_WITH_IMMUTABLE_RUNTIME_IMAGE_ID",
+      "pythonVersion": "REPLACE_WITH_EXACT_PINNED_PYTHON_VERSION",
+      "baseReference": "REPLACE_WITH_PINNED_BASE_REFERENCE",
+      "lockPath": "/var/lib/quantdesk/dependency-cache/REPLACE_DIGEST/lock.json",
+      "receiptPath": "/var/lib/quantdesk/dependency-cache/REPLACE_DIGEST/receipt.json"
+    }
+  ],
+  "bridgeExecutable": "/usr/bin/python3",
+  "bridgeArguments": ["/opt/quantdesk/worker/https_bridge.py", "/etc/quantdesk/coordinator.json"],
+  "bridgeTimeoutMs": 5000
+}

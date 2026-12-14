@@ -3,6 +3,7 @@ using QuantDesk.Modules.Administration.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Infrastructure.Persistence;
 using QuantDesk.Modules.StrategyRegistry.Domain.Entities;
+using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 namespace QuantDesk.Modules.Infrastructure.Persistence;
@@ -37,9 +38,30 @@ public DbSet<RunConfiguration> RunConfigurations =>
 public DbSet<DatasetAttachment> DatasetAttachments =>
     Set<DatasetAttachment>();
 
+    public DbSet<ResearchExecution> ResearchExecutions => Set<ResearchExecution>();
+
+    public DbSet<ResearchExecutionWorker> ResearchExecutionWorkers => Set<ResearchExecutionWorker>();
+    public DbSet<ResearchExecutionAttempt> ResearchExecutionAttempts => Set<ResearchExecutionAttempt>();
+    public DbSet<ResearchWorkerClaimReceipt> ResearchWorkerClaimReceipts => Set<ResearchWorkerClaimReceipt>();
+    public DbSet<ResearchWorkerRenewalReceipt> ResearchWorkerRenewalReceipts => Set<ResearchWorkerRenewalReceipt>();
+    public DbSet<ResearchWorkerDelivery> ResearchWorkerDeliveries => Set<ResearchWorkerDelivery>();
+    public DbSet<ResearchExecutionEvent> ResearchExecutionEvents => Set<ResearchExecutionEvent>();
+
+    public DbSet<ResearchEnvironmentIdentity> ResearchEnvironmentIdentities => Set<ResearchEnvironmentIdentity>();
+    public DbSet<ResearchEnvironmentPreflight> ResearchEnvironmentPreflights => Set<ResearchEnvironmentPreflight>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyConfiguration(new ResearchEnvironmentIdentityConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchEnvironmentPreflightConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionWorkerConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionAttemptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchWorkerClaimReceiptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchWorkerRenewalReceiptConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchExecutionEventConfiguration());
+        modelBuilder.ApplyConfiguration(new ResearchWorkerDeliveryConfiguration());
         // M03 - Research Studio persistence.
 modelBuilder.ApplyConfiguration(
     new ResearchProjectConfiguration());

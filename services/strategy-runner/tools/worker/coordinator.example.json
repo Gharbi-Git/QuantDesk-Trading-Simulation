@@ -1,0 +1,4 @@
+{
+  "endpoint": "https://coordinator.example.invalid/internal/worker-adapter",
+  "tokenFile": "/etc/quantdesk/worker-token"
+}
