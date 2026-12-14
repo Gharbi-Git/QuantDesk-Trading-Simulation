@@ -912,7 +912,7 @@ export function WorkspaceExplorer({
               {isRunnablePythonFile(menuNode) && (
                 <button
                   type="button"
-                  title="Runtime not connected ? show request target"
+                  title="Run committed Python file"
                   onClick={() => {
                     setMenu(null);
                     onRunFile(menuNode.id);

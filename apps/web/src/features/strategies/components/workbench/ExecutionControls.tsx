@@ -1,3 +1,4 @@
+
 import {
   Play,
   Settings2,
@@ -12,54 +13,66 @@ import type {
   ProjectExecutionSettings,
 } from '../../types/runConfigurations'
 
-import {
-  unavailableEnvironment,
-} from '../../types/libraryManager'
-
 import './execution-controls.css'
 import './run-configurations.css'
 
 type Props = {
   activePythonFileId: string | null
+
   settings: ProjectExecutionSettings
 
   configurationSelectionDisabled?: boolean
 
   configurationEditorDisabled?: boolean
 
-  configuredExecutionError?: string | null
+  executionBlockedReason?: string | null
 
-  unavailableConfigurationIds?: ReadonlySet<string>
+  serverExecution?: boolean
 
-  onSelectConfiguration: (id: string | null) => void
+  unavailableConfigurationIds?:
+    ReadonlySet<string>
+
+  onSelectConfiguration:
+    (id: string | null) => void
+
   onEditConfigurations: () => void
-  onAction: (action: ExecutionAction) => void
+
+  onAction:
+    (action: ExecutionAction) => void
 }
 
 export function ExecutionControls({
   activePythonFileId,
+
   settings,
 
   configurationSelectionDisabled = false,
+
   configurationEditorDisabled = false,
-  configuredExecutionError = null,
+
+  executionBlockedReason = null,
+
+  serverExecution = false,
+
   unavailableConfigurationIds,
 
   onSelectConfiguration,
+
   onEditConfigurations,
+
   onAction,
 }: Props) {
   const currentFileMode =
     settings.activeConfigurationId === null
 
   const disabledReason =
-    currentFileMode
-      ? (
-          activePythonFileId
-            ? null
-            : 'Open a Python file first'
-        )
-      : configuredExecutionError
+    executionBlockedReason
+    ?? (
+      currentFileMode
+      && !activePythonFileId
+        ? 'Open a Python file first'
+        : null
+    )
 
   const disabled =
     disabledReason !== null
@@ -73,6 +86,7 @@ export function ExecutionControls({
       currentFileMode
         ? {
             kind: 'run-file',
+
             fileId: activePythonFileId,
           }
         : {
@@ -87,8 +101,12 @@ export function ExecutionControls({
         className="rs-configuration-selector"
         aria-label="Active run configuration"
         title="Select run configuration"
-        value={settings.activeConfigurationId ?? ''}
-        disabled={configurationSelectionDisabled}
+        value={
+          settings.activeConfigurationId ?? ''
+        }
+        disabled={
+          configurationSelectionDisabled
+        }
         onChange={(event) =>
           onSelectConfiguration(
             event.target.value || null,
@@ -99,17 +117,22 @@ export function ExecutionControls({
           Current File
         </option>
 
-        {settings.configurations.map((config) => (
-          <option
-            key={config.id}
-            value={config.id}
-          >
-            {config.name}
-            {unavailableConfigurationIds?.has(config.id)
-              ? ' (Unavailable)'
-              : ''}
-          </option>
-        ))}
+        {settings.configurations.map(
+          (config) => (
+            <option
+              key={config.id}
+              value={config.id}
+            >
+              {config.name}
+
+              {unavailableConfigurationIds?.has(
+                config.id,
+              )
+                ? ' (Unavailable)'
+                : ''}
+            </option>
+          ),
+        )}
       </select>
 
       <button
@@ -117,7 +140,7 @@ export function ExecutionControls({
         className="rs-icon-button rs-configuration-run"
         title={
           disabledReason
-          ?? 'Run selected target - runtime unavailable'
+          ?? 'Submit selected committed Python target'
         }
         aria-label="Run selected target"
         disabled={disabled}
@@ -129,7 +152,7 @@ export function ExecutionControls({
       <button
         type="button"
         className="rs-icon-button"
-        title="Stop - no active execution"
+        title="Execution cancellation is not yet available"
         aria-label="Stop execution"
         disabled
       >
@@ -141,14 +164,27 @@ export function ExecutionControls({
         className="rs-icon-button"
         title="Edit Configurations..."
         aria-label="Edit Run Configurations"
-        disabled={configurationEditorDisabled}
-        onClick={onEditConfigurations}
+        disabled={
+          configurationEditorDisabled
+        }
+        onClick={
+          onEditConfigurations
+        }
       >
         <Settings2 size={16} />
       </button>
 
-      <span className="rs-execution-unavailable">
-        {unavailableEnvironment.label}
+      <span
+        className="rs-execution-unavailable"
+        title={
+          serverExecution
+            ? 'SCRIPT submission through the authenticated execution API'
+            : 'Execution requires a server-backed project'
+        }
+      >
+        {serverExecution
+          ? 'SCRIPT execution'
+          : 'Server project required'}
       </span>
     </div>
   )

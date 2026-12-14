@@ -582,7 +582,7 @@ export function EditorGroupPane({
             <button
               type="button"
               className="rs-icon-button rs-editor-run"
-              title="Runtime not connected ? show request target"
+              title="Run committed Python file"
               aria-label={'Run ' + currentFile.name}
               onClick={() => onRunFile(currentFile.id)}
             >

@@ -1,5 +1,10 @@
+
 import { useId } from 'react'
-import type { KeyboardEvent } from 'react'
+
+import type {
+  KeyboardEvent,
+} from 'react'
+
 import { X } from 'lucide-react'
 
 import {
@@ -15,45 +20,79 @@ import './execution-bottom-panel.css'
 
 type Props = {
   activePanel: BottomPanel
+
   height: number
+
   projectName: string
+
   saveError: string | null
+
   executionNotice: string
-  onSelect: (panel: BottomPanel) => void
+
+  submissionNotice?: string
+
+  serverExecution?: boolean
+
+  onRetrySubmission?: () => void
+
+  onSelect:
+    (panel: BottomPanel) => void
+
   onClose: () => void
 }
 
 const labels: Record<BottomPanel, string> = {
   output: 'Output',
+
   problems: 'Problems',
+
   results: 'Results',
+
   runs: 'Runs',
 }
 
 const emptyStates = {
   problems: {
     title: 'No execution diagnostics',
-    detail: 'Python errors and warnings will appear here after execution.',
+
+    detail:
+      'Python errors and warnings will appear here after execution.',
   },
 
   results: {
     title: 'No research results',
-    detail: 'Structured numerical results and artifacts will appear here.',
+
+    detail:
+      'Structured numerical results and artifacts will appear here.',
   },
 
   runs: {
     title: 'No execution history',
-    detail: 'Previous executions will appear here when available.',
+
+    detail:
+      'Previous executions will appear here when available.',
   },
 } as const
 
 export function ExecutionBottomPanel({
   activePanel,
+
   height,
+
   projectName,
+
   saveError,
+
   executionNotice,
+
+  submissionNotice = '',
+
+  serverExecution = false,
+
+  onRetrySubmission,
+
   onSelect,
+
   onClose,
 }: Props) {
   const id = useId()
@@ -66,23 +105,27 @@ export function ExecutionBottomPanel({
 
   function handleTabKey(
     event: KeyboardEvent<HTMLButtonElement>,
+
     panel: BottomPanel,
   ) {
     if (
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
+      event.altKey
+      || event.ctrlKey
+      || event.metaKey
+      || event.shiftKey
     ) {
       return
     }
 
     const next = nextBottomPanel(
       panel,
+
       event.key,
     )
 
-    if (!next) return
+    if (!next) {
+      return
+    }
 
     event.preventDefault()
 
@@ -100,7 +143,6 @@ export function ExecutionBottomPanel({
       aria-label="Research execution panel"
     >
       <div className="rs-output-header">
-
         <div
           className="rs-bottom-tabs"
           role="tablist"
@@ -112,12 +154,25 @@ export function ExecutionBottomPanel({
               type="button"
               id={tabId(panel)}
               role="tab"
-              aria-selected={activePanel === panel}
-              aria-controls={panelId(panel)}
-              tabIndex={activePanel === panel ? 0 : -1}
-              onClick={() => onSelect(panel)}
+              aria-selected={
+                activePanel === panel
+              }
+              aria-controls={
+                panelId(panel)
+              }
+              tabIndex={
+                activePanel === panel
+                  ? 0
+                  : -1
+              }
+              onClick={() =>
+                onSelect(panel)
+              }
               onKeyDown={(event) =>
-                handleTabKey(event, panel)
+                handleTabKey(
+                  event,
+                  panel,
+                )
               }
             >
               {labels[panel]}
@@ -134,7 +189,6 @@ export function ExecutionBottomPanel({
         >
           <X size={16} />
         </button>
-
       </div>
 
       {BOTTOM_PANELS.map((panel) => (
@@ -143,7 +197,9 @@ export function ExecutionBottomPanel({
           id={panelId(panel)}
           role="tabpanel"
           aria-labelledby={tabId(panel)}
-          hidden={activePanel !== panel}
+          hidden={
+            activePanel !== panel
+          }
           tabIndex={0}
           className="rs-output-content"
         >
@@ -158,7 +214,9 @@ export function ExecutionBottomPanel({
               </div>
 
               <div className="rs-output-muted">
-                Python execution environment not connected.
+                {serverExecution
+                  ? 'Committed SCRIPT submission available through the server API.'
+                  : 'Execution requires a server-backed project.'}
               </div>
 
               {executionNotice && (
@@ -168,6 +226,28 @@ export function ExecutionBottomPanel({
                 >
                   {executionNotice}
                 </div>
+              )}
+
+              {submissionNotice && (
+                <div
+                  className="rs-execution-notice"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {submissionNotice}
+                </div>
+              )}
+
+              {onRetrySubmission && (
+                <button
+                  type="button"
+                  className="rp-secondary"
+                  onClick={
+                    onRetrySubmission
+                  }
+                >
+                  Retry original submission
+                </button>
               )}
 
               {saveError && (
@@ -187,7 +267,9 @@ export function ExecutionBottomPanel({
               </span>
 
               <span>
-                Execution runtime not connected.
+                {serverExecution
+                  ? 'Execution evidence observation is not yet enabled.'
+                  : 'Server-backed execution is required.'}
               </span>
             </div>
           )}
