@@ -1069,4 +1069,96 @@ mod tests {
                 .is_err()
         );
     }
+
+    struct LostRenewalThenReplay {
+        requests: RefCell<Vec<Value>>,
+        reply: Value,
+    }
+
+    impl Coordinator for LostRenewalThenReplay {
+        fn call(
+            &self,
+            request: Value,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + '_>> {
+            Box::pin(async move {
+                let mut requests = self.requests.borrow_mut();
+                requests.push(request);
+                if requests.len() == 1 {
+                    Err("injected renewal response loss".into())
+                } else {
+                    Ok(self.reply.clone())
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn i5_lost_renewal_replay_cannot_revive_stopped_computation() {
+        let key = lease_key();
+        let id = "i5-lease-3";
+        let grant = Lease {
+            key: key.clone(),
+            request_id: id.into(),
+            remaining_ms: 8_000,
+            ownership_remaining_ms: Some(12_000),
+            directive: Directive::RunAllowed,
+            stop_directive: None,
+        };
+        let coordinator = LostRenewalThenReplay {
+            requests: RefCell::new(Vec::new()),
+            reply: serde_json::to_value(grant).unwrap(),
+        };
+        let now = Instant::now();
+        let guard = LeaseGuard::new_split(
+            Some(now + Duration::from_secs(3)),
+            now + Duration::from_secs(5),
+        )
+        .unwrap();
+        let permit = guard.permit();
+        let ownership = guard.ownership_permit();
+        let margin = Duration::from_millis(500);
+        assert!(renew(&coordinator, &key, id, margin).await.is_err());
+        guard.stop();
+        let (_, execution, cleanup) = renew(&coordinator, &key, id, margin).await.unwrap();
+        assert!(execution.is_some());
+        assert!(guard.renew_split(execution, cleanup).is_err());
+        guard.renew_split(None, cleanup).unwrap();
+        assert!(guard.stopped());
+        assert_eq!(permit.deadline(), None);
+        assert_eq!(ownership.deadline(), Some(cleanup));
+        assert!(!guard.ownership_lost());
+        let requests = coordinator.requests.borrow();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+    }
+
+    #[tokio::test]
+    async fn i5_rejects_wrong_fence_or_renewal_identity() {
+        let key = lease_key();
+        for (wrong_key, wrong_id) in [(true, false), (false, true)] {
+            let mut grant = Lease {
+                key: key.clone(),
+                request_id: "i5-lease-4".into(),
+                remaining_ms: 5_000,
+                ownership_remaining_ms: Some(10_000),
+                directive: Directive::RunAllowed,
+                stop_directive: None,
+            };
+            if wrong_key {
+                grant.key.fence_generation = 2;
+            }
+            if wrong_id {
+                grant.request_id = "i5-lease-5".into();
+            }
+            let coordinator = StaticCoordinator {
+                reply: serde_json::to_value(grant).unwrap(),
+            };
+            assert!(
+                renew(&coordinator, &key, "i5-lease-4", Duration::from_millis(500))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
 }

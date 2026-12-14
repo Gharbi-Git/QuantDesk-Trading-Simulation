@@ -606,6 +606,10 @@ public sealed class ResearchCoordinatorFoundationTests
     [InlineData("success")]
     [InlineData("failure")]
     [InlineData("timeout-boundary")]
+    [InlineData("deadline-cancel-before")]
+    [InlineData("deadline-cancel-at")]
+    [InlineData("deadline-cancel-after")]
+    [InlineData("renewal-unavailable")]
     [InlineData("cancel")]
     [InlineData("cancel-split-control")]
     [InlineData("unbound-control")]
@@ -917,7 +921,7 @@ public sealed class ResearchCoordinatorFoundationTests
             }
             // A healthy worker must retain exclusive ownership when the computation
             // deadline arrives, so it can acknowledge STOP_ONLY and settle cleanup.
-            if (scenario == "timeout-boundary")
+            if (scenario is "timeout-boundary" or "deadline-cancel-before" or "deadline-cancel-at" or "deadline-cancel-after")
             {
                 // RUNNING was accepted at now+2; its deadline is now+62.
                 // Keep renewing every five seconds, then approach the exact boundary.
@@ -962,7 +966,28 @@ public sealed class ResearchCoordinatorFoundationTests
                 Assert.Equal(500L, oldRun.Body.GetProperty("remainingMs").GetInt64());
                 Assert.Equal(14500L, oldRun.Body.GetProperty("ownershipRemainingMs").GetInt64());
 
+                // Deterministic ordering at the actual durable run deadline.
+                // A cancellation before the deadline wins; at or after it the
+                // coordinator must latch DEADLINE_EXCEEDED before cancellation.
+                var expectedReason = scenario == "deadline-cancel-before" ? "USER_CANCELLED" : "DEADLINE_EXCEEDED";
+                if (scenario == "deadline-cancel-before")
+                {
+                    await using var db = await OpenAsync();
+                    var cancel = await Service(db).CancelAsync(owner, executionId, default);
+                    Assert.Equal(200, cancel.Status);
+                    Assert.Equal(expectedReason, Body(cancel).GetProperty("stopReason").GetString());
+                }
                 clock.Current = now.AddSeconds(62);
+                if (scenario == "deadline-cancel-at")
+                {
+                    await using var db = await OpenAsync();
+                    var cancel = await Service(db).CancelAsync(owner, executionId, default);
+                    Assert.Equal(200, cancel.Status);
+                    Assert.Equal(expectedReason, Body(cancel).GetProperty("stopReason").GetString());
+                }
+                // Reject a stale/wrong fence without consuming the next sequence.
+                Assert.Equal(409, (await Send("renew", first + "-lease-" + sequence,
+                    job.Key with { FenceGeneration = 2 })).Status);
                 var stopId = first + "-lease-" + sequence++;
                 var stop = await Send("renew", stopId, job.Key);
                 Assert.Equal(200, stop.Status);
@@ -970,21 +995,40 @@ public sealed class ResearchCoordinatorFoundationTests
                 Assert.Equal(15000L, stop.Body.GetProperty("ownershipRemainingMs").GetInt64());
                 Assert.Equal(15000L, stop.Body.GetProperty("remainingMs").GetInt64());
                 var deadlineDirective = stop.Body.GetProperty("stopDirective");
-                Assert.Equal("DEADLINE_EXCEEDED", deadlineDirective.GetProperty("reason").GetString());
+                Assert.Equal(expectedReason, deadlineDirective.GetProperty("reason").GetString());
                 Assert.Equal(4L, deadlineDirective.GetProperty("stateRevision").GetInt64());
                 Assert.Equal(409, (await Send("renew", lastRunId, job.Key)).Status);
                 Assert.Equal(200, (await Send("stopAck", first + "-stop-4",
                     new { key = job.Key, directiveStateRevision = 4 })).Status);
 
+                if (scenario == "deadline-cancel-after")
+                {
+                    clock.Current = now.AddSeconds(62).AddMilliseconds(250);
+                    await using var db = await OpenAsync();
+                    var cancel = await Service(db).CancelAsync(owner, executionId, default);
+                    Assert.Equal(200, cancel.Status);
+                    Assert.Equal(expectedReason, Body(cancel).GetProperty("stopReason").GetString());
+                    Assert.Equal(4L, Body(cancel).GetProperty("stateRevision").GetInt64());
+                }
+                // Simulate loss of an acknowledged STOP_ONLY response: exact replay
+                // cannot add a receipt or extend its original ownership TTL.
+                clock.Current = now.AddSeconds(62).AddMilliseconds(500);
+                var stopReplay = await Send("renew", stopId, job.Key);
+                Assert.Equal(200, stopReplay.Status);
+                Assert.Equal("STOP_ONLY", stopReplay.Body.GetProperty("directive").GetString());
+                Assert.Equal(14500L, stopReplay.Body.GetProperty("ownershipRemainingMs").GetInt64());
+                Assert.True(JsonElement.DeepEquals(deadlineDirective, stopReplay.Body.GetProperty("stopDirective")));
                 await using (var db = await OpenAsync())
                 {
+                    var authorityAttempt = Guid.Parse(job.Key.AttemptId);
+                    Assert.Equal(sequence, await db.ResearchWorkerRenewalReceipts.CountAsync(x => x.AttemptId == authorityAttempt, default));
                     var active = await db.ResearchExecutionAttempts.SingleAsync(x => x.ExecutionId == executionId);
                     Assert.Equal(1L, active.FenceGeneration);
                     Assert.False(active.Quarantined);
                     Assert.Null(active.ReleasedAtUtc);
                     Assert.True(active.LeaseExpiresAtUtc > clock.Current.UtcDateTime);
                     var status = await AssertStatusAsync(db, executionId, "STOPPING", start.Timestamp);
-                    Assert.Equal("DEADLINE_EXCEEDED", status.GetProperty("stopReason").GetString());
+                    Assert.Equal(expectedReason, status.GetProperty("stopReason").GetString());
                 }
 
                 clock.Current = now.AddSeconds(64);
@@ -996,7 +1040,11 @@ public sealed class ResearchCoordinatorFoundationTests
                     job.SourceDigest, job.EnvironmentDigest, job.EntryId, job.EntryPath);
                 var timeoutExit = start with { Method = "VERIFIED_INITIAL_EXIT", UnixSeconds = now.AddSeconds(63).ToUnixTimeSeconds() };
                 var timeoutCleanup = new WorkerCleanupObservation(1, "OWNED_RESOURCES_REMOVED", now.AddSeconds(64).ToUnixTimeSeconds(), 0);
-                var timeoutEvidence = new WorkerNativeEvidence(timeoutRecord, "TimedOut", "DeadlineExceeded", "ExecutionAuthorityExpired",
+                var userWon = expectedReason == "USER_CANCELLED";
+                var timeoutEvidence = new WorkerNativeEvidence(timeoutRecord,
+                    userWon ? "StoppedByControl" : "TimedOut",
+                    userWon ? "UserCancelled" : "DeadlineExceeded",
+                    userWon ? "CoordinatorStopOrFinalize" : "ExecutionAuthorityExpired",
                     deadlineDirective, 137, false, true, null, true, true, false, "Complete", "", "", 0, 0,
                     1000, 1024, 0, 0, 0, 0, null, image, timeoutCleanup, start, timeoutExit);
                 clock.Current = now.AddSeconds(65);
@@ -1012,10 +1060,10 @@ public sealed class ResearchCoordinatorFoundationTests
                     var result = await Service(db).ResultAsync(owner, executionId, default);
                     Assert.Equal(200, result.Status);
                     var terminal = Body(result);
-                    Assert.Equal("DEADLINE_EXCEEDED", terminal.GetProperty("stopReason").GetString());
+                    Assert.Equal(expectedReason, terminal.GetProperty("stopReason").GetString());
                     Assert.Equal(137, terminal.GetProperty("process").GetProperty("exitCode").GetInt32());
                     Assert.Equal("COMPLETE", terminal.GetProperty("output").GetProperty("status").GetString());
-                    await AssertStatusAsync(db, executionId, "TIMED_OUT", start.Timestamp, terminal);
+                    await AssertStatusAsync(db, executionId, userWon ? "CANCELLED" : "TIMED_OUT", start.Timestamp, terminal);
                     var events = Body(await Service(db).EventsAsync(owner, executionId, 0, 100, default))
                         .GetProperty("events").EnumerateArray().ToArray();
                     Assert.DoesNotContain(events, item => item.GetProperty("type").GetString() == "STATE_CHANGED" &&
@@ -1071,6 +1119,13 @@ public sealed class ResearchCoordinatorFoundationTests
             {
                 evidence = evidence with { Outcome = "StoppedByControl", StopReason = "UserCancelled",
                     ControlSignal = "CoordinatorStopOrFinalize", ProcessExitCode = 137 };
+            }
+            if (scenario == "renewal-unavailable")
+            {
+                // A transport failure is not a public cancellation or deadline.
+                // Unverified terminal evidence must not release native capacity.
+                evidence = evidence with { Outcome = "StoppedByControl", StopReason = null,
+                    ControlSignal = "ExecutionRenewalUnavailable", ProcessExitCode = 137 };
             }
             clock.Current = now.AddSeconds(6);
             var accepted = scenario is "success" or "failure" or "cancel" or "cancel-split-control" or "environment-coordination";
