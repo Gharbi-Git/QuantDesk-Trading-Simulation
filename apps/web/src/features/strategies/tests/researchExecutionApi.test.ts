@@ -497,6 +497,7 @@ describe('Execution API lifecycle', () => {
     })
   })
 
+
   it('rejects unsafe state revision counters', async () => {
     const { client, fetchMock } = setup()
 
@@ -511,9 +512,15 @@ describe('Execution API lifecycle', () => {
     await expect(
       client.getExecutionStatus(EXECUTION_ID),
     ).rejects.toMatchObject({
-      code: 'INVALID_RESPONSE_BODY',
+      status: 200,
+      code: 'INVALID_QEC_WIRE',
+      retryable: false,
+      cause: {
+        code: 'NUMBER_RANGE',
+      },
     })
   })
+
 
   it('rejects terminal status without persistent result identity', async () => {
     const { client, fetchMock } = setup()

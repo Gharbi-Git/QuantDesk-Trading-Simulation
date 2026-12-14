@@ -15,6 +15,20 @@ import {
   isValidExecutionEventCursor,
 } from './researchExecutionEvidence'
 
+import {
+  QecWireError,
+  QEC_MAX_RESPONSE_BYTES,
+  QEC_MAX_RESULT_BYTES,
+  QEC_MAX_ERROR_BYTES,
+  readQecResponse,
+} from './researchExecutionWire'
+
+import {
+  decodeExecutionEventPage,
+  decodeExecutionResult,
+  ExecutionEvidenceValidationError,
+} from './researchExecutionValidation'
+
 import type {
   ResearchGuid,
 } from './researchContracts'
@@ -26,6 +40,11 @@ import type {
   ExecutionHistoryResponse,
   ExecutionError,
 } from './researchExecutionContracts'
+
+import type {
+  ExecutionEventPage,
+  ExecutionResult,
+} from './researchExecutionEvidence'
 
 // ============================================================
 // 1. Transport configuration
@@ -61,6 +80,7 @@ interface ExecutionRequestOptions {
   body?: string
   idempotencyKey?: string
   signal?: AbortSignal
+  maxResponseBytes?: number
 }
 
 interface ReceivedJson {
@@ -510,11 +530,13 @@ function readHistory(
   return payload as ExecutionHistoryResponse
 }
 
-// FE2A validates only the common evidence envelope.
-// Complete event and result validation belongs to FE2B.
+// Raw evidence methods validate the common envelope.
 //
-// Deliberately return unknown instead of asserting
-// that unvalidated nested evidence is trustworthy.
+// Complete structural and semantic validation is
+// applied by the typed evidence methods below.
+//
+// Keep raw methods available for transport regression.
+// UI consumers must use the validated typed methods.
 
 function readEvidenceEnvelope(
   response: ReceivedJson,
@@ -568,22 +590,31 @@ function fallbackHttpCode(
   switch (status) {
     case 400:
       return 'BAD_REQUEST'
+
     case 401:
       return 'AUTHENTICATION_REQUIRED'
+
     case 403:
       return 'ACCESS_DENIED'
+
     case 404:
       return 'RESOURCE_NOT_FOUND'
+
     case 409:
       return 'CONFLICT'
+
     case 413:
       return 'REQUEST_TOO_LARGE'
+
     case 422:
       return 'UNPROCESSABLE_ENTITY'
+
     case 429:
       return 'QUOTA_EXCEEDED'
+
     case 503:
       return 'SERVICE_UNAVAILABLE'
+
     default:
       return `HTTP_${status}`
   }
@@ -597,7 +628,11 @@ async function readHttpError(
 
   if (isJsonResponse(response)) {
     try {
-      payload = await response.json()
+      payload = await readQecResponse(
+        response,
+        QEC_MAX_ERROR_BYTES,
+        signal,
+      )
 
       signal?.throwIfAborted()
     } catch (error) {
@@ -609,6 +644,8 @@ async function readHttpError(
       }
     }
   }
+
+  // Public QEC error envelope.
 
   if (
     isRecord(payload)
@@ -642,6 +679,8 @@ async function readHttpError(
     )
   }
 
+  // Never trust malformed or ambiguous error envelopes.
+
   return new ResearchExecutionApiError(
     response.status,
     fallbackHttpCode(response.status),
@@ -652,6 +691,7 @@ async function readHttpError(
 async function readJson(
   response: Response,
   signal?: AbortSignal,
+  maxBytes = QEC_MAX_RESPONSE_BYTES,
 ): Promise<unknown> {
   signal?.throwIfAborted()
 
@@ -664,7 +704,11 @@ async function readJson(
   }
 
   try {
-    const payload: unknown = await response.json()
+    const payload = await readQecResponse(
+      response,
+      maxBytes,
+      signal,
+    )
 
     signal?.throwIfAborted()
 
@@ -675,6 +719,21 @@ async function readJson(
       || isAbortError(error)
     ) {
       throw error
+    }
+
+    if (
+      error instanceof QecWireError
+      && error.code !== 'INVALID_JSON'
+    ) {
+      throw new ResearchExecutionApiError(
+        response.status,
+        'INVALID_QEC_WIRE',
+        'The server response violates the QEC wire policy.',
+        false,
+        undefined,
+        undefined,
+        error,
+      )
     }
 
     throw new ResearchExecutionApiError(
@@ -737,7 +796,10 @@ function serializeSubmission(
     )
   }
 
-  requireGuid(submission.projectId, 'projectId')
+  requireGuid(
+    submission.projectId,
+    'projectId',
+  )
 
   requireGuid(
     submission.expectedRevision,
@@ -745,7 +807,9 @@ function serializeSubmission(
   )
 
   if (
-    !isExecutionIdentifier(submission.entryPointFileId)
+    !isExecutionIdentifier(
+      submission.entryPointFileId,
+    )
   ) {
     throw invalidArgument(
       'Invalid entry-point file identifier.',
@@ -819,13 +883,46 @@ function serializeSubmission(
 }
 
 // ============================================================
-// 7. Authenticated API client
+// 7. Validated evidence error mapping
+// ============================================================
+
+function decodeValidatedEvidence<T>(
+  decode: () => T,
+): T {
+  try {
+    return decode()
+  } catch (error) {
+    if (
+      error instanceof
+        ExecutionEvidenceValidationError
+    ) {
+      throw new ResearchExecutionApiError(
+        200,
+        'INVALID_EXECUTION_EVIDENCE',
+        'The server returned inconsistent execution evidence.',
+        false,
+        undefined,
+        undefined,
+        error,
+      )
+    }
+
+    throw error
+  }
+}
+
+// ============================================================
+// 8. Authenticated API client factory
 // ============================================================
 
 export function createResearchExecutionApiClient(
   fetchImplementation: FetchImplementation =
     (input, init) => globalThis.fetch(input, init),
 ) {
+  // ----------------------------------------------------------
+  // Authenticated HTTP transport
+  // ----------------------------------------------------------
+
   async function send(
     path: string,
     init: RequestInit,
@@ -863,6 +960,10 @@ export function createResearchExecutionApiClient(
     }
   }
 
+  // ----------------------------------------------------------
+  // CSRF token acquisition
+  // ----------------------------------------------------------
+
   async function getCsrfToken(
     signal?: AbortSignal,
   ): Promise<string> {
@@ -877,7 +978,10 @@ export function createResearchExecutionApiClient(
     })
 
     if (!response.ok) {
-      throw await readHttpError(response, signal)
+      throw await readHttpError(
+        response,
+        signal,
+      )
     }
 
     if (response.status !== 200) {
@@ -888,7 +992,10 @@ export function createResearchExecutionApiClient(
       )
     }
 
-    const payload = await readJson(response, signal)
+    const payload = await readJson(
+      response,
+      signal,
+    )
 
     if (
       !isRecord(payload)
@@ -904,6 +1011,10 @@ export function createResearchExecutionApiClient(
 
     return payload.csrfToken
   }
+
+  // ----------------------------------------------------------
+  // Authenticated QEC request
+  // ----------------------------------------------------------
 
   async function request(
     path: string,
@@ -934,7 +1045,10 @@ export function createResearchExecutionApiClient(
         options.signal,
       )
 
-      headers.set(CSRF_HEADER, token)
+      headers.set(
+        CSRF_HEADER,
+        token,
+      )
     }
 
     const response = await send(path, {
@@ -952,7 +1066,9 @@ export function createResearchExecutionApiClient(
     }
 
     if (
-      !options.expectedStatuses.includes(response.status)
+      !options.expectedStatuses.includes(
+        response.status,
+      )
     ) {
       throw new ResearchExecutionApiError(
         response.status,
@@ -963,14 +1079,21 @@ export function createResearchExecutionApiClient(
 
     return {
       status: response.status,
+
       payload: await readJson(
         response,
         options.signal,
+        options.maxResponseBytes
+          ?? QEC_MAX_RESPONSE_BYTES,
       ),
     }
   }
 
-  return {
+  // ==========================================================
+  // 9. Public execution transport methods
+  // ==========================================================
+
+  const transport = {
     // --------------------------------------------------------
     // Submit execution
     // --------------------------------------------------------
@@ -992,9 +1115,13 @@ export function createResearchExecutionApiClient(
         projectExecutionsPath(submission.projectId),
         {
           method: 'POST',
+
           expectedStatuses: [200, 202],
+
           body,
+
           idempotencyKey,
+
           signal,
         },
       )
@@ -1014,12 +1141,17 @@ export function createResearchExecutionApiClient(
         executionPath(executionId),
         {
           method: 'GET',
+
           expectedStatuses: [200],
+
           signal,
         },
       )
 
-      return readStatus(response, executionId)
+      return readStatus(
+        response,
+        executionId,
+      )
     },
 
     // --------------------------------------------------------
@@ -1031,18 +1163,25 @@ export function createResearchExecutionApiClient(
       query: ExecutionHistoryQuery = {},
       signal?: AbortSignal,
     ): Promise<ExecutionHistoryResponse> {
-      const limit = requirePageLimit(query.limit)
+      const limit = requirePageLimit(
+        query.limit,
+      )
 
       const response = await request(
         `${projectExecutionsPath(projectId)}?limit=${limit}`,
         {
           method: 'GET',
+
           expectedStatuses: [200],
+
           signal,
         },
       )
 
-      return readHistory(response, limit)
+      return readHistory(
+        response,
+        limit,
+      )
     },
 
     // --------------------------------------------------------
@@ -1057,16 +1196,21 @@ export function createResearchExecutionApiClient(
         `${executionPath(executionId)}/cancel`,
         {
           method: 'POST',
+
           expectedStatuses: [200],
+
           signal,
         },
       )
 
-      return readStatus(response, executionId)
+      return readStatus(
+        response,
+        executionId,
+      )
     },
 
     // --------------------------------------------------------
-    // Retrieve terminal execution evidence
+    // Retrieve raw terminal execution evidence
     // --------------------------------------------------------
 
     async getExecutionResultRaw(
@@ -1077,7 +1221,11 @@ export function createResearchExecutionApiClient(
         `${executionPath(executionId)}/result`,
         {
           method: 'GET',
+
           expectedStatuses: [200],
+
+          maxResponseBytes: QEC_MAX_RESULT_BYTES,
+
           signal,
         },
       )
@@ -1089,7 +1237,7 @@ export function createResearchExecutionApiClient(
     },
 
     // --------------------------------------------------------
-    // Retrieve ordered execution events
+    // Retrieve raw ordered execution events
     // --------------------------------------------------------
 
     async getExecutionEventsRaw(
@@ -1108,10 +1256,13 @@ export function createResearchExecutionApiClient(
         )
       }
 
-      const limit = requirePageLimit(query.limit)
+      const limit = requirePageLimit(
+        query.limit,
+      )
 
       const parameters = new URLSearchParams({
         afterSequence: String(afterSequence),
+
         limit: String(limit),
       })
 
@@ -1119,7 +1270,9 @@ export function createResearchExecutionApiClient(
         `${executionPath(executionId)}/events?${parameters}`,
         {
           method: 'GET',
+
           expectedStatuses: [200],
+
           signal,
         },
       )
@@ -1130,10 +1283,76 @@ export function createResearchExecutionApiClient(
       )
     },
   }
+
+  // ==========================================================
+  // 10. Validated public execution API
+  // ==========================================================
+
+  return {
+    ...transport,
+
+    // --------------------------------------------------------
+    // Retrieve validated terminal execution result
+    // --------------------------------------------------------
+
+    async getExecutionResult(
+      executionId: ResearchGuid,
+      signal?: AbortSignal,
+    ): Promise<ExecutionResult> {
+      const payload =
+        await transport.getExecutionResultRaw(
+          executionId,
+          signal,
+        )
+
+      return decodeValidatedEvidence(() =>
+        decodeExecutionResult(
+          payload,
+          executionId.toLowerCase(),
+        ),
+      )
+    },
+
+    // --------------------------------------------------------
+    // Retrieve validated ordered execution events
+    // --------------------------------------------------------
+
+    async getExecutionEvents(
+      executionId: ResearchGuid,
+      query: ExecutionEventsQuery = {},
+      signal?: AbortSignal,
+    ): Promise<ExecutionEventPage> {
+      const afterSequence =
+        query.afterSequence ?? 0
+
+      const limit = requirePageLimit(
+        query.limit,
+      )
+
+      const payload =
+        await transport.getExecutionEventsRaw(
+          executionId,
+          {
+            afterSequence,
+            limit,
+          },
+          signal,
+        )
+
+      return decodeValidatedEvidence(() =>
+        decodeExecutionEventPage(
+          payload,
+          executionId.toLowerCase(),
+          afterSequence,
+          limit,
+        ),
+      )
+    },
+  }
 }
 
 // ============================================================
-// 8. Production client
+// 11. Production API client
 // ============================================================
 
 export type ResearchExecutionApiClient =
