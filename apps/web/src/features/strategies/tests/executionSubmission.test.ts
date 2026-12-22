@@ -724,10 +724,9 @@ describe('Uncertain execution admission', () => {
       'Admission receipt: QUEUED',
     )
 
-    expect(message).toContain(
-      'Live execution status is not yet observed.',
-    )
-
+   expect(message).toContain(
+  'Live execution status is reported separately.',
+)
     expect(message).not.toContain(
       'Execution succeeded',
     )

@@ -1,18 +1,14 @@
-
 import {
   resolveConfiguredShortcut,
   getShortcutLabel,
   isConfigurableAction,
 } from '../types/shortcutPreferences'
-
 import {
   ResearchRevisionHistoryDialog,
 } from '../components/projects/ResearchRevisionHistoryDialog'
-
 import type {
   ResearchRevisionRestoration,
 } from '../components/projects/ResearchRevisionRestoreControls'
-
 import {
   useServerRunConfigurations,
 } from '../hooks/useServerRunConfigurations'
@@ -24,6 +20,7 @@ import type {
 import {
   ServerRunConfigurationsDialog,
 } from '../components/workbench/ServerRunConfigurationsDialog'
+
 
 import {
   Fragment,
@@ -84,6 +81,9 @@ import {
 
 import { LibraryManager } from '../components/workbench/LibraryManager'
 import type { WorkbenchActivity } from '../types/libraryManager'
+import {
+  isRunnablePythonFile,
+} from '../types/executionActions'
 
 import { ExecutionControls } from '../components/workbench/ExecutionControls'
 import { RunConfigurationsDialog } from '../components/workbench/RunConfigurationsDialog'
@@ -92,27 +92,22 @@ import type { ProjectExecutionSettings } from '../types/runConfigurations'
 import { saveProjectRunSettings } from '../types/projects'
 
 import {
-  isRunnablePythonFile,
-} from '../types/executionActions'
-
-import type {
-  ExecutionAction,
-} from '../types/executionActions'
-
-import {
   resolveServerExecutionTarget,
 } from '../types/serverExecutionTarget'
-
 import {
   createExecutionSubmissionController,
   describeExecutionSubmission,
   executionSubmissionBlockReason,
   isAdmissionUnresolved,
 } from '../types/executionSubmission'
-
 import type {
   ExecutionSubmissionController,
 } from '../types/executionSubmission'
+
+import { useExecutionObservation } from '../hooks/useExecutionObservation'
+import { describeExecutionObservation } from '../types/executionObservation'
+
+import type { ExecutionAction } from '../types/executionActions'
 
 import { ExecutionBottomPanel } from '../components/workbench/ExecutionBottomPanel'
 import { ResizeHandle } from '../components/workbench/ResizeHandle'
@@ -233,6 +228,7 @@ type SharedWorkbenchProps = {
   >
 
   storage: 'local' | 'server'
+
   workspace: ResearchWorkspace
 
   preferencesState:
@@ -241,10 +237,10 @@ type SharedWorkbenchProps = {
   setLeavePromptOpen: (open: boolean) => void
 
   draftRecovery?: ResearchDraftRecovery
+
   liveConflict?: LiveWorkspaceReconciliation
   revisionRestoration?: ResearchRevisionRestoration
   serverRunConfigurations?: ServerRunConfigurations
-
   serverExecutionSubmission?: ExecutionSubmissionController
 
   onExit: () => void
@@ -276,11 +272,13 @@ export default function ResearchWorkbenchPage({
     project.id,
     {
       ...preferences.files,
+
       enabled:
-        preferences.files.enabled
-        && !leavePromptOpen,
+        preferences.files.enabled &&
+        !leavePromptOpen,
     },
   )
+
 
   return (
     <SharedResearchWorkbench
@@ -292,6 +290,7 @@ export default function ResearchWorkbenchPage({
       setLeavePromptOpen={setLeavePromptOpen}
       onExit={onExit}
     />
+
   )
 }
 
@@ -314,17 +313,14 @@ export function ServerResearchWorkbenchPage({
 
   const server =
     useServerResearchWorkspace(projectId)
-
-  const [serverExecutionSubmission] =
-    useState(
-      () => createExecutionSubmissionController(),
-    )
-
+  const [serverExecutionSubmission] = useState(
+    () => createExecutionSubmissionController(),
+  )
   const serverRunConfigurations =
-    useServerRunConfigurations(
-      projectId,
-      server,
-    )
+  useServerRunConfigurations(
+    projectId,
+    server,
+  )
 
   const recovery =
     useResearchDraftRecovery(
@@ -340,59 +336,22 @@ export function ServerResearchWorkbenchPage({
     )
 
   const getSnapshot = server.getSnapshot
-
   const getConfigurationSnapshot =
-    serverRunConfigurations.getSnapshot
+  serverRunConfigurations.getSnapshot
 
-  // Protect unsaved changes, pending mutations
-  // and unresolved execution admission.
-
+  // Protect unsaved changes, pending mutations and unresolved admission.
   useEffect(() => {
-    function beforeUnload(
-      event: BeforeUnloadEvent,
-    ) {
-      const workspacePending =
-        hasServerWorkspacePendingChanges(
-          getSnapshot(),
-        )
-
-      const configurationPending =
-        getConfigurationSnapshot().status
-        === 'mutating'
-
-      const admissionPending =
-        isAdmissionUnresolved(
-          serverExecutionSubmission.getSnapshot(),
-        )
-
-      if (
-        !workspacePending
-        && !configurationPending
-        && !admissionPending
-      ) {
-        return
-      }
-
+    function beforeUnload(event: BeforeUnloadEvent) {
+      const workspacePending = hasServerWorkspacePendingChanges(getSnapshot())
+      const configurationPending = getConfigurationSnapshot().status === 'mutating'
+      const admissionPending = isAdmissionUnresolved(serverExecutionSubmission.getSnapshot())
+      if (!workspacePending && !configurationPending && !admissionPending) return
       event.preventDefault()
       event.returnValue = ''
     }
-
-    window.addEventListener(
-      'beforeunload',
-      beforeUnload,
-    )
-
-    return () => {
-      window.removeEventListener(
-        'beforeunload',
-        beforeUnload,
-      )
-    }
-  }, [
-    getSnapshot,
-    getConfigurationSnapshot,
-    serverExecutionSubmission,
-  ])
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => window.removeEventListener('beforeunload', beforeUnload)
+  }, [getSnapshot, getConfigurationSnapshot, serverExecutionSubmission])
 
   // Wait for the authoritative server workspace.
 
@@ -472,27 +431,28 @@ export function ServerResearchWorkbenchPage({
     createServerWorkbenchWorkspace(server)
 
   return (
-    <SharedResearchWorkbench
-      ownerId={ownerId}
-      project={server.baseline.project}
-      storage="server"
-      workspace={workspace}
-      preferencesState={preferencesState}
-      setLeavePromptOpen={setLeavePromptOpen}
-      draftRecovery={recovery}
-      liveConflict={liveConflict}
-      revisionRestoration={server}
-      serverRunConfigurations={serverRunConfigurations}
-      serverExecutionSubmission={serverExecutionSubmission}
-      onExit={onExit}
-    />
+ <SharedResearchWorkbench
+  ownerId={ownerId}
+  project={server.baseline.project}
+  storage="server"
+  workspace={workspace}
+  preferencesState={preferencesState}
+  setLeavePromptOpen={setLeavePromptOpen}
+  draftRecovery={recovery}
+  liveConflict={liveConflict}
+  revisionRestoration={server}
+  serverRunConfigurations={serverRunConfigurations}
+  serverExecutionSubmission={serverExecutionSubmission}
+  onExit={onExit}
+/>
+
+
   )
 }
 
 // ============================================================
 // 4. Shared Research Workbench
 // ============================================================
-
 function SharedResearchWorkbench({
   ownerId,
   project,
@@ -522,7 +482,6 @@ function SharedResearchWorkbench({
 
   const [settingsOpen, setSettingsOpen] =
     useState(false)
-
   const [historyOpen, setHistoryOpen] =
     useState(false)
 
@@ -535,7 +494,7 @@ function SharedResearchWorkbench({
     workspace.nodes.filter(isFile)
 
   const fileIds =
-    files.map(file => file.id)
+    files.map((file) => file.id)
 
   // ==========================================================
   // 5. Persistent workbench layout
@@ -583,110 +542,92 @@ function SharedResearchWorkbench({
 
   const activeGroup =
     groups.find(
-      group => group.id === editorGroups.activeGroupId,
+      (group) => group.id === editorGroups.activeGroupId,
     ) ?? groups[0]
 
   const split = groups.length === 2
 
   const currentFile = files.find(
-    file => file.id === activeGroup.activeFileId,
+    (file) => file.id === activeGroup.activeFileId,
   )
 
   // ==========================================================
-  // 6. Temporary interface and execution submission state
+  // 6. Temporary interface state
   // ==========================================================
 
   const [executionNotice, setExecutionNotice] =
     useState('')
 
-  const [fallbackExecutionSubmission] =
-    useState(
-      () => createExecutionSubmissionController(),
-    )
+  const [fallbackExecutionSubmission] = useState(
+    () => createExecutionSubmissionController(),
+  )
+  const submissionController = serverExecutionSubmission ?? fallbackExecutionSubmission
+  const submissionState = useSyncExternalStore(
+    submissionController.subscribe,
+    submissionController.getSnapshot,
+    submissionController.getSnapshot,
+  )
+  const { state: observation, retry: retryObservation } = useExecutionObservation(
+    submissionController, submissionState,
+  )
 
-  const submissionController =
-    serverExecutionSubmission
-    ?? fallbackExecutionSubmission
-
-  const submissionState =
-    useSyncExternalStore(
-      submissionController.subscribe,
-      submissionController.getSnapshot,
-      submissionController.getSnapshot,
-    )
-
-  const [localRunSettings, setLocalRunSettings] =
-    useState<ProjectExecutionSettings>(
-      () =>
-        storage === 'local'
-          ? normalizeRunSettings(
-              project.executionSettings,
-              workspace.nodes,
-            )
-          : {
-              activeConfigurationId: null,
-              configurations: [],
-            },
-    )
-
-  const runSettings: ProjectExecutionSettings =
-    storage === 'server'
-      ? (
-          serverRunConfigurations?.settings
-          ?? {
+ const [localRunSettings, setLocalRunSettings] =
+  useState<ProjectExecutionSettings>(
+    () =>
+      storage === 'local'
+        ? normalizeRunSettings(
+            project.executionSettings,
+            workspace.nodes,
+          )
+        : {
             activeConfigurationId: null,
             configurations: [],
-          }
-        )
-      : localRunSettings
+          },
+  )
 
-  const serverWorkspaceState =
-    revisionRestoration?.getSnapshot()
-
-  const committedNodes =
-    serverWorkspaceState?.baseline?.nodes ?? []
-
-  const toolbarExecutionAction: ExecutionAction =
-    runSettings.activeConfigurationId === null
-      ? {
-          kind: 'run-file',
-          fileId: currentFile?.id ?? null,
+const runSettings: ProjectExecutionSettings =
+  storage === 'server'
+    ? (
+        serverRunConfigurations?.settings
+        ?? {
+          activeConfigurationId: null,
+          configurations: [],
         }
-      : {
-          kind: 'run-project',
-        }
+      )
+    : localRunSettings
 
-  const toolbarExecutionTarget =
-    resolveServerExecutionTarget({
-      storage,
-      projectId: project.id,
-      action: toolbarExecutionAction,
-      workspace: serverWorkspaceState,
-      configurations:
-        serverRunConfigurations?.getSnapshot(),
-    })
+const serverWorkspaceState =
+  revisionRestoration?.getSnapshot()
 
-  const executionBlockedReason =
-    executionSubmissionBlockReason(
-      submissionState,
-    )
-    ?? (
-      toolbarExecutionTarget.ok
-        ? null
-        : toolbarExecutionTarget.reason
-    )
+const committedNodes =
+  serverWorkspaceState?.baseline?.nodes ?? []
 
-  const unavailableConfigurationIds =
-    new Set(
-      serverRunConfigurations?.catalog?.items
-        .filter(
-          item => !item.entryPoint.isAvailable,
-        )
-        .map(
-          item => item.configuration.id,
-        )
-      ?? [],
-    )
+const toolbarExecutionAction: ExecutionAction = runSettings.activeConfigurationId === null
+  ? { kind: 'run-file', fileId: currentFile?.id ?? null }
+  : { kind: 'run-project' }
+const toolbarExecutionTarget = resolveServerExecutionTarget({
+  storage,
+  projectId: project.id,
+  action: toolbarExecutionAction,
+  workspace: serverWorkspaceState,
+  configurations: serverRunConfigurations?.getSnapshot(),
+})
+const executionBlockedReason = executionSubmissionBlockReason(submissionState)
+  ?? (toolbarExecutionTarget.ok ? null : toolbarExecutionTarget.reason)
+
+const unavailableConfigurationIds =
+  new Set(
+    serverRunConfigurations?.catalog?.items
+      .filter(
+        (item) =>
+          !item.entryPoint.isAvailable,
+      )
+      .map(
+        (item) =>
+          item.configuration.id,
+      )
+    ?? [],
+  )
 
   const [runConfigDialog, setRunConfigDialog] =
     useState<{ fileId?: string } | null>(null)
@@ -779,13 +720,13 @@ function SharedResearchWorkbench({
 
   function activateGroup(groupId: GroupId) {
     if (
-      pendingFocus.current
-      && pendingFocus.current !== groupId
+      pendingFocus.current &&
+      pendingFocus.current !== groupId
     ) {
       pendingFocus.current = null
     }
 
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       activateEditorGroup(previous, groupId),
     )
   }
@@ -821,7 +762,7 @@ function SharedResearchWorkbench({
   ) {
     setNavigation(null)
 
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       openGroupFile(previous, groupId, id),
     )
   }
@@ -832,7 +773,7 @@ function SharedResearchWorkbench({
     column = 1,
     groupId = activeGroup.id,
   ) {
-    if (!files.some(file => file.id === id)) {
+    if (!files.some((file) => file.id === id)) {
       return
     }
 
@@ -848,7 +789,7 @@ function SharedResearchWorkbench({
 
   const handleNavigationHandled = useCallback(
     (completed: EditorNavigation) => {
-      setNavigation(previous =>
+      setNavigation((previous) =>
         previous === completed
           ? null
           : previous,
@@ -861,13 +802,13 @@ function SharedResearchWorkbench({
     groupId: GroupId,
     cursor: EditorCursor,
   ) {
-    setCursors(previous => {
+    setCursors((previous) => {
       const old = previous[groupId]
 
       if (
-        old?.fileId === cursor.fileId
-        && old.lineNumber === cursor.lineNumber
-        && old.column === cursor.column
+        old?.fileId === cursor.fileId &&
+        old.lineNumber === cursor.lineNumber &&
+        old.column === cursor.column
       ) {
         return previous
       }
@@ -896,7 +837,7 @@ function SharedResearchWorkbench({
     setNavigation(null)
     setTabMenu(null)
 
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       splitEditorGroup(
         previous,
         groupId,
@@ -910,7 +851,7 @@ function SharedResearchWorkbench({
 
   function closeGroup(groupId: GroupId) {
     const survivor = groups.find(
-      group => group.id !== groupId,
+      (group) => group.id !== groupId,
     )
 
     if (!survivor) return
@@ -919,7 +860,7 @@ function SharedResearchWorkbench({
     setTabMenu(null)
     setDrag(null)
 
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       mergeEditorGroup(previous, groupId),
     )
 
@@ -928,12 +869,13 @@ function SharedResearchWorkbench({
 
   function focusOtherGroup() {
     const other = groups.find(
-      group => group.id !== activeGroup.id,
+      (group) => group.id !== activeGroup.id,
     )
 
     if (!other) return
 
     activateGroup(other.id)
+
     requestGroupFocus(other.id)
   }
 
@@ -947,7 +889,7 @@ function SharedResearchWorkbench({
     targetFileId?: string,
     side: DropSide = 'after',
   ) {
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       moveGroupTab(
         previous,
         source.groupId,
@@ -963,6 +905,7 @@ function SharedResearchWorkbench({
 
     if (source.groupId !== targetGroupId) {
       setNavigation(null)
+
       requestGroupFocus(targetGroupId)
     }
   }
@@ -972,7 +915,7 @@ function SharedResearchWorkbench({
     fileId: string,
   ) {
     const other = groups.find(
-      group => group.id !== groupId,
+      (group) => group.id !== groupId,
     )
 
     if (!other) return
@@ -994,13 +937,13 @@ function SharedResearchWorkbench({
     groupId: GroupId,
     ids: string[],
   ) {
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       closeGroupTabs(previous, groupId, ids),
     )
 
-    setNavigation(previous =>
-      previous?.groupId === groupId
-      && ids.includes(previous.fileId)
+    setNavigation((previous) =>
+      previous?.groupId === groupId &&
+      ids.includes(previous.fileId)
         ? null
         : previous,
     )
@@ -1024,9 +967,9 @@ function SharedResearchWorkbench({
     )
 
     if (
-      mode === 'others'
-      && referenceId
-      && group.tabs.includes(referenceId)
+      mode === 'others' &&
+      referenceId &&
+      group.tabs.includes(referenceId)
     ) {
       openFile(referenceId, group.id)
     }
@@ -1036,7 +979,7 @@ function SharedResearchWorkbench({
     groupId: GroupId,
     fileId: string,
   ) {
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       pinGroupTab(previous, groupId, fileId),
     )
   }
@@ -1088,7 +1031,7 @@ function SharedResearchWorkbench({
     const ancestors =
       getAncestorFolderIds(workspace.nodes, id)
 
-    setExpanded(previous =>
+    setExpanded((previous) =>
       new Set([
         ...previous,
         ...ancestors,
@@ -1096,7 +1039,9 @@ function SharedResearchWorkbench({
     )
 
     setRootExpanded(true)
+
     showExplorer()
+
     setRevealRequest({ id })
   }
 
@@ -1112,7 +1057,7 @@ function SharedResearchWorkbench({
       if (!rows) return
 
       const row = Array.from(rows).find(
-        element =>
+        (element) =>
           element.dataset.nodeId === revealRequest.id,
       )
 
@@ -1142,7 +1087,7 @@ function SharedResearchWorkbench({
       tabMenu?.groupId ?? activeGroup.id
 
     const target = files.find(
-      file => file.id === tabMenu?.fileId,
+      (file) => file.id === tabMenu?.fileId,
     )
 
     const id = workspace.create(
@@ -1158,7 +1103,7 @@ function SharedResearchWorkbench({
           target.id,
         )
 
-      setExpanded(previous =>
+      setExpanded((previous) =>
         new Set([
           ...previous,
           ...ancestors,
@@ -1175,19 +1120,19 @@ function SharedResearchWorkbench({
     const removed =
       workspace.remove(id)
 
-    setEditorGroups(previous =>
+    setEditorGroups((previous) =>
       removeGroupFiles(previous, removed),
     )
 
-    setExpanded(previous =>
+    setExpanded((previous) =>
       new Set(
         [...previous].filter(
-          folderId => !removed.has(folderId),
+          (folderId) => !removed.has(folderId),
         ),
       ),
     )
 
-    setNavigation(previous =>
+    setNavigation((previous) =>
       previous && removed.has(previous.fileId)
         ? null
         : previous,
@@ -1205,7 +1150,7 @@ function SharedResearchWorkbench({
 
   const searchResults = query
     ? files
-        .map(file => ({
+        .map((file) => ({
           file,
 
           path: getNodePath(
@@ -1220,17 +1165,17 @@ function SharedResearchWorkbench({
               number: index + 1,
               column: text.toLowerCase().indexOf(query) + 1,
             }))
-            .filter(line => line.column > 0),
+            .filter((line) => line.column > 0),
         }))
         .filter(
-          result =>
-            result.path.toLowerCase().includes(query)
-            || result.lines.length > 0,
+          (result) =>
+            result.path.toLowerCase().includes(query) ||
+            result.lines.length > 0,
         )
     : []
 
   const quickOpenFiles = files
-    .map(file => ({
+    .map((file) => ({
       id: file.id,
       label: file.name,
       detail: getNodePath(workspace.nodes, file.id),
@@ -1244,10 +1189,10 @@ function SharedResearchWorkbench({
   // ==========================================================
 
   const availableCommands = [
-    ...workbenchCommands.map(command => {
+    ...workbenchCommands.map((command) => {
       if (
-        isConfigurableAction(command.id)
-        && preferences.shortcuts[command.id]
+        isConfigurableAction(command.id) &&
+        preferences.shortcuts[command.id]
       ) {
         return {
           ...command,
@@ -1266,7 +1211,7 @@ function SharedResearchWorkbench({
       label: 'Preferences: Open Settings',
       detail: 'Configure the Research Studio appearance',
     },
-  ].filter(command => {
+  ].filter((command) => {
     switch (command.id) {
       case 'close-tab':
       case 'go-to-line':
@@ -1306,31 +1251,24 @@ function SharedResearchWorkbench({
   // ==========================================================
 
   async function confirmExit(): Promise<boolean> {
-    if (
-      isAdmissionUnresolved(
-        submissionController.getSnapshot(),
-      )
-    ) {
-      showExecutionNotice(
-        'Resolve the pending or uncertain execution admission before leaving this workspace.',
-      )
-
+    if (isAdmissionUnresolved(submissionController.getSnapshot())) {
+      showExecutionNotice('Resolve the pending or uncertain execution admission before leaving this workspace.')
       return false
     }
 
     // Do not leave during live conflict reconciliation.
 
-    if (
-      historyOpen
-      || liveConflict?.isOpen()
-    ) {
-      return false
-    }
+ if (
+  historyOpen
+  || liveConflict?.isOpen()
+) {
+  return false
+}
 
     if (
-      hasResearchDialog()
-      || settingsOpen
-      || runConfigDialog
+      hasResearchDialog() ||
+      settingsOpen ||
+      runConfigDialog
     ) {
       return false
     }
@@ -1340,17 +1278,16 @@ function SharedResearchWorkbench({
     if (workspace.isSaving?.()) {
       return false
     }
-
     if (
-      serverRunConfigurations?.getSnapshot().status
-      === 'mutating'
-    ) {
-      return false
-    }
+  serverRunConfigurations?.getSnapshot().status
+  === 'mutating'
+) {
+  return false
+}
 
     const pendingChanges =
-      workspace.hasPendingChanges?.()
-      ?? workspace.dirty
+      workspace.hasPendingChanges?.() ??
+      workspace.dirty
 
     if (!pendingChanges) {
       return true
@@ -1395,15 +1332,15 @@ function SharedResearchWorkbench({
         })
 
       if (
-        decision === 'cancel'
-        || workspace.isSaving?.()
+        decision === 'cancel' ||
+        workspace.isSaving?.()
       ) {
         return false
       }
 
       if (decision === 'discard') {
         if (draftRecovery) {
-          // Best-effort completion of browser draft backup.
+          // Best-effort completion of the browser draft backup.
           await draftRecovery.flushCapture()
         }
 
@@ -1471,196 +1408,150 @@ function SharedResearchWorkbench({
   // 17. Run configuration persistence
   // ==========================================================
 
-  useEffect(() => {
-    if (
-      storage === 'server'
-      || project.executionSettings !== undefined
-      || initialRunSettingsSaved.current
-      || workspace.saveError
-    ) {
-      return
-    }
+  // ==========================================================
+// 17. Run configuration persistence and execution intents
+// ==========================================================
 
-    initialRunSettingsSaved.current = true
-
-    try {
-      const saved = saveProjectRunSettings(
-        localStorage,
-        ownerId,
-        project.id,
-        localRunSettings,
-        true,
-      )
-
-      setLocalRunSettings(saved)
-    } catch {
-      setExecutionNotice(
-        'Unable to initialize saved run configurations.',
-      )
-
-      setFocusMode(false)
-      setActiveBottomPanel('output')
-      setOutputVisible(true)
-    }
-  }, [
-    storage,
-    ownerId,
-    project.id,
-    project.executionSettings,
-    localRunSettings,
-    workspace.saveError,
-    setActiveBottomPanel,
-    setOutputVisible,
-  ])
-
-  function saveRunSettings(
-    next: ProjectExecutionSettings,
-  ): string | null {
-    // Server configurations must only be mutated
-    // through individual version-checked API operations.
-
-    if (storage === 'server') {
-      return (
-        'Server configurations must be saved through '
-        + 'the persisted configuration editor.'
-      )
-    }
-
-    try {
-      const saved = saveProjectRunSettings(
-        localStorage,
-        ownerId,
-        project.id,
-        next,
-      )
-
-      setLocalRunSettings(saved)
-
-      return null
-    } catch {
-      return 'Unable to save run configurations. Check browser storage.'
-    }
+useEffect(() => {
+  if (
+    storage === 'server'
+    || project.executionSettings !== undefined
+    || initialRunSettingsSaved.current
+    || workspace.saveError
+  ) {
+    return
   }
 
-  function showExecutionNotice(
-    message: string,
-  ): void {
-    setExecutionNotice(message)
+  initialRunSettingsSaved.current = true
+
+  try {
+    const saved = saveProjectRunSettings(
+      localStorage,
+      ownerId,
+      project.id,
+      localRunSettings,
+      true,
+    )
+
+    setLocalRunSettings(saved)
+  } catch {
+    setExecutionNotice(
+      'Unable to initialize saved run configurations.',
+    )
+
     setFocusMode(false)
     setActiveBottomPanel('output')
     setOutputVisible(true)
   }
+}, [
+  storage,
+  ownerId,
+  project.id,
+  project.executionSettings,
+  localRunSettings,
+  workspace.saveError,
+  setActiveBottomPanel,
+  setOutputVisible,
+])
 
-  function selectRunConfiguration(
-    id: string | null,
-  ): void {
-    if (storage === 'server') {
-      if (
-        !serverRunConfigurations
-        || !serverRunConfigurations.select(id)
-      ) {
-        showExecutionNotice(
-          'Unable to select this configuration. Refresh the server configuration catalog.',
-        )
-      }
+function saveRunSettings(
+  next: ProjectExecutionSettings,
+): string | null {
+  // Server configurations must only be mutated
+  // through the individual version-checked API operations.
 
-      return
-    }
-
-    const error = saveRunSettings({
-      ...localRunSettings,
-      activeConfigurationId: id,
-    })
-
-    if (error) {
-      showExecutionNotice(error)
-    }
-  }
-
-  // ==========================================================
-  // 18. Authenticated execution submission
-  // ==========================================================
-
-  function handleExecutionAction(
-    action: ExecutionAction,
-  ): void {
-    if (action.kind === 'stop') {
-      showExecutionNotice(
-        'Execution cancellation is not yet available in this workbench.',
-      )
-
-      return
-    }
-
-    // Always use the latest controller state.
-    // Do not rely on a previous React render.
-
-    const admissionBlock =
-      executionSubmissionBlockReason(
-        submissionController.getSnapshot(),
-      )
-
-    if (admissionBlock !== null) {
-      showExecutionNotice(admissionBlock)
-
-      return
-    }
-
-    // Resolve committed server snapshots immediately
-    // before creating a new execution intent.
-
-    const resolved =
-      resolveServerExecutionTarget({
-        storage,
-        projectId: project.id,
-        action,
-
-        workspace:
-          revisionRestoration?.getSnapshot(),
-
-        configurations:
-          serverRunConfigurations?.getSnapshot(),
-      })
-
-    if (!resolved.ok) {
-      showExecutionNotice(
-        'Execution not submitted: '
-        + resolved.reason,
-      )
-
-      return
-    }
-
-    // Open the Output panel and submit the committed target.
-    // Admission state is observed through useSyncExternalStore.
-
-    showExecutionNotice('')
-
-    void submissionController.start(
-      resolved.target,
+  if (storage === 'server') {
+    return (
+      'Server configurations must be saved through '
+      + 'the persisted configuration editor.'
     )
   }
 
-  function retryExecutionSubmission(): void {
+  try {
+    const saved = saveProjectRunSettings(
+      localStorage,
+      ownerId,
+      project.id,
+      next,
+    )
+
+    setLocalRunSettings(saved)
+
+    return null
+  } catch {
+    return 'Unable to save run configurations. Check browser storage.'
+  }
+}
+
+function showExecutionNotice(
+  message: string,
+): void {
+  setExecutionNotice(message)
+
+  setFocusMode(false)
+  setActiveBottomPanel('output')
+  setOutputVisible(true)
+}
+
+function selectRunConfiguration(
+  id: string | null,
+): void {
+  if (storage === 'server') {
     if (
-      storage !== 'server'
-      || submissionController.getSnapshot().phase
-        !== 'uncertain'
+      !serverRunConfigurations
+      || !serverRunConfigurations.select(id)
     ) {
-      return
+      showExecutionNotice(
+        'Unable to select this configuration. Refresh the server configuration catalog.',
+      )
     }
 
-    showExecutionNotice('')
-
-    // Retry the original immutable request.
-    // Do not resolve a different file or revision.
-    // Do not generate another idempotency key.
-
-    void submissionController.retry()
+    return
   }
 
+  const error = saveRunSettings({
+    ...localRunSettings,
+    activeConfigurationId: id,
+  })
+
+  if (error) {
+    showExecutionNotice(error)
+  }
+}
+
+function handleExecutionAction(action: ExecutionAction): void {
+  if (action.kind === 'stop') {
+    showExecutionNotice('Execution cancellation is not yet available in this workbench.')
+    return
+  }
+  const admissionBlock = executionSubmissionBlockReason(submissionController.getSnapshot())
+  if (admissionBlock !== null) {
+    showExecutionNotice(admissionBlock)
+    return
+  }
+  const resolved = resolveServerExecutionTarget({
+    storage,
+    projectId: project.id,
+    action,
+    workspace: revisionRestoration?.getSnapshot(),
+    configurations: serverRunConfigurations?.getSnapshot(),
+  })
+  if (!resolved.ok) {
+    showExecutionNotice('Execution not submitted: ' + resolved.reason)
+    return
+  }
+  showExecutionNotice('')
+  void submissionController.start(resolved.target)
+}
+
+function retryExecutionSubmission(): void {
+  if (storage !== 'server' || submissionController.getSnapshot().phase !== 'uncertain') return
+  showExecutionNotice('')
+  void submissionController.retry()
+}
+
   // ==========================================================
-  // 19. Workbench command execution
+  // 18. Workbench command execution
   // ==========================================================
 
   function executeAction(
@@ -1758,7 +1649,9 @@ function SharedResearchWorkbench({
         break
 
       case 'focus':
-        setFocusMode(previous => !previous)
+        setFocusMode(
+          (previous) => !previous,
+        )
         break
 
       case 'close-tab':
@@ -1856,7 +1749,7 @@ function SharedResearchWorkbench({
   }
 
   // ==========================================================
-  // 20. Command palette selection
+  // 19. Command palette selection
   // ==========================================================
 
   function pickPaletteItem(id: string) {
@@ -1874,7 +1767,7 @@ function SharedResearchWorkbench({
 
     const command =
       availableCommands.find(
-        item => item.id === id,
+        (item) => item.id === id,
       )
 
     if (command) {
@@ -1897,14 +1790,14 @@ function SharedResearchWorkbench({
   }
 
   // ==========================================================
-  // 21. Keyboard shortcuts
+  // 20. Keyboard shortcuts
   // ==========================================================
 
   useEffect(() => {
     function keyboardShortcuts(event: KeyboardEvent) {
       if (
-        event.isComposing
-        || event.getModifierState('AltGraph')
+        event.isComposing ||
+        event.getModifierState('AltGraph')
       ) {
         return
       }
@@ -1919,45 +1812,44 @@ function SharedResearchWorkbench({
         resolveWorkbenchShortcut(event)
 
       const blocked =
-        shouldBlockBrowserShortcut(event)
-        || (!action && Boolean(legacyAction))
+        shouldBlockBrowserShortcut(event) ||
+        (!action && Boolean(legacyAction))
 
       function consumeEvent() {
         event.preventDefault()
         event.stopImmediatePropagation()
       }
 
-      // Modal workspace inspectors take precedence
-      // over global workbench commands.
+     // Modal workspace inspectors take precedence
+// over global workbench commands.
 
-      if (
-        historyOpen
-        || liveConflict?.isOpen()
-      ) {
-        if (
-          event.key !== 'Escape'
-          && (action || blocked)
-        ) {
-          consumeEvent()
-        }
+if (
+  historyOpen
+  || liveConflict?.isOpen()
+) {
+  if (
+    event.key !== 'Escape'
+    && (action || blocked)
+  ) {
+    consumeEvent()
+  }
 
-        // Preserve native modal Escape handling.
+  // Preserve native modal Escape handling.
 
-        return
-      }
+  return
+}
 
       if (hasResearchDialog()) {
         if (action || blocked) {
           consumeEvent()
         }
-
         return
       }
 
       if (settingsOpen || runConfigDialog) {
         if (
-          event.target instanceof Element
-          && event.target.closest(
+          event.target instanceof Element &&
+          event.target.closest(
             '[data-rs-shortcut-recorder="true"]',
           )
         ) {
@@ -1974,14 +1866,13 @@ function SharedResearchWorkbench({
       if (tabMenu && event.key === 'Escape') {
         consumeEvent()
         setTabMenu(null)
-
         return
       }
 
       if (
-        paletteMode
-        || tabMenu
-        || goToLineOpen
+        paletteMode ||
+        tabMenu ||
+        goToLineOpen
       ) {
         if (action === 'save') {
           consumeEvent()
@@ -2003,7 +1894,6 @@ function SharedResearchWorkbench({
       if (event.key === 'Escape' && focusMode) {
         consumeEvent()
         setFocusMode(false)
-
         return
       }
 
@@ -2038,18 +1928,18 @@ function SharedResearchWorkbench({
   })
 
   // ==========================================================
-  // 22. Context menu target
+  // 21. Context menu target
   // ==========================================================
 
   const menuGroup = groups.find(
-    group => group.id === tabMenu?.groupId,
+    (group) => group.id === tabMenu?.groupId,
   )
 
   const menuFileId =
     tabMenu?.fileId ?? undefined
 
   // ==========================================================
-  // 23. Workbench interface
+  // 22. Workbench interface
   // ==========================================================
 
   return (
@@ -2071,6 +1961,7 @@ function SharedResearchWorkbench({
             title="Return to research projects"
           >
             <ArrowLeft size={16} />
+
             <span>Projects</span>
           </button>
 
@@ -2134,74 +2025,69 @@ function SharedResearchWorkbench({
             </button>
 
             {storage === 'server' && (
-              <button
-                type="button"
-                className="rs-tool-button"
-                disabled={
-                  (workspace.isSaving?.() ?? false)
-                  || settingsOpen
-                  || Boolean(runConfigDialog)
-                  || Boolean(paletteMode)
-                  || Boolean(tabMenu)
-                  || goToLineOpen
-                  || Boolean(liveConflict?.isOpen())
-                }
-                title="Inspect committed workspace revisions"
-                onClick={() => {
-                  if (hasResearchDialog()) {
-                    return
-                  }
+  <button
+    type="button"
+    className="rs-tool-button"
+    disabled={
+      (workspace.isSaving?.() ?? false)
+      || settingsOpen
+      || Boolean(runConfigDialog)
+      || Boolean(paletteMode)
+      || Boolean(tabMenu)
+      || goToLineOpen
+      || Boolean(liveConflict?.isOpen())
+    }
+    title="Inspect committed workspace revisions"
+    onClick={() => {
+      if (hasResearchDialog()) {
+        return
+      }
 
-                  setHistoryOpen(true)
-                }}
-              >
-                <History size={15} />
-                History
-              </button>
-            )}
+      setHistoryOpen(true)
+    }}
+  >
+    <History size={15} />
 
+    History
+  </button>
+)}
             <ExecutionControls
-              activePythonFileId={
-                isRunnablePythonFile(currentFile)
-                  ? currentFile.id
-                  : null
-              }
+  activePythonFileId={
+    isRunnablePythonFile(currentFile)
+      ? currentFile.id
+      : null
+  }
 
-              settings={runSettings}
+  settings={runSettings}
 
-              configurationSelectionDisabled={
-                storage === 'server'
-                && !serverRunConfigurations?.canMutate
-              }
+  configurationSelectionDisabled={
+    storage === 'server'
+    && !serverRunConfigurations?.canMutate
+  }
 
-              configurationEditorDisabled={
-                workspace.isSaving?.() ?? false
-              }
+  configurationEditorDisabled={
+    workspace.isSaving?.() ?? false
+  }
 
-              executionBlockedReason={
-                executionBlockedReason
-              }
+  executionBlockedReason={executionBlockedReason}
+  serverExecution={storage === 'server'}
 
-              serverExecution={
-                storage === 'server'
-              }
+  unavailableConfigurationIds={
+    unavailableConfigurationIds
+  }
 
-              unavailableConfigurationIds={
-                unavailableConfigurationIds
-              }
+  onSelectConfiguration={
+    selectRunConfiguration
+  }
 
-              onSelectConfiguration={
-                selectRunConfiguration
-              }
+  onEditConfigurations={() =>
+    setRunConfigDialog({})
+  }
 
-              onEditConfigurations={() =>
-                setRunConfigDialog({})
-              }
-
-              onAction={
-                handleExecutionAction
-              }
-            />
+  onAction={
+    handleExecutionAction
+  }
+/>
 
             <span className="rs-toolbar-separator" />
 
@@ -2215,8 +2101,8 @@ function SharedResearchWorkbench({
               title="Split editor right"
               aria-label="Split editor right"
               aria-pressed={
-                split
-                && editorGroups.direction === 'right'
+                split &&
+                editorGroups.direction === 'right'
               }
               onClick={() => splitGroup('right')}
             >
@@ -2233,8 +2119,8 @@ function SharedResearchWorkbench({
               title="Split editor down"
               aria-label="Split editor down"
               aria-pressed={
-                split
-                && editorGroups.direction === 'down'
+                split &&
+                editorGroups.direction === 'down'
               }
               onClick={() => splitGroup('down')}
             >
@@ -2389,15 +2275,15 @@ function SharedResearchWorkbench({
                   setExpanded={setExpanded}
                   rootExpanded={rootExpanded}
                   setRootExpanded={setRootExpanded}
-                  onOpen={id => openFile(id)}
+                  onOpen={(id) => openFile(id)}
                   onDelete={deleteNode}
-                  onCreateRunConfiguration={id =>
+                  onCreateRunConfiguration={(id) =>
                     setRunConfigDialog({ fileId: id })
                   }
                   onEditRunConfigurations={() =>
                     setRunConfigDialog({})
                   }
-                  onRunFile={id =>
+                  onRunFile={(id) =>
                     handleExecutionAction({
                       kind: 'run-file',
                       fileId: id,
@@ -2407,7 +2293,7 @@ function SharedResearchWorkbench({
               ) : activity === 'libraries' ? (
                 <LibraryManager
                   nodes={workspace.nodes}
-                  onOpenFile={id => openFile(id)}
+                  onOpenFile={(id) => openFile(id)}
                 />
               ) : (
                 <>
@@ -2423,7 +2309,7 @@ function SharedResearchWorkbench({
                         ref={searchInputRef}
                         type="text"
                         value={searchQuery}
-                        onChange={event =>
+                        onChange={(event) =>
                           setSearchQuery(event.currentTarget.value)
                         }
                         placeholder="Search in files"
@@ -2461,7 +2347,7 @@ function SharedResearchWorkbench({
                         : 'Search filenames and source code.'}
                     </p>
 
-                    {searchResults.map(result => (
+                    {searchResults.map((result) => (
                       <div
                         key={result.file.id}
                         className="rs-search-result"
@@ -2483,7 +2369,7 @@ function SharedResearchWorkbench({
                           </span>
                         </button>
 
-                        {result.lines.map(line => (
+                        {result.lines.map((line) => (
                           <button
                             type="button"
                             className="rs-search-line"
@@ -2543,8 +2429,8 @@ function SharedResearchWorkbench({
                       key="divider"
                       direction={editorGroups.direction}
                       ratio={editorGroups.ratio}
-                      onResize={ratio =>
-                        setEditorGroups(previous => ({
+                      onResize={(ratio) =>
+                        setEditorGroups((previous) => ({
                           ...previous,
                           ratio,
                         }))
@@ -2570,7 +2456,7 @@ function SharedResearchWorkbench({
                     projectName={project.name}
                     nodes={workspace.nodes}
                     dirtyIds={workspace.dirtyIds}
-                    onRunFile={id =>
+                    onRunFile={(id) =>
                       handleExecutionAction({
                         kind: 'run-file',
                         fileId: id,
@@ -2585,21 +2471,21 @@ function SharedResearchWorkbench({
                     onActivate={() =>
                       activateGroup(group.id)
                     }
-                    onOpen={id =>
+                    onOpen={(id) =>
                       openFile(id, group.id)
                     }
-                    onClose={id =>
+                    onClose={(id) =>
                       closeTabs(group.id, [id])
                     }
                     onCloseGroup={() =>
                       closeGroup(group.id)
                     }
-                    onMenu={menu => {
+                    onMenu={(menu) => {
                       setPaletteMode(null)
                       setGoToLineOpen(false)
                       setTabMenu(menu)
                     }}
-                    onDragStart={source => {
+                    onDragStart={(source) => {
                       setTabMenu(null)
                       setDrag(source)
                     }}
@@ -2615,13 +2501,13 @@ function SharedResearchWorkbench({
                       )
                     }
                     onChange={workspace.updateFile}
-                    onCursorChange={cursor =>
+                    onCursorChange={(cursor) =>
                       updateCursor(group.id, cursor)
                     }
                     onNavigationHandled={
                       handleNavigationHandled
                     }
-                    onRegisterFocus={focus =>
+                    onRegisterFocus={(focus) =>
                       registerFocus(group.id, focus)
                     }
                     onShowExplorer={showExplorer}
@@ -2658,36 +2544,22 @@ function SharedResearchWorkbench({
                 projectName={project.name}
                 saveError={workspace.saveError}
                 executionNotice={executionNotice}
-
-                submissionNotice={
-                  describeExecutionSubmission(
-                    submissionState,
-                  )
-                }
-
-                serverExecution={
-                  storage === 'server'
-                }
-
-                onRetrySubmission={
-                  storage === 'server'
-                  && submissionState.phase === 'uncertain'
-                    ? retryExecutionSubmission
-                    : undefined
-                }
-
+                submissionNotice={describeExecutionSubmission(submissionState)}
+                observationNotice={describeExecutionObservation(observation)}
+                onRetryObservation={observation.phase === 'paused' ? retryObservation : undefined}
+                serverExecution={storage === 'server'}
+                onRetrySubmission={storage === 'server' && submissionState.phase === 'uncertain'
+                  ? retryExecutionSubmission
+                  : undefined}
                 onSelect={setActiveBottomPanel}
-
-                onClose={() =>
-                  setOutputVisible(false)
-                }
+                onClose={() => setOutputVisible(false)}
               />
             </AnimatedPanel>
           </section>
         </main>
 
         {/* ==================================================
-            24. Workbench status bar
+            23. Workbench status bar
             ================================================== */}
 
         <footer className="rs-statusbar">
@@ -2719,12 +2591,12 @@ function SharedResearchWorkbench({
                 className="rs-tool-button"
                 title="Reconcile your working copy with the latest server revision"
                 disabled={
-                  liveConflict.state.phase !== 'idle'
-                  || settingsOpen
-                  || runConfigDialog !== null
-                  || paletteMode !== null
-                  || tabMenu !== null
-                  || goToLineOpen
+                  liveConflict.state.phase !== 'idle' ||
+                  settingsOpen ||
+                  runConfigDialog !== null ||
+                  paletteMode !== null ||
+                  tabMenu !== null ||
+                  goToLineOpen
                 }
                 onClick={() => {
                   void liveConflict.begin()
@@ -2757,7 +2629,7 @@ function SharedResearchWorkbench({
               <span className="rs-group-number">
                 Group {
                   groups.findIndex(
-                    group => group.id === activeGroup.id,
+                    (group) => group.id === activeGroup.id,
                   ) + 1
                 }
               </span>
@@ -2779,8 +2651,8 @@ function SharedResearchWorkbench({
             {/* Persistence mode */}
 
             {(
-              storage === 'server'
-              || !preferences.files.enabled
+              storage === 'server' ||
+              !preferences.files.enabled
             ) && (
               <span
                 className="rs-focus-status"
@@ -2796,34 +2668,35 @@ function SharedResearchWorkbench({
               </span>
             )}
 
+            {/* Server run configuration status */}
+
             {/* Persistent server run configuration status */}
 
-            {storage === 'server' && (
-              <span
-                className={
-                  serverRunConfigurations?.error
-                    ? 'rs-save-error'
-                    : 'rs-focus-status'
-                }
-                role="status"
-                title={
-                  serverRunConfigurations?.error?.message
-                  ?? 'Run configuration definitions are stored in PostgreSQL'
-                }
-              >
-                {!serverRunConfigurations
-                  ? 'Run configs: unavailable'
-                  : serverRunConfigurations.busy
-                    ? 'Run configs: synchronizing...'
-                    : serverRunConfigurations.requiresRefresh
-                      || !serverRunConfigurations.matchesWorkspace
-                      ? 'Run configs: refresh required'
-                      : serverRunConfigurations.status === 'ready'
-                        ? `Run configs: ${serverRunConfigurations.settings.configurations.length} persisted`
-                        : 'Run configs: loading...'}
-              </span>
-            )}
-
+{storage === 'server' && (
+  <span
+    className={
+      serverRunConfigurations?.error
+        ? 'rs-save-error'
+        : 'rs-focus-status'
+    }
+    role="status"
+    title={
+      serverRunConfigurations?.error?.message
+      ?? 'Run configuration definitions are stored in PostgreSQL'
+    }
+  >
+    {!serverRunConfigurations
+      ? 'Run configs: unavailable'
+      : serverRunConfigurations.busy
+        ? 'Run configs: synchronizing...'
+        : serverRunConfigurations.requiresRefresh
+          || !serverRunConfigurations.matchesWorkspace
+          ? 'Run configs: refresh required'
+          : serverRunConfigurations.status === 'ready'
+            ? `Run configs: ${serverRunConfigurations.settings.configurations.length} persisted`
+            : 'Run configs: loading...'}
+  </span>
+)}
             {/* Browser recovery draft status */}
 
             {storage === 'server' && draftRecovery && (
@@ -2836,8 +2709,8 @@ function SharedResearchWorkbench({
                   }
                   role="status"
                   title={
-                    draftRecovery.captureState.error
-                    ?? 'Unsaved source is captured in browser recovery storage'
+                    draftRecovery.captureState.error ??
+                    'Unsaved source is captured in browser recovery storage'
                   }
                 >
                   {draftRecovery.captureState.status === 'writing'
@@ -2854,8 +2727,8 @@ function SharedResearchWorkbench({
                     type="button"
                     className="rs-tool-button"
                     title={
-                      draftRecovery.captureState.error
-                      ?? 'Retry browser draft backup'
+                      draftRecovery.captureState.error ??
+                      'Retry browser draft backup'
                     }
                     onClick={draftRecovery.retryCapture}
                   >
@@ -2873,30 +2746,28 @@ function SharedResearchWorkbench({
                 : `Tab Size: ${preferences.editor.tabSize}`}
             </span>
 
-            {/* Authoritative submission status */}
-
             <span
               className="rs-runtime-status"
-              title={
-                storage === 'server'
-                  ? 'Server SCRIPT admission; live runtime observation will be added separately.'
-                  : 'Execution requires a server-backed project.'
-              }
+              title={storage === 'server'
+                ? 'Authoritative server execution status; interrupted observation shows the last known state.'
+                : 'Execution requires a server-backed project.'}
             >
-              <CircleDashed
-                size={12}
-                aria-hidden="true"
-              />
-
+              <CircleDashed size={12} aria-hidden="true" />
               {storage !== 'server'
                 ? 'Server project required'
                 : submissionState.phase === 'submitting'
                   ? 'Submitting execution'
                   : submissionState.phase === 'uncertain'
                     ? 'Admission uncertain'
-                    : submissionState.phase === 'admitted'
-                      ? 'Execution admitted'
-                      : submissionState.phase === 'rejected'
+                    : observation.phase === 'paused' || observation.phase === 'retrying'
+                      ? `${observation.status?.state ?? 'Admitted'} · observation interrupted`
+                      : observation.status
+                        ? observation.status.state + (observation.phase === 'settled' ? '' : ' · observing')
+                        : submissionState.phase === 'settled'
+                          ? submissionState.status.state
+                          : submissionState.phase === 'admitted'
+                            ? 'Execution admitted'
+                            : submissionState.phase === 'rejected'
                         ? 'Admission rejected'
                         : 'SCRIPT admission'}
             </span>
@@ -2914,25 +2785,22 @@ function SharedResearchWorkbench({
         </footer>
 
         {/* ==================================================
-            25. Group-specific editor context menu
+            24. Group-specific editor context menu
             ================================================== */}
 
-        {tabMenu
-          && menuGroup
-          && !paletteMode
-          && !goToLineOpen && (
+        {tabMenu &&
+          menuGroup &&
+          !paletteMode &&
+          !goToLineOpen && (
             <EditorTabMenu
               key={`${tabMenu.groupId}:${tabMenu.x}:${tabMenu.y}:${tabMenu.fileId}`}
-
               position={tabMenu}
-
               isPinned={
                 Boolean(
-                  menuFileId
-                  && menuGroup.meta.pinnedIds.includes(menuFileId),
+                  menuFileId &&
+                  menuGroup.meta.pinnedIds.includes(menuFileId),
                 )
               }
-
               canReopen={
                 Boolean(
                   getReopenCandidate(
@@ -2942,7 +2810,6 @@ function SharedResearchWorkbench({
                   ),
                 )
               }
-
               canCloseOthers={
                 getClosableTabs(
                   menuGroup.tabs,
@@ -2951,7 +2818,6 @@ function SharedResearchWorkbench({
                   menuFileId,
                 ).length > 0
               }
-
               canCloseRight={
                 getClosableTabs(
                   menuGroup.tabs,
@@ -2960,7 +2826,6 @@ function SharedResearchWorkbench({
                   menuFileId,
                 ).length > 0
               }
-
               canCloseAll={
                 getClosableTabs(
                   menuGroup.tabs,
@@ -2968,11 +2833,8 @@ function SharedResearchWorkbench({
                   'all',
                 ).length > 0
               }
-
               hasSplit={split}
-
               onCreate={createFileFromMenu}
-
               onTogglePin={() => {
                 if (menuFileId) {
                   togglePin(
@@ -2981,7 +2843,6 @@ function SharedResearchWorkbench({
                   )
                 }
               }}
-
               onReveal={() => {
                 if (menuFileId) {
                   revealFile(
@@ -2990,11 +2851,9 @@ function SharedResearchWorkbench({
                   )
                 }
               }}
-
               onReopen={() =>
                 reopenClosedTab(menuGroup)
               }
-
               onClose={() => {
                 if (menuFileId) {
                   closeTabs(
@@ -3003,7 +2862,6 @@ function SharedResearchWorkbench({
                   )
                 }
               }}
-
               onCloseOthers={() =>
                 bulkClose(
                   menuGroup,
@@ -3011,7 +2869,6 @@ function SharedResearchWorkbench({
                   menuFileId,
                 )
               }
-
               onCloseRight={() =>
                 bulkClose(
                   menuGroup,
@@ -3019,14 +2876,13 @@ function SharedResearchWorkbench({
                   menuFileId,
                 )
               }
-
               onCloseAll={() =>
                 bulkClose(
                   menuGroup,
                   'all',
+                  menuFileId,
                 )
               }
-
               onSplitRight={() =>
                 splitGroup(
                   'right',
@@ -3034,7 +2890,6 @@ function SharedResearchWorkbench({
                   menuFileId,
                 )
               }
-
               onSplitDown={() =>
                 splitGroup(
                   'down',
@@ -3042,7 +2897,6 @@ function SharedResearchWorkbench({
                   menuFileId,
                 )
               }
-
               onMoveOtherGroup={() => {
                 if (menuFileId) {
                   moveToOtherGroup(
@@ -3051,15 +2905,12 @@ function SharedResearchWorkbench({
                   )
                 }
               }}
-
               onCloseGroup={() =>
                 closeGroup(menuGroup.id)
               }
-
               onSave={() => {
                 void workspace.save()
               }}
-
               onDismiss={() =>
                 setTabMenu(null)
               }
@@ -3067,7 +2918,7 @@ function SharedResearchWorkbench({
           )}
 
         {/* ==================================================
-            26. Command palette and quick file opening
+            25. Command palette and quick file opening
             ================================================== */}
 
         {paletteMode && (
@@ -3105,49 +2956,51 @@ function SharedResearchWorkbench({
 
         {/* Run configurations dialog */}
 
-        {runConfigDialog && (
-          storage === 'server'
-            ? (
-                serverRunConfigurations && (
-                  <ServerRunConfigurationsDialog
-                    key={project.id}
+        {/* Run configurations dialog */}
 
-                    configurations={
-                      serverRunConfigurations
-                    }
+{runConfigDialog && (
+  storage === 'server'
+    ? (
+        serverRunConfigurations && (
+          <ServerRunConfigurationsDialog
+            key={project.id}
 
-                    committedNodes={
-                      committedNodes
-                    }
+            configurations={
+              serverRunConfigurations
+            }
 
-                    initialFileId={
-                      runConfigDialog.fileId
-                    }
+            committedNodes={
+              committedNodes
+            }
 
-                    onDismiss={() =>
-                      setRunConfigDialog(null)
-                    }
-                  />
-                )
-              )
-            : (
-                <RunConfigurationsDialog
-                  settings={localRunSettings}
+            initialFileId={
+              runConfigDialog.fileId
+            }
 
-                  nodes={workspace.nodes}
+            onDismiss={() =>
+              setRunConfigDialog(null)
+            }
+          />
+        )
+      )
+    : (
+        <RunConfigurationsDialog
+          settings={localRunSettings}
 
-                  initialFileId={
-                    runConfigDialog.fileId
-                  }
+          nodes={workspace.nodes}
 
-                  onSave={saveRunSettings}
+          initialFileId={
+            runConfigDialog.fileId
+          }
 
-                  onDismiss={() =>
-                    setRunConfigDialog(null)
-                  }
-                />
-              )
-        )}
+          onSave={saveRunSettings}
+
+          onDismiss={() =>
+            setRunConfigDialog(null)
+          }
+        />
+      )
+)}
 
         {/* Research settings dialog */}
 
@@ -3168,14 +3021,14 @@ function SharedResearchWorkbench({
         )}
 
         {/* ==================================================
-            27. Live workspace reconciliation dialog
+            26. Live workspace reconciliation dialog
 
             Keep the existing workbench mounted while
             conflict resolution is in progress.
             ================================================== */}
 
-        {liveConflict
-          && liveConflict.state.phase !== 'idle' && (
+                {liveConflict &&
+          liveConflict.state.phase !== 'idle' && (
             <LiveResearchReconciliationDialog
               reconciliation={liveConflict}
             />
@@ -3183,44 +3036,43 @@ function SharedResearchWorkbench({
 
         {/* Workspace revision history dialog */}
 
-        {storage === 'server' && historyOpen && (
-          <ResearchRevisionHistoryDialog
-            key={project.id}
+{storage === 'server' && historyOpen && (
+  <ResearchRevisionHistoryDialog
+    key={project.id}
 
-            projectId={project.id}
+    projectId={project.id}
 
-            projectName={project.name}
+    projectName={project.name}
 
-            restoration={revisionRestoration}
+    restoration={revisionRestoration}
 
-            restorationBusy={
-              workspace.isSaving?.() ?? false
-            }
+    restorationBusy={
+      workspace.isSaving?.() ?? false
+    }
 
-            runSettings={runSettings}
+    runSettings={runSettings}
+    runConfigurationsVerified={
+  serverRunConfigurations?.status === 'ready'
+  && !serverRunConfigurations.requiresRefresh
+  && serverRunConfigurations.matchesWorkspace
+}
 
-            runConfigurationsVerified={
-              serverRunConfigurations?.status === 'ready'
-              && !serverRunConfigurations.requiresRefresh
-              && serverRunConfigurations.matchesWorkspace
-            }
+    onCancel={() => {
+      // Never close the history interface while
+      // a restoration mutation is in progress.
 
-            onCancel={() => {
-              // Never close the history interface while
-              // a restoration mutation is in progress.
+      if (
+        workspace.isSaving?.()
+        || revisionRestoration
+          ?.getSnapshot().status === 'saving'
+      ) {
+        return
+      }
 
-              if (
-                workspace.isSaving?.()
-                || revisionRestoration
-                  ?.getSnapshot().status === 'saving'
-              ) {
-                return
-              }
-
-              setHistoryOpen(false)
-            }}
-          />
-        )}
+      setHistoryOpen(false)
+    }}
+  />
+)}
       </div>
     </ResearchThemeContext.Provider>
   )

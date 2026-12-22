@@ -31,44 +31,41 @@ type Props = {
 
   submissionNotice?: string
 
+  observationNotice?: string
+
   serverExecution?: boolean
 
   onRetrySubmission?: () => void
 
-  onSelect:
-    (panel: BottomPanel) => void
+  onRetryObservation?: () => void
+
+  onSelect: (panel: BottomPanel) => void
 
   onClose: () => void
 }
 
 const labels: Record<BottomPanel, string> = {
   output: 'Output',
-
   problems: 'Problems',
-
   results: 'Results',
-
   runs: 'Runs',
 }
 
 const emptyStates = {
   problems: {
     title: 'No execution diagnostics',
-
     detail:
       'Python errors and warnings will appear here after execution.',
   },
 
   results: {
     title: 'No research results',
-
     detail:
       'Structured numerical results and artifacts will appear here.',
   },
 
   runs: {
     title: 'No execution history',
-
     detail:
       'Previous executions will appear here when available.',
   },
@@ -76,23 +73,16 @@ const emptyStates = {
 
 export function ExecutionBottomPanel({
   activePanel,
-
   height,
-
   projectName,
-
   saveError,
-
   executionNotice,
-
   submissionNotice = '',
-
+  observationNotice = '',
   serverExecution = false,
-
   onRetrySubmission,
-
+  onRetryObservation,
   onSelect,
-
   onClose,
 }: Props) {
   const id = useId()
@@ -105,7 +95,6 @@ export function ExecutionBottomPanel({
 
   function handleTabKey(
     event: KeyboardEvent<HTMLButtonElement>,
-
     panel: BottomPanel,
   ) {
     if (
@@ -119,7 +108,6 @@ export function ExecutionBottomPanel({
 
     const next = nextBottomPanel(
       panel,
-
       event.key,
     )
 
@@ -148,7 +136,7 @@ export function ExecutionBottomPanel({
           role="tablist"
           aria-label="Execution views"
         >
-          {BOTTOM_PANELS.map((panel) => (
+          {BOTTOM_PANELS.map(panel => (
             <button
               key={panel}
               type="button"
@@ -157,22 +145,13 @@ export function ExecutionBottomPanel({
               aria-selected={
                 activePanel === panel
               }
-              aria-controls={
-                panelId(panel)
-              }
+              aria-controls={panelId(panel)}
               tabIndex={
-                activePanel === panel
-                  ? 0
-                  : -1
+                activePanel === panel ? 0 : -1
               }
-              onClick={() =>
-                onSelect(panel)
-              }
-              onKeyDown={(event) =>
-                handleTabKey(
-                  event,
-                  panel,
-                )
+              onClick={() => onSelect(panel)}
+              onKeyDown={event =>
+                handleTabKey(event, panel)
               }
             >
               {labels[panel]}
@@ -191,15 +170,13 @@ export function ExecutionBottomPanel({
         </button>
       </div>
 
-      {BOTTOM_PANELS.map((panel) => (
+      {BOTTOM_PANELS.map(panel => (
         <div
           key={panel}
           id={panelId(panel)}
           role="tabpanel"
           aria-labelledby={tabId(panel)}
-          hidden={
-            activePanel !== panel
-          }
+          hidden={activePanel !== panel}
           tabIndex={0}
           className="rs-output-content"
         >
@@ -215,7 +192,7 @@ export function ExecutionBottomPanel({
 
               <div className="rs-output-muted">
                 {serverExecution
-                  ? 'Committed SCRIPT submission available through the server API.'
+                  ? 'Server SCRIPT submission and lifecycle observation available.'
                   : 'Execution requires a server-backed project.'}
               </div>
 
@@ -238,15 +215,33 @@ export function ExecutionBottomPanel({
                 </div>
               )}
 
+              {observationNotice && (
+                <div
+                  className="rs-execution-notice"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {observationNotice}
+                </div>
+              )}
+
               {onRetrySubmission && (
                 <button
                   type="button"
                   className="rp-secondary"
-                  onClick={
-                    onRetrySubmission
-                  }
+                  onClick={onRetrySubmission}
                 >
                   Retry original submission
+                </button>
+              )}
+
+              {onRetryObservation && (
+                <button
+                  type="button"
+                  className="rp-secondary"
+                  onClick={onRetryObservation}
+                >
+                  Retry execution observation
                 </button>
               )}
 
@@ -268,7 +263,7 @@ export function ExecutionBottomPanel({
 
               <span>
                 {serverExecution
-                  ? 'Execution evidence observation is not yet enabled.'
+                  ? 'Detailed evidence presentation will be added separately.'
                   : 'Server-backed execution is required.'}
               </span>
             </div>

@@ -5,12 +5,17 @@ import {
   ResearchExecutionApiError,
 } from '../api/researchExecutionApi'
 
+import {
+  isTerminalExecutionState,
+} from '../api/researchExecutionContracts'
+
 import type {
   ResearchExecutionApiClient,
 } from '../api/researchExecutionApi'
 
 import type {
   ExecutionReceipt,
+  ExecutionStatus,
 } from '../api/researchExecutionContracts'
 
 import type {
@@ -51,6 +56,13 @@ export type ExecutionSubmissionState =
       readonly attempt: number
       readonly receipt: ExecutionReceipt
     }
+  | {
+      readonly phase: 'settled'
+      readonly intent: ExecutionSubmissionIntent
+      readonly attempt: number
+      readonly receipt: ExecutionReceipt
+      readonly status: ExecutionStatus
+    }
 
 export type ExecutionSubmissionApi = Pick<
   ResearchExecutionApiClient,
@@ -72,86 +84,54 @@ export interface ExecutionSubmissionController {
   ): Promise<boolean>
 
   retry(): Promise<boolean>
+
+  settle(status: ExecutionStatus): boolean
 }
 
 // ============================================================
 // 2. Definitive admission rejection
 // ============================================================
 
-// These status/code combinations identify explicit
-// admission rejections in the existing API.
-//
-// Generic HTTP errors, network failures and malformed
-// successful responses do not establish non-admission.
-//
-// After an uncertain attempt, even a subsequent
-// rejection cannot necessarily disprove the first
-// admission. Keep the original intent in that case.
-
 const DEFINITIVE_REJECTIONS:
   Readonly<Record<string, number>> = {
     INVALID_CLIENT_ARGUMENT: 0,
-
     INVALID_REQUEST: 400,
-
     CONTRACT_VERSION_UNSUPPORTED: 400,
-
     AUTHENTICATION_REQUIRED: 401,
-
     ACCESS_DENIED: 403,
-
     RESOURCE_NOT_FOUND: 404,
-
     REVISION_CONFLICT: 409,
-
     REQUEST_TOO_LARGE: 413,
-
     MODE_UNAVAILABLE: 422,
-
     CAPABILITY_UNAVAILABLE: 422,
-
     RESOURCE_PROFILE_UNAVAILABLE: 422,
-
     ENVIRONMENT_UNAVAILABLE: 422,
-
     SOURCE_INVALID: 422,
-
     ENTRY_POINT_INVALID: 422,
-
     QUOTA_EXCEEDED: 429,
-
     CAPACITY_UNAVAILABLE: 503,
   }
 
 function isDefinitiveRejection(
   error: unknown,
 ): boolean {
-  if (
-    !(error instanceof ResearchExecutionApiError)
-  ) {
-    return false
-  }
-
   return (
-    DEFINITIVE_REJECTIONS[error.code]
-    === error.status
+    error instanceof ResearchExecutionApiError
+    && DEFINITIVE_REJECTIONS[error.code]
+      === error.status
   )
 }
 
 function describeError(
   error: unknown,
 ): string {
-  if (
-    error instanceof ResearchExecutionApiError
-  ) {
-    return `${error.code}: ${error.message}`
-  }
-
-  return 'The execution server response could not be confirmed.'
+  return error instanceof ResearchExecutionApiError
+    ? `${error.code}: ${error.message}`
+    : 'The execution server response could not be confirmed.'
 }
 
 // ============================================================
-// 3. Freeze the original execution intent
+// 3. Immutable submission intent
 // ============================================================
 
 function createIntent(
@@ -161,19 +141,14 @@ function createIntent(
   const copy = structuredClone(target)
 
   if (copy.submission.parameters) {
-    Object.freeze(
-      copy.submission.parameters,
-    )
+    Object.freeze(copy.submission.parameters)
   }
 
   if (copy.submission.datasets) {
-    Object.freeze(
-      copy.submission.datasets,
-    )
+    Object.freeze(copy.submission.datasets)
   }
 
   Object.freeze(copy.submission)
-
   Object.freeze(copy)
 
   return Object.freeze({
@@ -206,7 +181,7 @@ export function executionSubmissionBlockReason(
       return 'Resolve the uncertain admission using Retry original submission.'
 
     case 'admitted':
-      return 'An execution has already been admitted in this workbench.'
+      return 'An admitted execution is awaiting confirmed terminal settlement.'
 
     default:
       return null
@@ -221,47 +196,44 @@ export function describeExecutionSubmission(
       return ''
 
     case 'submitting':
-      return (
-        `Submitting ${state.intent.target.entryPointPath}`
+      return `Submitting ${state.intent.target.entryPointPath}`
         + ` from revision ${state.intent.target.revisionNumber}`
         + ` (attempt ${state.attempt})...`
-      )
 
     case 'uncertain':
-      return (
-        'Admission could not be confirmed. '
+      return 'Admission could not be confirmed. '
         + 'The original execution may already exist. '
         + 'Retry the original submission rather than creating a new run. '
         + state.message
-      )
 
     case 'rejected':
-      return (
-        'Execution not admitted: '
+      return 'Execution not admitted: '
         + state.message
-      )
 
     case 'admitted':
-      return (
-        `Execution admitted: ${state.receipt.executionId}. `
+      return `Execution admitted: ${state.receipt.executionId}. `
         + `File: ${state.intent.target.entryPointPath}. `
         + `Revision: ${state.intent.target.revisionNumber}. `
         + `Admission receipt: ${state.receipt.state}. `
-        + 'Live execution status is not yet observed.'
-      )
+        + 'Live execution status is reported separately.'
+
+    case 'settled':
+      return `Execution settled: ${state.receipt.executionId}. `
+        + `File: ${state.intent.target.entryPointPath}. `
+        + `Revision: ${state.intent.target.revisionNumber}. `
+        + `Final state: ${state.status.state}.`
   }
 }
 
 // ============================================================
-// 5. Framework-independent submission controller
+// 5. Submission controller
 // ============================================================
 
 export function createExecutionSubmissionController(
   dependencies: ExecutionSubmissionDependencies = {},
 ): ExecutionSubmissionController {
   const api =
-    dependencies.api
-    ?? researchExecutionApi
+    dependencies.api ?? researchExecutionApi
 
   const createKey =
     dependencies.createKey
@@ -271,13 +243,9 @@ export function createExecutionSubmissionController(
     phase: 'idle',
   }
 
-  const listeners =
-    new Set<() => void>()
+  const listeners = new Set<() => void>()
 
-  function getSnapshot():
-    ExecutionSubmissionState {
-    return state
-  }
+  const getSnapshot = () => state
 
   function subscribe(
     listener: () => void,
@@ -299,14 +267,6 @@ export function createExecutionSubmissionController(
     }
   }
 
-  // ----------------------------------------------------------
-  // Execute one admission attempt.
-  //
-  // Publish the submitting state synchronously before
-  // starting network communication. This protects
-  // against rapid clicks and overlapping commands.
-  // ----------------------------------------------------------
-
   async function attemptAdmission(
     intent: ExecutionSubmissionIntent,
     attempt: number,
@@ -322,15 +282,11 @@ export function createExecutionSubmissionController(
 
     try {
       receipt = await api.submitExecution(
-        structuredClone(
-          intent.target.submission,
-        ),
-
+        structuredClone(intent.target.submission),
         intent.idempotencyKey,
       )
     } catch (error) {
-      const message =
-        describeError(error)
+      const message = describeError(error)
 
       if (
         !recoveringUncertainty
@@ -354,21 +310,16 @@ export function createExecutionSubmissionController(
 
     publish({
       phase: 'admitted',
-
       intent,
-
       attempt,
-
-      receipt: Object.freeze({
-        ...receipt,
-      }),
+      receipt: Object.freeze({ ...receipt }),
     })
 
     return true
   }
 
   // ----------------------------------------------------------
-  // Begin a new logical Run action.
+  // Begin a new logical execution.
   // ----------------------------------------------------------
 
   async function start(
@@ -391,7 +342,6 @@ export function createExecutionSubmissionController(
     } catch {
       publish({
         phase: 'rejected',
-
         message:
           'Unable to create a secure execution submission identity.',
       })
@@ -408,27 +358,50 @@ export function createExecutionSubmissionController(
 
   // ----------------------------------------------------------
   // Retry an uncertain admission.
-  //
-  // Never resolve another file, revision or configuration.
-  // Never generate another idempotency key.
+  // Preserve the original request and key.
   // ----------------------------------------------------------
 
-  async function retry():
-    Promise<boolean> {
+  async function retry(): Promise<boolean> {
     if (state.phase !== 'uncertain') {
       return false
     }
 
-    const {
-      intent,
-      attempt,
-    } = state
-
     return attemptAdmission(
-      intent,
-      attempt + 1,
+      state.intent,
+      state.attempt + 1,
       true,
     )
+  }
+
+  // ----------------------------------------------------------
+  // Release after FE5 confirms terminal evidence.
+  //
+  // The observer must first match terminal status
+  // against the final event pair.
+  // ----------------------------------------------------------
+
+  function settle(
+    status: ExecutionStatus,
+  ): boolean {
+    if (
+      state.phase !== 'admitted'
+      || !isTerminalExecutionState(status.state)
+      || state.receipt.executionId.toLowerCase()
+        !== status.executionId.toLowerCase()
+      || state.receipt.submittedAt !== status.submittedAt
+      || !status.resultId
+      || !status.completedAt
+    ) {
+      return false
+    }
+
+    publish({
+      ...state,
+      phase: 'settled',
+      status: Object.freeze(structuredClone(status)),
+    })
+
+    return true
   }
 
   return {
@@ -436,5 +409,6 @@ export function createExecutionSubmissionController(
     subscribe,
     start,
     retry,
+    settle,
   }
 }
