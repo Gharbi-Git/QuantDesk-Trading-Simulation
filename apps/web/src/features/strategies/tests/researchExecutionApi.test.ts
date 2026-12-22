@@ -1054,4 +1054,239 @@ describe('Execution API transport errors', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+  describe('Authoritative active execution discovery', () => {
+  function activeEntry(index: number) {
+    return {
+      status: {
+        ...STATUS,
+        executionId:
+          'abcdef00-0000-4000-8000-' + String(index).padStart(12, '0'),
+      },
+      revisionId: REVISION_ID,
+      entryPointFileId: FILE_ID,
+      entryPointPath: 'main.py',
+    }
+  }
+
+  it('uses authenticated uncached GET without a history limit or CSRF', async () => {
+    const { client, fetchMock } = setup()
+    const abort = new AbortController()
+    const entries = [activeEntry(1)]
+
+    fetchMock.mockResolvedValueOnce(json(entries))
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID, abort.signal),
+    ).resolves.toEqual(entries)
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const [path, init] = fetchMock.mock.calls[0]
+
+    expect(path).toBe(`${PROJECT_PATH}/active`)
+    expect(init?.method).toBe('GET')
+    expect(init?.credentials).toBe('same-origin')
+    expect(init?.cache).toBe('no-store')
+    expect(init?.redirect).toBe('error')
+    expect(init?.signal).toBe(abort.signal)
+
+    expect(
+      new Headers(init?.headers).has('X-CSRF-TOKEN'),
+    ).toBe(false)
+  })
+
+  it('accepts an authoritative empty set', async () => {
+    const { client, fetchMock } = setup()
+
+    fetchMock.mockResolvedValueOnce(json([]))
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).resolves.toEqual([])
+  })
+
+  it('preserves every nonterminal lifecycle state', async () => {
+    const { client, fetchMock } = setup()
+
+    const entries = [
+      activeEntry(1),
+      {
+        ...activeEntry(2),
+        status: {
+          ...activeEntry(2).status,
+          state: 'PREPARING',
+        },
+      },
+      {
+        ...activeEntry(3),
+        status: {
+          ...activeEntry(3).status,
+          state: 'RUNNING',
+          startedAt: NOW,
+        },
+      },
+      {
+        ...activeEntry(4),
+        status: {
+          ...STOPPING,
+          executionId: activeEntry(4).status.executionId,
+        },
+      },
+      {
+        ...activeEntry(5),
+        status: {
+          ...activeEntry(5).status,
+          state: 'FINALIZING',
+        },
+      },
+      {
+        ...activeEntry(6),
+        status: {
+          ...activeEntry(6).status,
+          state: 'RECONCILING',
+        },
+      },
+    ]
+
+    fetchMock.mockResolvedValueOnce(json(entries))
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).resolves.toEqual(entries)
+  })
+
+  it('accepts exactly 200 active entries', async () => {
+    const { client, fetchMock } = setup()
+
+    const entries = Array.from(
+      { length: 200 },
+      (_, i) => activeEntry(i),
+    )
+
+    fetchMock.mockResolvedValueOnce(json(entries))
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).resolves.toEqual(entries)
+  })
+
+  it('rejects a successful response exceeding 200 entries', async () => {
+    const { client, fetchMock } = setup()
+
+    fetchMock.mockResolvedValueOnce(
+      json(
+        Array.from(
+          { length: 201 },
+          (_, i) => activeEntry(i),
+        ),
+      ),
+    )
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE_BODY',
+    })
+  })
+
+  it('rejects a terminal entry rather than silently discarding it', async () => {
+    const { client, fetchMock } = setup()
+
+    fetchMock.mockResolvedValueOnce(
+      json([
+        activeEntry(1),
+        {
+          ...activeEntry(2),
+          status: SUCCEEDED,
+        },
+      ]),
+    )
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE_BODY',
+    })
+  })
+
+  it('rejects duplicate execution identities regardless of case', async () => {
+    const { client, fetchMock } = setup()
+
+    const entry = activeEntry(1)
+
+    fetchMock.mockResolvedValueOnce(
+      json([
+        entry,
+        {
+          ...entry,
+          status: {
+            ...entry.status,
+            executionId: entry.status.executionId.toUpperCase(),
+          },
+        },
+      ]),
+    )
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE_BODY',
+    })
+  })
+
+  it('rejects an invalid response envelope', async () => {
+    const { client, fetchMock } = setup()
+
+    fetchMock.mockResolvedValueOnce(
+      json({ executions: [] }),
+    )
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE_BODY',
+    })
+  })
+
+  it('preserves capacity failure without a history fallback or retry', async () => {
+    const { client, fetchMock } = setup()
+
+    fetchMock.mockResolvedValueOnce(
+      qecError(503, 'CAPACITY_UNAVAILABLE', true),
+    )
+
+    await expect(
+      client.listActiveProjectExecutions(PROJECT_ID),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'CAPACITY_UNAVAILABLE',
+      retryable: true,
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      `${PROJECT_PATH}/active`,
+    )
+  })
+
+  it('does not issue an already aborted lookup', async () => {
+    const { client, fetchMock } = setup()
+
+    const abort = new AbortController()
+
+    abort.abort()
+
+    await expect(
+      client.listActiveProjectExecutions(
+        PROJECT_ID,
+        abort.signal,
+      ),
+    ).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
 })

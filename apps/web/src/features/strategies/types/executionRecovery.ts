@@ -1,5 +1,6 @@
 import {
   isTerminalExecutionState,
+  MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS,
 } from '../api/researchExecutionContracts'
 
 import type {
@@ -142,6 +143,66 @@ export function deriveExecutionRecoveryState(
     coverage,
     candidates,
     suggestedExecutionId,
+  }
+}
+export function deriveActiveExecutionRecoveryState(
+  projectId: string | null,
+  discovery: ExecutionHistoryState,
+): ExecutionRecoveryState {
+  if (projectId === null) {
+    return { phase: 'idle' }
+  }
+
+  if (
+    discovery.phase === 'idle'
+    || discovery.projectId !== projectId
+    || discovery.limit !== MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS
+    || discovery.phase === 'loading'
+  ) {
+    return { phase: 'checking', projectId }
+  }
+
+  if (discovery.phase === 'error') {
+    return {
+      phase: 'unavailable',
+      projectId,
+      reason: discovery.reason,
+    }
+  }
+
+  const candidates: ExecutionRecoveryTarget[] = []
+  const seen = new Set<string>()
+
+  for (const entry of discovery.entries) {
+    const target = createExecutionRecoveryTarget(projectId, entry)
+    const identity = entry.status.executionId.toLowerCase()
+
+    if (
+      target === null
+      || seen.has(identity)
+      || candidates.length >= MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS
+    ) {
+      return {
+        phase: 'unavailable',
+        projectId,
+        reason: 'transport',
+      }
+    }
+
+    seen.add(identity)
+    candidates.push(target)
+  }
+
+  // The backend fails rather than returning an incomplete active set.
+  // Exactly 200 entries is therefore a complete successful response.
+  return {
+    phase: 'ready',
+    projectId,
+    coverage: 'not-truncated',
+    candidates,
+    suggestedExecutionId: candidates.length === 1
+      ? candidates[0].status.executionId
+      : null,
   }
 }
 

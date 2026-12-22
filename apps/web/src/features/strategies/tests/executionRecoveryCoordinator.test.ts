@@ -98,8 +98,8 @@ afterEach(() => {
 
 
 function setup() {
-  const listProjectExecutions =
-    vi.fn<ResearchExecutionApiClient['listProjectExecutions']>()
+  const listActiveProjectExecutions =
+    vi.fn<ResearchExecutionApiClient['listActiveProjectExecutions']>()
 
   const submitExecution =
     vi.fn<ResearchExecutionApiClient['submitExecution']>()
@@ -119,7 +119,7 @@ function setup() {
     createExecutionRecoveryCoordinator(
       submission,
       {
-        listProjectExecutions,
+        listActiveProjectExecutions,
       },
     )
 
@@ -137,7 +137,7 @@ function setup() {
   return {
     coordinator,
     submission,
-    listProjectExecutions,
+    listActiveProjectExecutions,
     submitExecution,
     createKey,
     activate,
@@ -149,7 +149,7 @@ describe('Execution recovery coordination', () => {
   it('allows no lookup or Run gate for local projects', () => {
     const {
       coordinator,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
@@ -163,21 +163,21 @@ describe('Execution recovery coordination', () => {
       coordinator.getRunBlockReason(null),
     ).toBeNull()
 
-    expect(listProjectExecutions)
+    expect(listActiveProjectExecutions)
       .not.toHaveBeenCalled()
   })
 
-  it('blocks Run until a fresh project history lookup confirms no candidates', async () => {
+  it('blocks Run until a fresh active execution lookup confirms no candidates', async () => {
     const {
       coordinator,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
     const pending =
       deferred<ExecutionHistoryResponse>()
 
-    listProjectExecutions.mockReturnValue(
+    listActiveProjectExecutions.mockReturnValue(
       pending.promise,
     )
 
@@ -203,26 +203,23 @@ describe('Execution recovery coordination', () => {
       ).toBeNull()
     })
 
-    expect(listProjectExecutions)
-      .toHaveBeenCalledExactlyOnceWith(
-        PROJECT,
-        { limit: 200 },
-        expect.any(AbortSignal),
-      )
+       expect(listActiveProjectExecutions).toHaveBeenCalledExactlyOnceWith(
+      PROJECT,
+      expect.any(AbortSignal),
+    )
   })
 
-  it('automatically attaches a sole non-truncated candidate without admission', async () => {
+  it('automatically attaches a sole active candidate without admission', async () => {
     const {
       coordinator,
       submission,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       submitExecution,
       createKey,
       activate,
     } = setup()
 
-    listProjectExecutions.mockResolvedValue([
-      entry(1, true),
+       listActiveProjectExecutions.mockResolvedValue([
       entry(2),
     ])
 
@@ -257,11 +254,11 @@ describe('Execution recovery coordination', () => {
     const {
       coordinator,
       submission,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
-    listProjectExecutions.mockResolvedValue([
+    listActiveProjectExecutions.mockResolvedValue([
       entry(1),
       entry(2),
     ])
@@ -306,80 +303,91 @@ describe('Execution recovery coordination', () => {
     ).toBe(false)
   })
 
-  it('fails closed if a full history window has no visible active execution', async () => {
-    const {
-      coordinator,
-      listProjectExecutions,
-      activate,
-    } = setup()
-
-    listProjectExecutions.mockResolvedValue(
-      Array.from(
-        { length: 200 },
-        (_, index) => entry(index, true),
-      ),
-    )
-
-    activate()
-
-    await vi.waitFor(() => {
-      expect(
-        coordinator.getSnapshot(),
-      ).toMatchObject({
-        phase: 'ready',
-        coverage: 'possibly-truncated',
-        candidates: [],
-      })
-    })
-
-    expect(
-      coordinator.getRunBlockReason(PROJECT),
-    ).not.toBeNull()
-  })
-
-  it('requires explicit selection even for a sole candidate in a full window', async () => {
+  it('accepts exactly 200 active executions as a complete set', async () => {
     const {
       coordinator,
       submission,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
-    listProjectExecutions.mockResolvedValue(
-      Array.from(
-        { length: 200 },
-        (_, index) => entry(
-          index,
-          index !== 0,
-        ),
-      ),
+    listActiveProjectExecutions.mockResolvedValue(
+      Array.from({ length: 200 }, (_, index) => entry(index)),
     )
 
     activate()
 
     await vi.waitFor(() => {
-      expect(
-        coordinator.getSnapshot().phase,
-      ).toBe('ready')
+      expect(coordinator.getSnapshot()).toMatchObject({
+        phase: 'ready',
+        coverage: 'not-truncated',
+        suggestedExecutionId: null,
+      })
     })
 
-    expect(
-      submission.getSnapshot().phase,
-    ).toBe('idle')
+    const state = coordinator.getSnapshot()
 
-    expect(
-      coordinator.select('execution-0'),
-    ).toBe(true)
+    if (state.phase !== 'ready') {
+      throw new Error('Expected completed discovery')
+    }
+
+    expect(state.candidates).toHaveLength(200)
+    expect(submission.getSnapshot().phase).toBe('idle')
+    expect(coordinator.getRunBlockReason(PROJECT)).not.toBeNull()
+    expect(coordinator.select('execution-199')).toBe(true)
+  })
+
+  it.each([
+    {
+      label: 'terminal entry',
+      entries: [entry(1, true), entry(2)],
+    },
+    {
+      label: 'duplicate identities',
+      entries: [entry(1), entry(1)],
+    },
+    {
+      label: 'oversized set',
+      entries: Array.from(
+        { length: 201 },
+        (_, index) => entry(index),
+      ),
+    },
+  ])('fails closed for an invalid active set: $label', async ({
+    entries,
+  }) => {
+    const {
+      coordinator,
+      submission,
+      listActiveProjectExecutions,
+      activate,
+    } = setup()
+
+    listActiveProjectExecutions.mockResolvedValue(entries)
+
+    activate()
+
+    await vi.waitFor(() => {
+      expect(coordinator.getSnapshot()).toMatchObject({
+        phase: 'unavailable',
+        projectId: PROJECT,
+        reason: 'transport',
+      })
+    })
+
+    expect(submission.getSnapshot().phase).toBe('idle')
+    expect(coordinator.getRunBlockReason(PROJECT)).not.toBeNull()
+    expect(coordinator.select('execution-1')).toBe(false)
   })
 
   it('keeps Run blocked after discovery failure and permits a fresh retry', async () => {
     const {
       coordinator,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
-    listProjectExecutions
+    listActiveProjectExecutions
       .mockRejectedValueOnce(
         new Error('Offline'),
       )
@@ -408,21 +416,21 @@ describe('Execution recovery coordination', () => {
     const {
       coordinator,
       submission,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
     const pending =
       deferred<ExecutionHistoryResponse>()
 
-    listProjectExecutions
+    listActiveProjectExecutions
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce([])
 
     activate()
 
     await vi.waitFor(() => {
-      expect(listProjectExecutions)
+      expect(listActiveProjectExecutions)
         .toHaveBeenCalledTimes(1)
     })
 
@@ -453,26 +461,25 @@ describe('Execution recovery coordination', () => {
     const {
       coordinator,
       submission,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
     const pending =
       deferred<ExecutionHistoryResponse>()
 
-    listProjectExecutions.mockReturnValue(
+    listActiveProjectExecutions.mockReturnValue(
       pending.promise,
     )
 
     const dispose = activate()
 
     await vi.waitFor(() => {
-      expect(listProjectExecutions)
+      expect(listActiveProjectExecutions)
         .toHaveBeenCalledTimes(1)
     })
 
-    const signal =
-      listProjectExecutions.mock.calls[0][2]
+        const signal = listActiveProjectExecutions.mock.calls[0][1]
 
     dispose()
 
@@ -498,18 +505,13 @@ describe('Execution recovery coordination', () => {
     const {
       coordinator,
       submission,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
-    listProjectExecutions
-      .mockResolvedValueOnce([
-        entry(1),
-      ])
-      .mockResolvedValueOnce([
-        entry(1, true),
-        entry(2),
-      ])
+        listActiveProjectExecutions
+      .mockResolvedValueOnce([entry(1)])
+      .mockResolvedValueOnce([entry(2)])
 
     activate()
 
@@ -556,11 +558,11 @@ describe('Execution recovery coordination', () => {
   it('does not allow stale cleanup to cancel a newer activation', async () => {
     const {
       coordinator,
-      listProjectExecutions,
+      listActiveProjectExecutions,
       activate,
     } = setup()
 
-    listProjectExecutions.mockResolvedValue([])
+    listActiveProjectExecutions.mockResolvedValue([])
 
     const oldCleanup =
       activate()

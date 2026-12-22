@@ -5,6 +5,7 @@ import {
 
 import {
   QEC_VERSION,
+  MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS,
   isExecutionIdentifier,
   isExecutionState,
   isTerminalExecutionState,
@@ -1182,6 +1183,38 @@ export function createResearchExecutionApiClient(
         response,
         limit,
       )
+    },
+        // --------------------------------------------------------
+    // Authoritative active execution discovery (not history)
+    // --------------------------------------------------------
+    async listActiveProjectExecutions(
+      projectId: ResearchGuid,
+      signal?: AbortSignal,
+    ): Promise<ExecutionHistoryResponse> {
+      const response = await request(
+        `${projectExecutionsPath(projectId)}/active`,
+        {
+          method: 'GET',
+          expectedStatuses: [200],
+          signal,
+        },
+      )
+
+      const entries = readHistory(
+        response,
+        MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS,
+      )
+
+      if (entries.some(entry =>
+        isTerminalExecutionState(entry.status.state),
+      )) {
+        throw invalidResponse(
+          response.status,
+          'Active execution discovery contains terminal executions.',
+        )
+      }
+
+      return entries
     },
 
     // --------------------------------------------------------

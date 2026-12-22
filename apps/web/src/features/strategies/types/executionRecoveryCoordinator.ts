@@ -5,10 +5,12 @@ import type {
 import {
   createExecutionHistoryController,
 } from './executionHistory'
+import {
+  MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS,
+} from '../api/researchExecutionContracts'
 
 import {
-  deriveExecutionRecoveryState,
-  EXECUTION_RECOVERY_HISTORY_LIMIT,
+  deriveActiveExecutionRecoveryState,
   findExecutionRecoveryTarget,
   getSuggestedExecutionRecoveryTarget,
 } from './executionRecovery'
@@ -52,13 +54,13 @@ function discoveryScope(
 
 export function createExecutionRecoveryCoordinator(
   submission: ExecutionSubmissionController,
-  api: Pick<
-    ResearchExecutionApiClient,
-    'listProjectExecutions'
-  >,
+  api: Pick<ResearchExecutionApiClient, 'listActiveProjectExecutions'>,
 ) {
-  const history =
-    createExecutionHistoryController(api)
+  // Reuse the abortable request controller, not the history endpoint.
+  const history = createExecutionHistoryController({
+    listProjectExecutions: (project, _query, signal) =>
+      api.listActiveProjectExecutions(project, signal),
+  })
 
   let projectId: string | null = null
   let scope: string | null = null
@@ -135,7 +137,7 @@ export function createExecutionRecoveryCoordinator(
       canDiscover() ? projectId : null
 
     publish(
-      deriveExecutionRecoveryState(
+            deriveActiveExecutionRecoveryState(
         discoveryProject,
         history.getSnapshot(),
       ),
@@ -165,6 +167,9 @@ export function createExecutionRecoveryCoordinator(
 
 
   function synchronize(): void {
+        // Automatically attach only a single candidate from a
+    // complete active lookup. Never replace a result
+    // or an unresolved local admission.
     const nextScope =
       projectId === null
         ? null
@@ -188,7 +193,7 @@ export function createExecutionRecoveryCoordinator(
     ) {
       void history.load(
         projectId,
-        EXECUTION_RECOVERY_HISTORY_LIMIT,
+        MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS,
       )
     }
   }
@@ -244,6 +249,9 @@ export function createExecutionRecoveryCoordinator(
 
 
   function refresh(): Promise<boolean> {
+        // Automatically attach only a single candidate from a
+    // complete active lookup. Never replace a result
+    // or an unresolved local admission.
     if (
       !canDiscover()
       || projectId === null
@@ -253,7 +261,7 @@ export function createExecutionRecoveryCoordinator(
 
     return history.load(
       projectId,
-      EXECUTION_RECOVERY_HISTORY_LIMIT,
+      MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS,
     )
   }
 

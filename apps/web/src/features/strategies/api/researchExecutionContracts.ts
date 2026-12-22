@@ -6,6 +6,9 @@ import type {
 
 export const QEC_VERSION = '1.0' as const
 
+// A successful active discovery includes every outstanding execution.
+export const MAX_ACTIVE_EXECUTION_DISCOVERY_RESULTS = 200
+
 export const EXECUTION_STATES = [
   'QUEUED',
   'PREPARING',
