@@ -22,6 +22,7 @@ import {
 } from '../components/workbench/ServerRunConfigurationsDialog'
 import {
   createExecutionResultTarget,
+  createHistoricalExecutionResultTarget,
 } from '../types/executionResult'
 
 
@@ -103,13 +104,26 @@ import {
   describeExecutionSubmission,
   executionSubmissionBlockReason,
   isAdmissionUnresolved,
+  getExecutionSubmissionIdentity,
+  isExecutionAwaitingSettlement,
 } from '../types/executionSubmission'
 import type {
   ExecutionSubmissionController,
 } from '../types/executionSubmission'
 
 import { useExecutionObservation } from '../hooks/useExecutionObservation'
-import { describeExecutionObservation } from '../types/executionObservation'
+import {
+  describeExecutionObservation,
+  getExecutionObservationIdentity,
+} from '../types/executionObservation'
+
+import {
+  useExecutionRecovery,
+} from '../hooks/useExecutionRecovery'
+
+import {
+  ExecutionRecoveryPanel,
+} from '../components/workbench/ExecutionRecoveryPanel'
 import {
   researchExecutionApi,
 } from '../api/researchExecutionApi'
@@ -587,82 +601,119 @@ function SharedResearchWorkbench({
   const { state: observation, retry: retryObservation } = useExecutionObservation(
     submissionController, submissionState,
   )
+  const recoveryProjectId =
+    storage === 'server'
+      ? project.id
+      : null
+
+  const executionRecovery =
+    useExecutionRecovery(
+      recoveryProjectId,
+      submissionController,
+    )
+
+
   const [cancellationController] = useState(
-  () => createExecutionCancellationController(
-    researchExecutionApi,
-  ),
-)
-
-const cancellationState = useSyncExternalStore(
-  cancellationController.subscribe,
-  cancellationController.getSnapshot,
-  cancellationController.getSnapshot,
-)
-
-const cancellationExecutionId =
-  storage === 'server' &&
-  (
-    submissionState.phase === 'admitted' ||
-    submissionState.phase === 'settled'
-  )
-    ? submissionState.receipt.executionId
-    : null
-
-const cancellationTarget: ExecutionCancellationTarget | null =
-  storage === 'server' &&
-  submissionState.phase === 'admitted'
-    ? {
-        executionId:
-          submissionState.receipt.executionId,
-
-        status:
-          observation.status?.executionId ===
-            submissionState.receipt.executionId
-            ? observation.status
-            : null,
-      }
-    : null
-
-const cancellationBlockedReason =
-  executionCancellationBlockReason(
-    cancellationTarget,
-    cancellationState,
+    () => createExecutionCancellationController(
+      researchExecutionApi,
+    ),
   )
 
-const retryCancellation =
-  cancellationState.phase === 'uncertain' &&
-  cancellationState.executionId ===
-    cancellationTarget?.executionId &&
-  cancellationBlockedReason === null
-
-const cancellationNotice =
-  describeExecutionCancellation(
-    cancellationState,
-    cancellationExecutionId,
-    observation.status,
+  const cancellationState = useSyncExternalStore(
+    cancellationController.subscribe,
+    cancellationController.getSnapshot,
+    cancellationController.getSnapshot,
   )
-  const resultTarget = useMemo(
-  () => {
-    if (
-      storage !== 'server' ||
-      submissionState.phase !== 'settled' ||
-      submissionState.status.executionId !==
-        submissionState.receipt.executionId
-    ) {
+
+  const currentExecutionIdentity =
+    getExecutionSubmissionIdentity(
+      submissionState,
+    )
+
+  const cancellationExecutionId =
+    storage === 'server'
+      ? currentExecutionIdentity?.executionId ?? null
+      : null
+
+
+  const cancellationTarget:
+    ExecutionCancellationTarget | null =
+
+    cancellationExecutionId !== null
+    && isExecutionAwaitingSettlement(submissionState)
+      ? {
+          executionId: cancellationExecutionId,
+
+          status:
+            observation.status?.executionId
+              === cancellationExecutionId
+              ? observation.status
+              : submissionState.phase === 'recovered'
+                ? submissionState.recoveryTarget.status
+                : null,
+        }
+      : null
+
+
+  const cancellationBlockedReason =
+    executionCancellationBlockReason(
+      cancellationTarget,
+      cancellationState,
+    )
+
+  const retryCancellation =
+    cancellationState.phase === 'uncertain'
+    && cancellationState.executionId
+      === cancellationTarget?.executionId
+    && cancellationBlockedReason === null
+
+  const cancellationNotice =
+    describeExecutionCancellation(
+      cancellationState,
+      cancellationExecutionId,
+      observation.status,
+    )
+
+
+  const resultTarget = useMemo(() => {
+    if (storage !== 'server') {
       return null
     }
 
-    return createExecutionResultTarget(
-      submissionState.status,
-      submissionState.intent.target,
-    )
-  },
-  [
+    if (
+      submissionState.phase === 'settled'
+      && submissionState.status.executionId
+        === submissionState.receipt.executionId
+    ) {
+      return createExecutionResultTarget(
+        submissionState.status,
+        submissionState.intent.target,
+      )
+    }
+
+    if (
+      submissionState.phase === 'recovered-settled'
+      && submissionState.status.executionId
+        === submissionState.recoveryTarget.status.executionId
+    ) {
+      return createHistoricalExecutionResultTarget(
+        submissionState.status,
+        submissionState.recoveryTarget,
+      )
+    }
+
+    return null
+  }, [
     storage,
     submissionState,
-  ],
-)
+  ])
 
+
+  const recoveredExecutionId =
+    submissionState.phase === 'recovered'
+    || submissionState.phase === 'recovered-settled'
+      ? submissionState.recoveryTarget.status.executionId
+      : null
  const [localRunSettings, setLocalRunSettings] =
   useState<ProjectExecutionSettings>(
     () =>
@@ -1618,15 +1669,22 @@ function handleExecutionAction(
     const currentSubmission =
       submissionController.getSnapshot()
 
+    const identity =
+      getExecutionSubmissionIdentity(
+        currentSubmission,
+      )
+
     if (
-      storage !== 'server' ||
-      currentSubmission.phase !== 'admitted' ||
-      cancellationTarget === null ||
-      cancellationTarget.executionId !==
-        currentSubmission.receipt.executionId
+      storage !== 'server'
+      || !isExecutionAwaitingSettlement(
+        currentSubmission,
+      )
+      || cancellationTarget === null
+      || cancellationTarget.executionId
+        !== identity?.executionId
     ) {
       showExecutionNotice(
-        'No current admitted execution to stop.',
+        'No current execution to stop.',
       )
 
       return
@@ -1666,11 +1724,20 @@ function handleExecutionAction(
     return
   }
 
+  const recoveryBlock =
+    executionRecovery.getRunBlockReason(
+      recoveryProjectId,
+    )
+
+  if (recoveryBlock !== null) {
+    showExecutionNotice(recoveryBlock)
+
+    return
+  }
+
   const resolved = resolveServerExecutionTarget({
     storage,
-
     projectId: project.id,
-
     action,
 
     workspace:
@@ -1682,8 +1749,8 @@ function handleExecutionAction(
 
   if (!resolved.ok) {
     showExecutionNotice(
-      'Execution not submitted: ' +
-      resolved.reason,
+      'Execution not submitted: '
+      + resolved.reason,
     )
 
     return
@@ -2340,9 +2407,23 @@ if (
           </div>
         </div>
 
-        {/* Main workbench */}
+       <ExecutionRecoveryPanel
+  recovery={executionRecovery.state}
+  onRefresh={() => {
+    void executionRecovery.refresh()
+  }}
+  onRecover={executionId => {
+    if (!executionRecovery.select(executionId)) {
+      showExecutionNotice(
+        'Unable to recover this execution. Refresh recovery discovery.',
+      )
+    }
+  }}
+/>
 
-        <main className="rs-workbench">
+{/* Main workbench */}
+
+<main className="rs-workbench">
           {/* Activity bar */}
 
           {!focusMode && (
@@ -2724,9 +2805,10 @@ resultTarget={resultTarget}
     describeExecutionObservation(observation)
   }
   executionEvents={observation.events}
-  observedExecutionId={
-    observation.receipt?.executionId ?? null
-  }
+observedExecutionId={
+  getExecutionObservationIdentity(observation)
+    ?.executionId ?? null
+}
   observedState={
     observation.status?.state ?? null
   }
@@ -2964,22 +3046,31 @@ historyRefreshKey={
             >
               <CircleDashed size={12} aria-hidden="true" />
               {storage !== 'server'
-                ? 'Server project required'
-                : submissionState.phase === 'submitting'
-                  ? 'Submitting execution'
-                  : submissionState.phase === 'uncertain'
-                    ? 'Admission uncertain'
-                    : observation.phase === 'paused' || observation.phase === 'retrying'
-                      ? `${observation.status?.state ?? 'Admitted'} · observation interrupted`
-                      : observation.status
-                        ? observation.status.state + (observation.phase === 'settled' ? '' : ' · observing')
-                        : submissionState.phase === 'settled'
-                          ? submissionState.status.state
-                          : submissionState.phase === 'admitted'
-                            ? 'Execution admitted'
-                            : submissionState.phase === 'rejected'
-                        ? 'Admission rejected'
-                        : 'SCRIPT admission'}
+  ? 'Server project required'
+  : submissionState.phase === 'submitting'
+    ? 'Submitting execution'
+    : submissionState.phase === 'uncertain'
+      ? 'Admission uncertain'
+      : observation.phase === 'paused'
+        || observation.phase === 'retrying'
+        ? `${observation.status?.state ?? 'Admitted'} · observation interrupted`
+        : observation.status
+          ? observation.status.state
+            + (
+                observation.phase === 'settled'
+                  ? ''
+                  : ' · observing'
+              )
+          : submissionState.phase === 'settled'
+            || submissionState.phase === 'recovered-settled'
+            ? submissionState.status.state
+            : submissionState.phase === 'admitted'
+              ? 'Execution admitted'
+              : submissionState.phase === 'recovered'
+                ? 'Execution recovered'
+                : submissionState.phase === 'rejected'
+                  ? 'Admission rejected'
+                  : 'SCRIPT admission'}
             </span>
 
             <span>UTF-8</span>
