@@ -19,24 +19,46 @@ export type ResultSourceIdentity = Pick<
   | 'archiveDigest'
 >
 
-export type ExecutionResultTarget = {
+export type HistoricalResultSourceIdentity = Omit<
+  ResultSourceIdentity,
+  'archiveDigest'
+>
+
+type TerminalResultIdentity = {
   executionId: ExecutionStatus['executionId']
   resultId: ExecutionResult['resultId']
   state: ExecutionResult['state']
   submittedAt: ExecutionResult['submittedAt']
   completedAt: ExecutionResult['completedAt']
-  source: ResultSourceIdentity
 }
+
+export type CommittedExecutionResultTarget =
+  TerminalResultIdentity & {
+    verification: 'committed-source'
+    source: ResultSourceIdentity
+  }
+
+export type HistoricalExecutionResultTarget =
+  TerminalResultIdentity & {
+    verification: 'history-metadata'
+    source: HistoricalResultSourceIdentity
+  }
+
+export type ExecutionResultTarget =
+  | CommittedExecutionResultTarget
+  | HistoricalExecutionResultTarget
 
 // ============================================================
 // 1. Verified terminal result target
 // ============================================================
 
-export function createExecutionResultTarget(
+function terminalResultIdentity(
   status: ExecutionStatus,
-  source: ResultSourceIdentity,
-): ExecutionResultTarget | null {
-  if (!status.resultId || !status.completedAt) {
+): TerminalResultIdentity | null {
+  if (
+    !status.resultId ||
+    !status.completedAt
+  ) {
     return null
   }
 
@@ -51,13 +73,6 @@ export function createExecutionResultTarget(
         state: status.state,
         submittedAt: status.submittedAt,
         completedAt: status.completedAt,
-        source: {
-          projectId: source.projectId,
-          revisionId: source.revisionId,
-          entryPointFileId: source.entryPointFileId,
-          entryPointPath: source.entryPointPath,
-          archiveDigest: source.archiveDigest,
-        },
       }
 
     default:
@@ -65,20 +80,69 @@ export function createExecutionResultTarget(
   }
 }
 
+export function createExecutionResultTarget(
+  status: ExecutionStatus,
+  source: ResultSourceIdentity,
+): CommittedExecutionResultTarget | null {
+  const identity =
+    terminalResultIdentity(status)
+
+  if (!identity) {
+    return null
+  }
+
+  return {
+    ...identity,
+
+    verification: 'committed-source',
+
+    source: {
+      projectId: source.projectId,
+      revisionId: source.revisionId,
+      entryPointFileId: source.entryPointFileId,
+      entryPointPath: source.entryPointPath,
+      archiveDigest: source.archiveDigest,
+    },
+  }
+}
+
+export function createHistoricalExecutionResultTarget(
+  status: ExecutionStatus,
+  source: HistoricalResultSourceIdentity,
+): HistoricalExecutionResultTarget | null {
+  const identity =
+    terminalResultIdentity(status)
+
+  if (!identity) {
+    return null
+  }
+
+  return {
+    ...identity,
+
+    verification: 'history-metadata',
+
+    source: {
+      projectId: source.projectId,
+      revisionId: source.revisionId,
+      entryPointFileId: source.entryPointFileId,
+      entryPointPath: source.entryPointPath,
+    },
+  }
+}
+
 // ============================================================
 // 2. Result identity consistency
 // ============================================================
-
 function sameSource(
-  a: ResultSourceIdentity,
-  b: ResultSourceIdentity,
+  a: HistoricalResultSourceIdentity,
+  b: HistoricalResultSourceIdentity,
 ): boolean {
   return (
     a.projectId === b.projectId &&
     a.revisionId === b.revisionId &&
     a.entryPointFileId === b.entryPointFileId &&
-    a.entryPointPath === b.entryPointPath &&
-    a.archiveDigest === b.archiveDigest
+    a.entryPointPath === b.entryPointPath
   )
 }
 
@@ -86,31 +150,62 @@ export function sameExecutionResultTarget(
   a: ExecutionResultTarget,
   b: ExecutionResultTarget,
 ): boolean {
-  return (
-    a.executionId === b.executionId &&
-    a.resultId === b.resultId &&
-    a.state === b.state &&
-    a.submittedAt === b.submittedAt &&
-    a.completedAt === b.completedAt &&
-    sameSource(a.source, b.source)
-  )
+  if (
+    a.verification !== b.verification ||
+    a.executionId !== b.executionId ||
+    a.resultId !== b.resultId ||
+    a.state !== b.state ||
+    a.submittedAt !== b.submittedAt ||
+    a.completedAt !== b.completedAt ||
+    !sameSource(a.source, b.source)
+  ) {
+    return false
+  }
+
+  if (
+    a.verification === 'committed-source' &&
+    b.verification === 'committed-source'
+  ) {
+    return (
+      a.source.archiveDigest ===
+      b.source.archiveDigest
+    )
+  }
+
+  return true
 }
 
 export function matchesExecutionResult(
   target: ExecutionResultTarget,
   result: ExecutionResult,
 ): boolean {
-  return (
-    target.executionId === result.executionId &&
-    target.resultId === result.resultId &&
-    target.state === result.state &&
-    target.submittedAt === result.submittedAt &&
-    target.completedAt === result.completedAt &&
-    sameSource(
+  const resultSource =
+    result.reproducibility.source
+
+  if (
+    target.executionId !== result.executionId ||
+    target.resultId !== result.resultId ||
+    target.state !== result.state ||
+    target.submittedAt !== result.submittedAt ||
+    target.completedAt !== result.completedAt ||
+    !sameSource(
       target.source,
-      result.reproducibility.source,
+      resultSource,
     )
-  )
+  ) {
+    return false
+  }
+
+  if (
+    target.verification === 'committed-source'
+  ) {
+    return (
+      target.source.archiveDigest ===
+      resultSource.archiveDigest
+    )
+  }
+
+  return true
 }
 
 // ============================================================

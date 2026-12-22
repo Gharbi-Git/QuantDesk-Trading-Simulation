@@ -2739,6 +2739,21 @@ resultTarget={resultTarget}
       ? retryObservation
       : undefined
   }
+  historyProjectId={project.id}
+
+historyCurrentExecutionId={
+  cancellationExecutionId
+}
+
+historyRefreshKey={
+  cancellationExecutionId
+    ? (
+        cancellationExecutionId +
+        ':' +
+        submissionState.phase
+      )
+    : ''
+}
   serverExecution={storage === 'server'}
   onRetrySubmission={
     storage === 'server' &&

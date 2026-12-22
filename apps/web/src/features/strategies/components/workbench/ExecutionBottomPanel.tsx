@@ -40,6 +40,9 @@ import {
 import type {
   ExecutionResultTarget,
 } from '../../types/executionResult'
+import {
+  ExecutionHistoryPanel,
+} from './ExecutionHistoryPanel'
 
 import './execution-bottom-panel.css'
 
@@ -60,6 +63,11 @@ type Props = {
   observedState: string | null
   observationInterrupted: boolean
   resultTarget: ExecutionResultTarget | null
+  historyProjectId: string
+
+historyCurrentExecutionId: string | null
+
+historyRefreshKey: string
 
   onRetrySubmission?: () => void
   onRetryObservation?: () => void
@@ -447,6 +455,9 @@ export function ExecutionBottomPanel({
   observedState,
   observationInterrupted,
   resultTarget,
+  historyProjectId,
+historyCurrentExecutionId,
+historyRefreshKey,
 
   onRetrySubmission,
   onRetryObservation,
@@ -664,18 +675,24 @@ export function ExecutionBottomPanel({
   <ExecutionResultPanel
     target={serverExecution ? resultTarget : null}
   />
+ ) : serverExecution ? (
+  <ExecutionHistoryPanel
+    key={historyProjectId}
+    projectId={historyProjectId}
+    active={activePanel === 'runs'}
+    currentExecutionId={
+      historyCurrentExecutionId
+    }
+    refreshKey={
+      historyRefreshKey
+    }
+  />
 ) : (
-            <div className="rs-execution-empty">
-              <strong>
-                Execution history
-              </strong>
-
-              <span>
-                Persistent execution history display
-                is not connected yet.
-              </span>
-            </div>
-          )}
+  <div className="rs-execution-empty">
+    Execution history requires a server-backed
+    research project.
+  </div>
+)}
         </div>
       ))}
     </section>

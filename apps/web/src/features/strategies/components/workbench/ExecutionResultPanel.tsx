@@ -26,6 +26,7 @@ import {
   formatExecutionDiagnosticLocation,
 } from '../../types/executionConsole'
 
+
 import './execution-result-panel.css'
 
 type Detail = readonly [
@@ -691,13 +692,27 @@ export function ExecutionResultPanel({
     )
   }
 
-  if (state.phase === 'ready') {
-    return (
+if (state.phase === 'ready') {
+  return (
+    <>
+      {
+        target.verification ===
+          'history-metadata' && (
+          <div className="rs-output-muted">
+            Historical result matched against the
+            recorded execution identity, revision
+            and entry point. The archive digest
+            is reported by the result itself.
+          </div>
+        )
+      }
+
       <ResultEvidence
         result={state.result}
       />
-    )
-  }
+    </>
+  )
+}
 
   const message =
     state.phase === 'not-ready'
