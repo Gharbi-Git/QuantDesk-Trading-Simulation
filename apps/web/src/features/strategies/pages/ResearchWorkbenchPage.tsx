@@ -2539,21 +2539,43 @@ if (
               size={outputHeight}
             >
               <ExecutionBottomPanel
-                activePanel={activeBottomPanel}
-                height={outputHeight}
-                projectName={project.name}
-                saveError={workspace.saveError}
-                executionNotice={executionNotice}
-                submissionNotice={describeExecutionSubmission(submissionState)}
-                observationNotice={describeExecutionObservation(observation)}
-                onRetryObservation={observation.phase === 'paused' ? retryObservation : undefined}
-                serverExecution={storage === 'server'}
-                onRetrySubmission={storage === 'server' && submissionState.phase === 'uncertain'
-                  ? retryExecutionSubmission
-                  : undefined}
-                onSelect={setActiveBottomPanel}
-                onClose={() => setOutputVisible(false)}
-              />
+  activePanel={activeBottomPanel}
+  height={outputHeight}
+  projectName={project.name}
+  saveError={workspace.saveError}
+  executionNotice={executionNotice}
+  submissionNotice={
+    describeExecutionSubmission(submissionState)
+  }
+  observationNotice={
+    describeExecutionObservation(observation)
+  }
+  executionEvents={observation.events}
+  observedExecutionId={
+    observation.receipt?.executionId ?? null
+  }
+  observedState={
+    observation.status?.state ?? null
+  }
+  observationInterrupted={
+    observation.phase === 'paused' ||
+    observation.phase === 'retrying'
+  }
+  onRetryObservation={
+    observation.phase === 'paused'
+      ? retryObservation
+      : undefined
+  }
+  serverExecution={storage === 'server'}
+  onRetrySubmission={
+    storage === 'server' &&
+    submissionState.phase === 'uncertain'
+      ? retryExecutionSubmission
+      : undefined
+  }
+  onSelect={setActiveBottomPanel}
+  onClose={() => setOutputVisible(false)}
+/>
             </AnimatedPanel>
           </section>
         </main>
