@@ -20,12 +20,16 @@ import type {
 import {
   ServerRunConfigurationsDialog,
 } from '../components/workbench/ServerRunConfigurationsDialog'
+import {
+  createExecutionResultTarget,
+} from '../types/executionResult'
 
 
 import {
   Fragment,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -637,6 +641,27 @@ const cancellationNotice =
     cancellationExecutionId,
     observation.status,
   )
+  const resultTarget = useMemo(
+  () => {
+    if (
+      storage !== 'server' ||
+      submissionState.phase !== 'settled' ||
+      submissionState.status.executionId !==
+        submissionState.receipt.executionId
+    ) {
+      return null
+    }
+
+    return createExecutionResultTarget(
+      submissionState.status,
+      submissionState.intent.target,
+    )
+  },
+  [
+    storage,
+    submissionState,
+  ],
+)
 
  const [localRunSettings, setLocalRunSettings] =
   useState<ProjectExecutionSettings>(
@@ -2691,6 +2716,7 @@ executionNotice={
     .filter(Boolean)
     .join('\n')
 }
+resultTarget={resultTarget}
   submissionNotice={
     describeExecutionSubmission(submissionState)
   }

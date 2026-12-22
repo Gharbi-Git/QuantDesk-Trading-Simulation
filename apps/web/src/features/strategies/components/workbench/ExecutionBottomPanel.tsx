@@ -33,6 +33,13 @@ import type {
   ExecutionConsoleFilter,
   ExecutionConsoleModel,
 } from '../../types/executionConsole'
+import {
+  ExecutionResultPanel,
+} from './ExecutionResultPanel'
+
+import type {
+  ExecutionResultTarget,
+} from '../../types/executionResult'
 
 import './execution-bottom-panel.css'
 
@@ -52,6 +59,7 @@ type Props = {
   observedExecutionId: string | null
   observedState: string | null
   observationInterrupted: boolean
+  resultTarget: ExecutionResultTarget | null
 
   onRetrySubmission?: () => void
   onRetryObservation?: () => void
@@ -438,6 +446,7 @@ export function ExecutionBottomPanel({
   observedExecutionId,
   observedState,
   observationInterrupted,
+  resultTarget,
 
   onRetrySubmission,
   onRetryObservation,
@@ -651,18 +660,11 @@ export function ExecutionBottomPanel({
                 research project.
               </div>
             )
-          ) : panel === 'results' ? (
-            <div className="rs-execution-empty">
-              <strong>
-                Research results
-              </strong>
-
-              <span>
-                Structured execution result display
-                is not connected yet.
-              </span>
-            </div>
-          ) : (
+          )  : panel === 'results' ? (
+  <ExecutionResultPanel
+    target={serverExecution ? resultTarget : null}
+  />
+) : (
             <div className="rs-execution-empty">
               <strong>
                 Execution history
