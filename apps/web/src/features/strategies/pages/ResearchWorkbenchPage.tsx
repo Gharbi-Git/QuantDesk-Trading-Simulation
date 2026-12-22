@@ -106,6 +106,19 @@ import type {
 
 import { useExecutionObservation } from '../hooks/useExecutionObservation'
 import { describeExecutionObservation } from '../types/executionObservation'
+import {
+  researchExecutionApi,
+} from '../api/researchExecutionApi'
+
+import {
+  createExecutionCancellationController,
+  describeExecutionCancellation,
+  executionCancellationBlockReason,
+} from '../types/executionCancellation'
+
+import type {
+  ExecutionCancellationTarget,
+} from '../types/executionCancellation'
 
 import type { ExecutionAction } from '../types/executionActions'
 
@@ -569,6 +582,60 @@ function SharedResearchWorkbench({
   )
   const { state: observation, retry: retryObservation } = useExecutionObservation(
     submissionController, submissionState,
+  )
+  const [cancellationController] = useState(
+  () => createExecutionCancellationController(
+    researchExecutionApi,
+  ),
+)
+
+const cancellationState = useSyncExternalStore(
+  cancellationController.subscribe,
+  cancellationController.getSnapshot,
+  cancellationController.getSnapshot,
+)
+
+const cancellationExecutionId =
+  storage === 'server' &&
+  (
+    submissionState.phase === 'admitted' ||
+    submissionState.phase === 'settled'
+  )
+    ? submissionState.receipt.executionId
+    : null
+
+const cancellationTarget: ExecutionCancellationTarget | null =
+  storage === 'server' &&
+  submissionState.phase === 'admitted'
+    ? {
+        executionId:
+          submissionState.receipt.executionId,
+
+        status:
+          observation.status?.executionId ===
+            submissionState.receipt.executionId
+            ? observation.status
+            : null,
+      }
+    : null
+
+const cancellationBlockedReason =
+  executionCancellationBlockReason(
+    cancellationTarget,
+    cancellationState,
+  )
+
+const retryCancellation =
+  cancellationState.phase === 'uncertain' &&
+  cancellationState.executionId ===
+    cancellationTarget?.executionId &&
+  cancellationBlockedReason === null
+
+const cancellationNotice =
+  describeExecutionCancellation(
+    cancellationState,
+    cancellationExecutionId,
+    observation.status,
   )
 
  const [localRunSettings, setLocalRunSettings] =
@@ -1519,29 +1586,89 @@ function selectRunConfiguration(
   }
 }
 
-function handleExecutionAction(action: ExecutionAction): void {
+function handleExecutionAction(
+  action: ExecutionAction,
+): void {
   if (action.kind === 'stop') {
-    showExecutionNotice('Execution cancellation is not yet available in this workbench.')
+    const currentSubmission =
+      submissionController.getSnapshot()
+
+    if (
+      storage !== 'server' ||
+      currentSubmission.phase !== 'admitted' ||
+      cancellationTarget === null ||
+      cancellationTarget.executionId !==
+        currentSubmission.receipt.executionId
+    ) {
+      showExecutionNotice(
+        'No current admitted execution to stop.',
+      )
+
+      return
+    }
+
+    const cancellationBlock =
+      executionCancellationBlockReason(
+        cancellationTarget,
+        cancellationController.getSnapshot(),
+      )
+
+    if (cancellationBlock !== null) {
+      showExecutionNotice(
+        cancellationBlock,
+      )
+
+      return
+    }
+
+    showExecutionNotice('')
+
+    void cancellationController.request(
+      cancellationTarget,
+    )
+
     return
   }
-  const admissionBlock = executionSubmissionBlockReason(submissionController.getSnapshot())
+
+  const admissionBlock =
+    executionSubmissionBlockReason(
+      submissionController.getSnapshot(),
+    )
+
   if (admissionBlock !== null) {
     showExecutionNotice(admissionBlock)
+
     return
   }
+
   const resolved = resolveServerExecutionTarget({
     storage,
+
     projectId: project.id,
+
     action,
-    workspace: revisionRestoration?.getSnapshot(),
-    configurations: serverRunConfigurations?.getSnapshot(),
+
+    workspace:
+      revisionRestoration?.getSnapshot(),
+
+    configurations:
+      serverRunConfigurations?.getSnapshot(),
   })
+
   if (!resolved.ok) {
-    showExecutionNotice('Execution not submitted: ' + resolved.reason)
+    showExecutionNotice(
+      'Execution not submitted: ' +
+      resolved.reason,
+    )
+
     return
   }
+
   showExecutionNotice('')
-  void submissionController.start(resolved.target)
+
+  void submissionController.start(
+    resolved.target,
+  )
 }
 
 function retryExecutionSubmission(): void {
@@ -2051,7 +2178,7 @@ if (
     History
   </button>
 )}
-            <ExecutionControls
+<ExecutionControls
   activePythonFileId={
     isRunnablePythonFile(currentFile)
       ? currentFile.id
@@ -2061,19 +2188,32 @@ if (
   settings={runSettings}
 
   configurationSelectionDisabled={
-    storage === 'server'
-    && !serverRunConfigurations?.canMutate
+    storage === 'server' &&
+    !serverRunConfigurations?.canMutate
   }
 
   configurationEditorDisabled={
     workspace.isSaving?.() ?? false
   }
 
-  executionBlockedReason={executionBlockedReason}
-  serverExecution={storage === 'server'}
+  executionBlockedReason={
+    executionBlockedReason
+  }
+
+  serverExecution={
+    storage === 'server'
+  }
 
   unavailableConfigurationIds={
     unavailableConfigurationIds
+  }
+
+  cancellationBlockedReason={
+    cancellationBlockedReason
+  }
+
+  retryCancellation={
+    retryCancellation
   }
 
   onSelectConfiguration={
@@ -2543,7 +2683,14 @@ if (
   height={outputHeight}
   projectName={project.name}
   saveError={workspace.saveError}
-  executionNotice={executionNotice}
+executionNotice={
+  [
+    executionNotice,
+    cancellationNotice,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
   submissionNotice={
     describeExecutionSubmission(submissionState)
   }

@@ -147,11 +147,11 @@ export const workbenchCommands:
       label: 'Execution: Edit Run Configurations',
       detail: 'Create and manage named Python execution configurations',
     },
-    {
-      id: 'stop-execution',
-      label: 'Execution: Stop',
-      detail: 'Execution cancellation is not yet available',
-    },
+ {
+  id: 'stop-execution',
+  label: 'Execution: Stop',
+  detail: 'Request cancellation of the active admitted execution',
+},
     {
       id: 'focus',
       label: 'View: Toggle Focus Mode',
