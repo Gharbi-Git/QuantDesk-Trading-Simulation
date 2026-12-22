@@ -62,6 +62,17 @@ public static class ResearchExecutionEndpoints
         group.MapPost("/projects/{projectId:guid}/executions", SubmitAsync);
         group.MapGet("/projects/{projectId:guid}/executions", async (Guid projectId, int? limit, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
             Reply(await service.HistoryAsync(Owner(ctx), projectId, limit ?? 100, ct)));
+                group.MapGet(
+            "/projects/{projectId:guid}/executions/active",
+            async (
+                Guid projectId,
+                HttpContext ctx,
+                IResearchExecutionService service,
+                CancellationToken ct) =>
+                Reply(await service.ActiveAsync(
+                    Owner(ctx),
+                    projectId,
+                    ct)));
         group.MapGet("/executions/{executionId:guid}", async (Guid executionId, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
             Reply(await service.GetAsync(Owner(ctx), executionId, ct)));
         group.MapPost("/executions/{executionId:guid}/cancel", async (Guid executionId, HttpContext ctx, IAntiforgery csrf, IResearchExecutionService service, CancellationToken ct) =>

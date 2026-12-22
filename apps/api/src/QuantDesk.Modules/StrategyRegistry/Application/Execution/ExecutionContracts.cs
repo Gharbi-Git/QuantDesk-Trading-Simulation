@@ -12,15 +12,48 @@ public sealed record ExecutionReply(int Status, object Body);
 
 public interface IResearchExecutionService
 {
-    Task<ExecutionReply> SubmitAsync(Guid owner, ExecutionIntent intent, string idempotencyKey, CancellationToken ct);
-    Task<ExecutionReply> GetAsync(Guid owner, Guid id, CancellationToken ct);
-    Task<ExecutionReply> CancelAsync(Guid owner, Guid id, CancellationToken ct);
-    Task<ExecutionReply> ResultAsync(Guid owner, Guid id, CancellationToken ct);
-    Task<ExecutionReply> EventsAsync(Guid owner, Guid id, long after, int limit, CancellationToken ct);
-    Task<ExecutionReply> HistoryAsync(Guid owner, Guid project, int limit, CancellationToken ct);
-    Task ExpireAsync(CancellationToken ct);
-}
+    Task<ExecutionReply> SubmitAsync(
+        Guid owner,
+        ExecutionIntent intent,
+        string idempotencyKey,
+        CancellationToken ct);
 
+    Task<ExecutionReply> GetAsync(
+        Guid owner,
+        Guid id,
+        CancellationToken ct);
+
+    Task<ExecutionReply> CancelAsync(
+        Guid owner,
+        Guid id,
+        CancellationToken ct);
+
+    Task<ExecutionReply> ResultAsync(
+        Guid owner,
+        Guid id,
+        CancellationToken ct);
+
+    Task<ExecutionReply> EventsAsync(
+        Guid owner,
+        Guid id,
+        long after,
+        int limit,
+        CancellationToken ct);
+
+    Task<ExecutionReply> HistoryAsync(
+        Guid owner,
+        Guid project,
+        int limit,
+        CancellationToken ct);
+
+    Task<ExecutionReply> ActiveAsync(
+        Guid owner,
+        Guid project,
+        CancellationToken ct);
+
+    Task ExpireAsync(
+        CancellationToken ct);
+}
 public static class ExecutionWire
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

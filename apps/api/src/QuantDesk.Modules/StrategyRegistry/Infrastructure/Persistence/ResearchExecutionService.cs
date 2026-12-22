@@ -246,6 +246,68 @@ return Ok(status);
         if (e.ResultJson is null) return ExecutionWire.Error(409, "RESULT_NOT_READY", "Result not available yet.", true);
         using var doc = JsonDocument.Parse(e.ResultJson); return Ok(doc.RootElement.Clone());
     }
+        public async Task<ExecutionReply> ActiveAsync(
+        Guid owner,
+        Guid project,
+        CancellationToken ct)
+    {
+        const int maxActiveExecutions = 200;
+
+        // StatusAsync can retrieve additional process evidence.
+        // All reads must therefore share a consistent snapshot.
+        await using var tx = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.RepeatableRead,
+            ct);
+
+        if (!await db.ResearchProjects.AnyAsync(
+                p => p.Id == project
+                    && p.OwnerUserId == owner
+                    && p.DeletedAtUtc == null,
+                ct))
+        {
+            return Missing();
+        }
+
+        // Filter active executions BEFORE applying
+        // the defensive response-size limit.
+        var entries = await Owned(owner)
+            .AsNoTracking()
+            .Where(e =>
+                e.ProjectId == project
+                && e.CompletedAtUtc == null)
+            .OrderByDescending(e => e.SubmittedAtUtc)
+            .ThenBy(e => e.Id)
+            .Take(maxActiveExecutions + 1)
+            .ToListAsync(ct);
+
+        // Detect overflow rather than returning an
+        // incomplete active execution set.
+        if (entries.Count > maxActiveExecutions)
+        {
+            return ExecutionWire.Error(
+                503,
+                "CAPACITY_UNAVAILABLE",
+                "The complete active execution set exceeds the discovery limit.",
+                true);
+        }
+
+        var active = new List<object>(entries.Count);
+
+        foreach (var execution in entries)
+        {
+            active.Add(new
+            {
+                status = await StatusAsync(execution, ct),
+                revisionId = execution.RevisionId,
+                entryPointFileId = execution.EntryPointFileId,
+                entryPointPath = execution.EntryPointPath
+            });
+        }
+
+        await tx.CommitAsync(ct);
+
+        return Ok(active.ToArray());
+    }
     public async Task<ExecutionReply> HistoryAsync(Guid owner, Guid project, int limit, CancellationToken ct)
     {
         if (limit is < 1 or > 200) return ExecutionWire.Error(400, "INVALID_REQUEST", "Limit must be 1 to 200.");

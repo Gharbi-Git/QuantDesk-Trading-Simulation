@@ -96,3 +96,4 @@ Idempotency keys are restricted to existing ASCII identifier rules (1–128) and
 3. Implement durable worker registration and credential lifecycle, transactional claims, leases, fencing, stop arbitration and recovery grants. Test stale/lost acknowledgements, no-redispatch and uncertain cleanup.
 4. Implement ordered QEC report ingestion and actual terminal result publication, verify output limits and idempotent acknowledgements, add persistent environment registry and daemon cold preparation acceptance.
 5. Run full backend-to-worker acceptance and integrated regression before any frontend work. Do not mark I1–I7 or I9/I10 complete based on this package.
+- GET `/api/research/projects/{projectId}/executions/active` — complete outstanding execution set, independent of historical pagination; returns HTTP 503 if the active set exceeds the defensive 200-entry response ceiling.
