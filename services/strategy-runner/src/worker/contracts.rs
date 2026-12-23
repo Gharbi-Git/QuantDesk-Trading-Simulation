@@ -110,7 +110,7 @@ impl Job {
             || !digest(&self.environment_digest)
             || self.entry_path.len() > 512
             || self.mode != "SCRIPT"
-            || self.policy_version != "mvp-001"
+            || self.policy_version != crate::runtime::sandbox_specification::POLICY_VERSION
             || self.resource_profile_id != "standard"
             || self.metadata.len() > 64 * 1024
             || self.archive_hex.is_empty()

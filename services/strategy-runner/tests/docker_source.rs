@@ -784,9 +784,9 @@ mod container_creation {
         for (option, expected) in [
             ("--user", "65532:65532"),
             ("--workdir", "/workspace"),
-            ("--cpus", "1.000"),
-            ("--memory", "1073741824"),
-            ("--memory-swap", "1073741824"),
+            ("--cpus", "4.000"),
+            ("--memory", "4294967296"),
+            ("--memory-swap", "4294967296"),
             ("--pids-limit", "32"),
             ("--shm-size", "1048576"),
         ] {
@@ -1136,11 +1136,11 @@ mod container_creation {
 
                     "UsernsMode": "",
 
-                    "NanoCpus": 1000000000_u64,
+                    "NanoCpus": 4000000000_u64,
 
-                    "Memory": 1073741824_u64,
+                    "Memory": 4294967296_u64,
 
-                    "MemorySwap": 1073741824_u64,
+                    "MemorySwap": 4294967296_u64,
 
                     "PidsLimit": 32,
 
@@ -1974,7 +1974,7 @@ mod container_creation {
 
             assert!(fixture.verify(&document).is_err());
 
-            fixture.reject("/HostConfig/Memory", json!("1073741824"));
+            fixture.reject("/HostConfig/Memory", json!("4294967296"));
 
             // CgroupParent is now mandatory.
             let mut document = fixture.document();
@@ -2011,7 +2011,7 @@ mod container_creation {
 
             let duplicate = valid.replacen(
                 "\"HostConfig\":{",
-                "\"HostConfig\":{\"Memory\":1073741824,",
+                "\"HostConfig\":{\"Memory\":4294967296,",
                 1,
             );
 

@@ -2,14 +2,14 @@
   "settings": {
     "workerId": "quantdesk-worker-01",
     "budget": {
-      "slots": 2,
-      "perResearcher": 1,
-      "cpuMillicores": 2000,
-      "memoryBytes": 2147483648,
-      "writableBytes": 536870912,
-      "processes": 64,
-      "outputBytes": 2097152
-    },
+    "slots": 1,
+    "perResearcher": 1,
+    "cpuMillicores": 4000,
+    "memoryBytes": 4294967296,
+    "writableBytes": 268435456,
+    "processes": 32,
+    "outputBytes": 1048576
+},
     "heartbeatMs": 1000,
     "marginMs": 2000,
     "pollMs": 500,

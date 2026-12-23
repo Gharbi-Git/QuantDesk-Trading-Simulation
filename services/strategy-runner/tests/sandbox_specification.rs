@@ -133,7 +133,7 @@ fn creates_valid_script_specification() {
 
     assert_eq!(specification.resource_profile_id(), "standard");
 
-    assert_eq!(specification.policy_version(), "mvp-001");
+    assert_eq!(specification.policy_version(), "mvp-002");
 }
 
 #[test]
@@ -181,8 +181,8 @@ fn preserves_exact_standard_resource_limits() {
     let specification = valid_specification();
 
     let expected = ResourceLimits {
-        cpu_millicores: 1000,
-        memory_bytes: 1_073_741_824,
+        cpu_millicores: 4000,
+        memory_bytes: 4_294_967_296,
         wall_time_ms: 60_000,
         max_processes: 32,
         writable_bytes: 268_435_456,
@@ -473,7 +473,7 @@ fn rejects_unavailable_policy_versions() {
     let approved = approved_environment();
     let parameters = json!({});
 
-    for version in ["", "mvp-000", "mvp-002", "latest"] {
+    for version in ["", "mvp-000", "mvp-001", "latest"] {
         let mut launch = request(approved.identity(), &parameters);
 
         launch.policy_version = version;
@@ -498,7 +498,7 @@ fn rejects_changes_to_every_resolved_resource_limit() {
             ..standard
         },
         ResourceLimits {
-            memory_bytes: 4_294_967_296,
+            memory_bytes: 2_147_483_648,
             ..standard
         },
         ResourceLimits {

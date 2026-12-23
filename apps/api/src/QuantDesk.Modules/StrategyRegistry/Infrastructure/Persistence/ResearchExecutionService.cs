@@ -12,6 +12,8 @@ namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchiveReader archives,
     TimeProvider clock, IReadOnlyList<ApprovedExecutionEnvironment> environments) : IResearchExecutionService
 {
+    internal const string PolicyVersion = "mvp-002";
+
     // Single database-wide admission lock; all writes in this baseline share it.
     // Do not enable a second claiming writer without the same transactional invariant.
     private DateTime Now() => ResearchCoordinatorTransaction.Now(clock);
@@ -109,9 +111,21 @@ private async Task<object> StatusAsync(
 
     return result;
 }
-    private static object Limits() => new { cpuMillicores = 1000, memoryBytes = 1073741824, wallTimeMs = 60000,
-        maxProcesses = 32, writableBytes = 268435456, maxWritableFiles = 1024, maxOutputBytes = 1048576,
-        maxDatasetBytes = 0, maxDatasetCount = 0, maxArtifactBytes = 0, maxArtifactFileBytes = 0, maxArtifactCount = 0 };
+    private static object Limits() => new
+    {
+        cpuMillicores = 4000,
+        memoryBytes = 4294967296L,
+        wallTimeMs = 60000,
+        maxProcesses = 32,
+        writableBytes = 268435456,
+        maxWritableFiles = 1024,
+        maxOutputBytes = 1048576,
+        maxDatasetBytes = 0,
+        maxDatasetCount = 0,
+        maxArtifactBytes = 0,
+        maxArtifactFileBytes = 0,
+        maxArtifactCount = 0
+    };
     private static string Result(ResearchExecution e, Guid resultId, string state, DateTime completed)
     {
         using var doc = JsonDocument.Parse(e.SpecificationJson);
@@ -178,7 +192,7 @@ private async Task<object> StatusAsync(
         var specification = JsonSerializer.Serialize(new { mode = "SCRIPT", source = new { projectId = project.Id,
             revisionId = revision.Id, snapshotId = revision.Id, archiveRef = archive.Id, entryPointFileId = intent.EntryPointFileId,
             archiveDigest = archive.Digest, archiveSizeBytes = archive.CompressedSizeBytes, entryPointPath = path },
-            environment = env, resources = new { profileId = "standard", policyVersion = "mvp-001", limits = Limits() },
+            environment = env, resources = new { profileId = "standard", policyVersion = PolicyVersion, limits = Limits() },
             parameters = new Dictionary<string, object>(), datasets = Array.Empty<object>(), requiredCapabilities = new[] { "python-entrypoint", "process-output", "cancellation" } }, ExecutionWire.Json);
         var execution = ResearchExecution.Admit(owner, project.Id, revision.Id, revision.RevisionNumber, archive.Id,
             intent.EntryPointFileId, path, keyHash, fingerprint, specification, now);
@@ -246,18 +260,15 @@ return Ok(status);
         if (e.ResultJson is null) return ExecutionWire.Error(409, "RESULT_NOT_READY", "Result not available yet.", true);
         using var doc = JsonDocument.Parse(e.ResultJson); return Ok(doc.RootElement.Clone());
     }
-        public async Task<ExecutionReply> ActiveAsync(
+    public async Task<ExecutionReply> ActiveAsync(
         Guid owner,
         Guid project,
         CancellationToken ct)
     {
         const int maxActiveExecutions = 200;
 
-        // StatusAsync can retrieve additional process evidence.
-        // All reads must therefore share a consistent snapshot.
         await using var tx = await db.Database.BeginTransactionAsync(
-            System.Data.IsolationLevel.RepeatableRead,
-            ct);
+            System.Data.IsolationLevel.RepeatableRead, ct);
 
         if (!await db.ResearchProjects.AnyAsync(
                 p => p.Id == project
@@ -268,20 +279,14 @@ return Ok(status);
             return Missing();
         }
 
-        // Filter active executions BEFORE applying
-        // the defensive response-size limit.
         var entries = await Owned(owner)
             .AsNoTracking()
-            .Where(e =>
-                e.ProjectId == project
-                && e.CompletedAtUtc == null)
+            .Where(e => e.ProjectId == project && e.CompletedAtUtc == null)
             .OrderByDescending(e => e.SubmittedAtUtc)
             .ThenBy(e => e.Id)
             .Take(maxActiveExecutions + 1)
             .ToListAsync(ct);
 
-        // Detect overflow rather than returning an
-        // incomplete active execution set.
         if (entries.Count > maxActiveExecutions)
         {
             return ExecutionWire.Error(
@@ -308,6 +313,7 @@ return Ok(status);
 
         return Ok(active.ToArray());
     }
+
     public async Task<ExecutionReply> HistoryAsync(Guid owner, Guid project, int limit, CancellationToken ct)
     {
         if (limit is < 1 or > 200) return ExecutionWire.Error(400, "INVALID_REQUEST", "Limit must be 1 to 200.");

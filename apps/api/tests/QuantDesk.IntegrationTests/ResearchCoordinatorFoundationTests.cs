@@ -532,7 +532,7 @@ public sealed class ResearchCoordinatorFoundationTests
             Assert.Equal(owner.ToString("D"), job.ResearcherId); Assert.Equal(revisionId.ToString("D"), job.RevisionId);
             Assert.Equal(sourceDigest, job.SourceDigest); Assert.Equal(environment.Digest, job.EnvironmentDigest);
             Assert.Equal("main", job.EntryId); Assert.Equal("main.py", job.EntryPath);
-            Assert.Equal("SCRIPT", job.Mode); Assert.Equal("mvp-001", job.PolicyVersion); Assert.Equal("standard", job.ResourceProfileId);
+            Assert.Equal("SCRIPT", job.Mode); Assert.Equal("mvp-002", job.PolicyVersion); Assert.Equal("standard", job.ResourceProfileId);
             Assert.Equal(originalBytes, Convert.FromHexString(job.ArchiveHex));
             using (var metadata = JsonDocument.Parse(job.Metadata))
             {

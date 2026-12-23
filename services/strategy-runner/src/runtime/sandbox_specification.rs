@@ -19,7 +19,7 @@ use super::dependency_environment::DependencyBinding;
 use super::sandbox_lifecycle::AttemptIdentity;
 use super::validated_workspace::ValidatedWorkspace;
 
-pub const POLICY_VERSION: &str = "mvp-001";
+pub const POLICY_VERSION: &str = "mvp-002";
 pub const RESOURCE_PROFILE_ID: &str = "standard";
 
 pub const ENVIRONMENT_PROFILE_ID: &str = "python-default";
@@ -76,8 +76,8 @@ pub struct ResourceLimits {
 }
 
 pub const STANDARD_SCRIPT_LIMITS: ResourceLimits = ResourceLimits {
-    cpu_millicores: 1000,
-    memory_bytes: 1_073_741_824,
+    cpu_millicores: 4000,
+    memory_bytes: 4_294_967_296,
     wall_time_ms: 60_000,
     max_processes: 32,
     writable_bytes: 268_435_456,

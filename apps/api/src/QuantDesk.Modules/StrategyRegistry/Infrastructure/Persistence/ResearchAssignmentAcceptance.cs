@@ -142,7 +142,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                     x.EnvironmentId == environment.GetProperty("environmentId").GetString() && x.Version == environment.GetProperty("version").GetString() &&
                     x.PythonVersion == environment.GetProperty("pythonVersion").GetString()) ||
                 spec.GetProperty("mode").GetString() != "SCRIPT" || resources.GetProperty("profileId").GetString() != "standard" ||
-                resources.GetProperty("policyVersion").GetString() != "mvp-001" || spec.GetProperty("parameters").EnumerateObject().Any() ||
+                resources.GetProperty("policyVersion").GetString() != ResearchExecutionService.PolicyVersion || spec.GetProperty("parameters").EnumerateObject().Any() ||
                 spec.GetProperty("datasets").GetArrayLength() != 0 ||
                 !spec.GetProperty("requiredCapabilities").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).SequenceEqual(Capabilities)) return null;
             if (archives.Read(archive).ResolvePythonEntryPoint(e.EntryPointFileId) != e.EntryPointPath || WorkerPrivateProtocol.Bytes(e.EntryPointPath) > 512) return null;
@@ -150,7 +150,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             var metadata = JsonSerializer.Serialize(new { archive.FormatVersion, archive.Digest, archive.CompressedSizeBytes,
                 archive.UncompressedSizeBytes, archive.EntryCount }, ExecutionWire.Json);
             return new(new(e.Id.ToString("D"), a.Id.ToString("D"), a.WorkerId, recovery ? 1 : a.FenceGeneration), e.OwnerUserId.ToString("D"),
-                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", "mvp-001", "standard", metadata, Convert.ToHexStringLower(bytes));
+                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", ResearchExecutionService.PolicyVersion, "standard", metadata, Convert.ToHexStringLower(bytes));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return null; }
     }

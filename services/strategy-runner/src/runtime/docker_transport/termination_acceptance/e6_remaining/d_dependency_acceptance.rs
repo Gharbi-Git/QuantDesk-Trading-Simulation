@@ -249,7 +249,7 @@ mod worker_acceptance {
             budget: Budget {
                 slots: 2,
                 per_researcher: 1,
-                cpu_millicores: 2000,
+                cpu_millicores: 2 * STANDARD_SCRIPT_LIMITS.cpu_millicores,
                 memory_bytes: 2 * STANDARD_SCRIPT_LIMITS.memory_bytes,
                 writable_bytes: 2 * STANDARD_SCRIPT_LIMITS.writable_bytes,
                 processes: 64,
