@@ -469,6 +469,30 @@ export function createServerResearchWorkspace(
   // 6. Cancel an outstanding load
   // ==========================================================
 
+  // A settled native run may have advanced the durable project revision.
+  // Never discard an editor working copy in order to display generated files.
+  async function refreshAfterRun(): Promise<boolean> {
+    if (isBusy() || state.requiresReload || state.status !== 'ready') return false
+    if (!state.dirty) return load()
+    const expected = state.baseline
+    try {
+      const remote = await persistence.load(projectId, new AbortController().signal)
+      if (state.baseline !== expected || isBusy() || state.status !== 'ready') return false
+      if (remote.revision?.id === expected?.revision?.id) return true
+      if (!state.dirty) return load()
+      publish({
+        ...state,
+        status: 'conflict',
+        requiresReload: true,
+        error: {code: 'REVISION_CONFLICT', status: 409,
+          message: 'The run published a newer project revision. Your unsaved edits are preserved; reconcile them before saving.'},
+      })
+      return false
+    } catch {
+      return false
+    }
+  }
+
   function cancelLoad(): void {
     const operation = activeLoad
 
@@ -1168,6 +1192,7 @@ async function restoreRevision(
     load,
 
     cancelLoad,
+    refreshAfterRun,
 replaceNodes,
 updateNodes,
 save,
@@ -1282,6 +1307,7 @@ export function useServerResearchWorkspace(
 
     load:
       controller.load,
+    refreshAfterRun: controller.refreshAfterRun,
 
     replaceNodes:
       controller.replaceNodes,

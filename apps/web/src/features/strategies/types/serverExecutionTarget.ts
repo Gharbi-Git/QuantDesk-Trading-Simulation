@@ -367,6 +367,7 @@ export function resolveServerExecutionTarget(
   let environmentProfileId: string | undefined
 
   let resourceProfileId: 'standard' | undefined
+  let workingDirectory: string | undefined
 
   if (action.kind === 'run-file') {
     entryPointFileId = action.fileId
@@ -538,6 +539,12 @@ export function resolveServerExecutionTarget(
       resourceProfileId = 'standard'
     }
 
+    workingDirectory = configuration.workingDirectory || undefined
+    if (workingDirectory !== undefined && !baseline.nodes.some(node =>
+      node.kind === 'folder' && getNodePath(baseline.nodes, node.id) === workingDirectory)) {
+      return blocked('CONFIGURATION_ENTRY_POINT_UNAVAILABLE', 'The selected working directory no longer exists.')
+    }
+
     entryPointFileId =
       configuration.entryPointFileId
 
@@ -636,6 +643,8 @@ export function resolveServerExecutionTarget(
     submission.resourceProfileId =
       resourceProfileId
   }
+
+  if (workingDirectory !== undefined) submission.workingDirectory = workingDirectory
 
   // Every returned field is detached from the
   // mutable editor source tree and catalog.

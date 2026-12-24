@@ -66,6 +66,7 @@ export interface ScriptExecutionSubmission {
   mode: 'SCRIPT'
   environmentProfileId?: string
   resourceProfileId?: 'standard'
+  workingDirectory?: string
   parameters?: Record<string, never>
   datasets?: []
 }

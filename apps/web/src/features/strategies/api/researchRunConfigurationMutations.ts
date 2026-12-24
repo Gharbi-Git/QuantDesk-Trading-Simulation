@@ -9,6 +9,7 @@ import type {
 
 import {
   decodeServerRunConfiguration,
+  validWorkingDirectory,
   SERVER_EXECUTION_MODES,
 } from './researchRunConfigurationCatalog'
 
@@ -32,6 +33,7 @@ export interface ServerRunConfigurationDraft {
 
   environmentProfileId: string | null
   resourceProfileId: string | null
+  workingDirectory?: string
 
   // Undefined means preserve the existing document
   // on update, or initialize {} on creation.
@@ -152,6 +154,9 @@ export function normalizeServerRunConfigurationDraft(
     }
   }
 
+  if (draft.workingDirectory !== undefined && !validWorkingDirectory(draft.workingDirectory)) {
+    return invalidRequest('Invalid working directory.')
+  }
     if (draft.parametersJson !== undefined) {
     try {
       parseExecutionParameters(
@@ -181,6 +186,7 @@ export function normalizeServerRunConfigurationDraft(
     resourceProfileId:
       draft.resourceProfileId,
 
+    ...(draft.workingDirectory !== undefined ? { workingDirectory: draft.workingDirectory } : {}),
     ...(draft.parametersJson !== undefined
       ? {
           parametersJson:
@@ -207,6 +213,7 @@ function assertMatchesDraft(
       !== draft.environmentProfileId
     || configuration.resourceProfileId
       !== draft.resourceProfileId
+    || (draft.workingDirectory !== undefined && (configuration.workingDirectory ?? "") !== draft.workingDirectory)
   ) {
     invalidResponse(
       'The server returned unexpected configuration metadata.',

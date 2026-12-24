@@ -634,6 +634,13 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("version");
 
+                    b.Property<string>("WorkingDirectory")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("")
+                        .HasColumnName("working_directory");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ProjectId", "EntryPointFileId")
@@ -666,6 +673,8 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_run_configurations_timestamps", "updated_at_utc >= created_at_utc");
 
                             t.HasCheckConstraint("ck_run_configurations_version", "version >= 0");
+
+                            t.HasCheckConstraint("ck_run_configurations_working_directory", "octet_length(working_directory) <= 512");
                         });
                 });
 
@@ -738,7 +747,7 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_source_archives_expanded_size", "uncompressed_size_bytes BETWEEN 1 AND 33554432");
 
-                            t.HasCheckConstraint("ck_source_archives_format_version", "format_version = '1.0'");
+                            t.HasCheckConstraint("ck_source_archives_format_version", "format_version IN ('1.0', '2.0')");
 
                             t.HasCheckConstraint("ck_source_archives_id", "id <> '00000000-0000-0000-0000-000000000000'::uuid");
 

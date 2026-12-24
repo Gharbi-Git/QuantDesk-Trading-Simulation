@@ -132,7 +132,7 @@ function detectChanges(
   if (
     before.kind === 'file'
     && after.kind === 'file'
-    && before.content !== after.content
+    && (before.binary !== after.binary || before.content !== after.content)
   ) {
     kinds.push('modified')
   }

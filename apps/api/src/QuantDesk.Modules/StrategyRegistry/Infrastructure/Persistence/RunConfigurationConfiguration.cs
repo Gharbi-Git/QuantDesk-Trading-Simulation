@@ -77,6 +77,10 @@ public sealed class RunConfigurationConfiguration
                 $"octet_length(parameters_json) BETWEEN 2 AND {ExecutionParameterRules.MaxDocumentBytes}");
 
             table.HasCheckConstraint(
+                "ck_run_configurations_working_directory",
+                "octet_length(working_directory) <= 512");
+
+            table.HasCheckConstraint(
                 "ck_run_configurations_version",
                 "version >= 0");
 
@@ -84,6 +88,12 @@ public sealed class RunConfigurationConfiguration
                 "ck_run_configurations_timestamps",
                 "updated_at_utc >= created_at_utc");
         });
+
+        entity.Property(configuration => configuration.WorkingDirectory)
+            .HasColumnName("working_directory")
+            .HasColumnType("text")
+            .HasDefaultValue("")
+            .IsRequired();
 
         entity.HasKey(configuration => configuration.Id);
 

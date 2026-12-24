@@ -23,14 +23,12 @@ import type {
   ExecutionEvent,
 } from '../../api/researchExecutionEvidence'
 import {
-  filterExecutionConsole,
   formatExecutionDiagnosticLocation,
   pageExecutionConsole,
   projectExecutionConsole,
 } from '../../types/executionConsole'
 
 import type {
-  ExecutionConsoleFilter,
   ExecutionConsoleModel,
 } from '../../types/executionConsole'
 import {
@@ -44,6 +42,9 @@ import {
   ExecutionHistoryPanel,
 } from './ExecutionHistoryPanel'
 
+import { consoleBlocks, exportConsole, readableConsoleText } from '../../types/researchConsolePresentation'
+import type { ConsoleView } from '../../types/researchConsolePresentation'
+import { downloadResearchBlob } from '../../types/researchDownload'
 import './execution-bottom-panel.css'
 
 type Props = {
@@ -174,7 +175,8 @@ function ObservedExecution({
         Execution: {executionId}
       </span>
 
-      <span className="rs-evidence-state">
+      <span className="rs-evidence-state"
+        data-state={state ?? "UNKNOWN"}>
         {interrupted
           ? `Last known: ${state ?? 'Awaiting status'}`
           : state ?? 'Awaiting status'}
@@ -183,153 +185,78 @@ function ObservedExecution({
   )
 }
 
-const filters: readonly {
-  value: ExecutionConsoleFilter
-  label: string
-}[] = [
-  {
-    value: 'all',
-    label: 'All events',
-  },
-  {
-    value: 'stdout',
-    label: 'stdout',
-  },
-  {
-    value: 'stderr',
-    label: 'stderr',
-  },
-  {
-    value: 'system',
-    label: 'System',
-  },
+const filters: readonly { value: ConsoleView; label: string }[] = [
+  { value: 'process', label: 'Console' },
+  { value: 'stdout', label: 'stdout' },
+  { value: 'stderr', label: 'stderr' },
+  { value: 'system', label: 'Lifecycle' },
+  { value: 'all', label: 'Raw events' },
 ]
 
-function ExecutionOutput({
-  model,
-}: {
-  model: ExecutionConsoleModel
-}) {
-  const [filter, setFilter] =
-    useState<ExecutionConsoleFilter>('all')
-
-  const [requestedPage, setRequestedPage] =
-    useState<number | null>(null)
-
-  const filteredEntries = useMemo(
-    () => filterExecutionConsole(model.entries, filter),
-    [model.entries, filter],
-  )
-
-  const page = pageExecutionConsole(
-    filteredEntries,
-    requestedPage,
-  )
-
+function ExecutionOutput({ model }: { model: ExecutionConsoleModel }) {
+  const [filter, setFilter] = useState<ConsoleView>('process')
+  const [search, setSearch] = useState('')
+  const [wrap, setWrap] = useState(true)
+  const [fullBlock, setFullBlock] = useState<number | null>(null)
+  const [message, setMessage] = useState('')
+  const [requestedPage, setRequestedPage] = useState<number | null>(null)
+  const blocks = useMemo(() => consoleBlocks(model.entries, filter, search), [model.entries, filter, search])
+  const page = pageExecutionConsole(blocks, requestedPage)
+  const raw = () => exportConsole(blocks, filter)
   return (
     <div className="rs-execution-evidence">
       {model.counts.truncations > 0 && (
-        <div
-          className="rs-evidence-truncation"
-          role="status"
-        >
-          The execution reported truncated output or
-          evidence. Some generated content may not have
-          been retained.
-
-          {' '}
-
-          <strong>
-            {model.counts.truncations}
-            {' '}
-            truncation event(s).
-          </strong>
+        <div className="rs-evidence-truncation" role="status">
+          Captured output is incomplete ({model.counts.truncations} truncation event(s)).
         </div>
       )}
-
-      {model.entries.length === 0 ? (
-        <div className="rs-execution-empty">
-          <strong>
-            No execution events received
-          </strong>
-
-          <span>
-            Server-generated execution evidence will
-            appear here when available.
-          </span>
+      <div className="rs-evidence-toolbar">
+        <div className="rs-evidence-filters" role="group" aria-label="Output view">
+          {filters.map(option => (
+            <button key={option.value} type="button" className="rs-evidence-button"
+              aria-pressed={filter === option.value}
+              onClick={() => { setFilter(option.value); setRequestedPage(null); setMessage('') }}>
+              {option.label}
+            </button>
+          ))}
         </div>
-      ) : (
-        <>
-          <div className="rs-evidence-toolbar">
-            <div
-              className="rs-evidence-filters"
-              role="group"
-              aria-label="Filter execution output"
-            >
-              {filters.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className="rs-evidence-button"
-                  aria-pressed={filter === option.value}
-                  onClick={() => {
-                    setFilter(option.value)
-                    setRequestedPage(null)
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+        <div className="rs-evidence-filters">
+          <input className="rs-console-search" type="search" aria-label="Search captured output"
+            placeholder="Find in output" value={search}
+            onChange={event => { setSearch(event.target.value); setRequestedPage(null); setMessage('') }} />
+          <button className="rs-evidence-button" type="button" aria-pressed={wrap}
+            onClick={() => setWrap(value => !value)}>Wrap</button>
+          <button className="rs-evidence-button" type="button" disabled={!blocks.length} onClick={async () => {
+            try { await navigator.clipboard.writeText(raw()); setMessage('Copied raw selected output.') }
+            catch { setMessage('Clipboard unavailable. Use Download instead.') }
+          }}>Copy</button>
+          <button className="rs-evidence-button" type="button" disabled={!blocks.length} onClick={() => {
+            downloadResearchBlob(new Blob([raw()], { type: 'text/plain;charset=utf-8' }), 'execution-' + filter + '.txt')
+          }}>Download</button>
+        </div>
+      </div>
 
-            <span className="rs-output-muted">
-              stdout: {model.counts.stdout}
-              {' · '}
-              stderr: {model.counts.stderr}
-            </span>
-          </div>
-
-          {page.items.length === 0 ? (
-            <div className="rs-execution-empty">
-              No events match the selected filter.
-            </div>
-          ) : (
-            <div
-              className="rs-evidence-entries"
-              aria-label="Ordered execution events"
-            >
-              {page.items.map((entry) => (
-                <div
-                  key={entry.sequence}
-                  className="rs-evidence-entry"
-                  data-kind={entry.kind}
-                >
-                  <span
-                    className="rs-evidence-sequence"
-                    title={entry.occurredAt}
-                  >
-                    #{entry.sequence}
-                  </span>
-
-                  <span className="rs-evidence-label">
-                    {entry.label}
-                  </span>
-
-                  <pre className="rs-evidence-text">
-                    {entry.text}
-                  </pre>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <EvidencePager
-            page={page}
-            followingLatest={requestedPage === null}
-            onPage={setRequestedPage}
-          />
-        </>
-      )}
+      <div className="rs-console-summary">
+        <span>{model.counts.stdout} stdout chunks · {model.counts.stderr} stderr chunks</span>
+        <span role="status">{message || (search ? blocks.length + ' matching blocks' : '')}</span>
+      </div>
+      <div className="rs-console-transcript" data-wrap={wrap}>
+        {!blocks.length && <div className="rs-execution-empty">
+          {search ? 'No matching output.' : filter === 'process'
+            ? 'No captured process output yet. Lifecycle shows server state.'
+            : 'No events in this view.'}
+        </div>}
+        {page.items.map(block => (
+          <article key={block.sequence} data-kind={block.kind} className="rs-console-block">
+            <header><strong>{block.label}</strong>
+              <span title={block.occurredAt}>#{block.sequence}{block.lastSequence !== block.sequence ? '–' + block.lastSequence : ''}</span>
+            </header>
+            <pre>{fullBlock === block.sequence ? readableConsoleText(block, filter) : readableConsoleText(block, filter).slice(0, 24000)}</pre>
+            {readableConsoleText(block, filter).length > 24000 && <button type="button" className="rs-evidence-button" onClick={() => setFullBlock(old => old === block.sequence ? null : block.sequence)}>{fullBlock === block.sequence ? 'Collapse long block' : 'Show full block (raw export is unchanged)'}</button>}
+          </article>
+        ))}
+      </div>
+      <EvidencePager page={page} followingLatest={requestedPage === null} onPage={setRequestedPage} />
     </div>
   )
 }
@@ -592,7 +519,7 @@ historyRefreshKey,
                 </div>
               )}
 
-              {serverExecution && submissionNotice && (
+              {serverExecution && submissionNotice && !resultTarget && (
                 <div
                   className="rs-execution-notice"
                   role="status"
@@ -611,7 +538,7 @@ historyRefreshKey,
                 </button>
               )}
 
-              {serverExecution && observationNotice && (
+              {serverExecution && observationNotice && !resultTarget && (
                 <div
                   className="rs-execution-notice"
                   role="status"
@@ -644,6 +571,10 @@ historyRefreshKey,
                     interrupted={observationInterrupted}
                   />
 
+                  {resultTarget && <div className="rs-console-completion">
+                    <span>Terminal evidence available</span>
+                    <button type="button" className="rs-evidence-button" onClick={() => onSelect('results')}>Inspect results</button>
+                  </div>}
                   <ExecutionOutput
                     key={evidenceKey}
                     model={model}
@@ -674,6 +605,7 @@ historyRefreshKey,
           )  : panel === 'results' ? (
   <ExecutionResultPanel
     target={serverExecution ? resultTarget : null}
+    active={activePanel === "results"}
   />
  ) : serverExecution ? (
   <ExecutionHistoryPanel

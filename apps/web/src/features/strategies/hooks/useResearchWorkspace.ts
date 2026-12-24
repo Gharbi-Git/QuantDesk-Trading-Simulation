@@ -90,7 +90,7 @@ export function useResearchWorkspace(
         return (
           isFile(node) &&
           isFile(saved) &&
-          node.content !== saved.content
+          (node.binary !== saved.binary || node.content !== saved.content)
         )
       })
       .map((node) => node.id),
@@ -247,7 +247,7 @@ autosave.delayMs, storageKey, saveError])
       if (
         !file ||
         !isFile(file) ||
-        file.content === content
+        file.binary || file.content === content
       ) {
         return previous
       }
@@ -354,6 +354,9 @@ export type ResearchWorkspace =
     'save'
   > & {
     save: () => boolean | Promise<boolean>
+    importFile?: (parentId: string | null, name: string, content: string, binary?: true) => string
+    importRelativeFile?: (path: string, content: string, binary?: true) => string
+    importTree?: (parentId: string | null, nodes: WorkspaceNode[]) => void
 
     /**
      * Server-backed workspaces may have an active

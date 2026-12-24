@@ -1272,3 +1272,23 @@ describe('Persisted execution configuration eligibility', () => {
     )
   })
 })
+
+describe('Persisted native working directory', () => {
+  it('binds a configured existing folder without changing the entry-point identity', () => {
+    const input = configuredInput()
+    input.configurations!.catalog!.items[0].configuration.workingDirectory = 'src'
+    const target = requireTarget(input)
+    expect(target.submission.workingDirectory).toBe('src')
+    expect(target.entryPointPath).toBe('src/pricing.PY')
+  })
+
+  it('blocks a configuration whose working directory was removed', () => {
+    const input = configuredInput()
+    input.configurations!.catalog!.items[0].configuration.workingDirectory = 'deleted'
+    expectBlocked(input, 'CONFIGURATION_ENTRY_POINT_UNAVAILABLE')
+  })
+
+  it('keeps direct Run File rooted at the project', () => {
+    expect(requireTarget(directInput()).submission.workingDirectory).toBeUndefined()
+  })
+})

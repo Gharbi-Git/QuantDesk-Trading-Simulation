@@ -1,0 +1,25 @@
+.rs-execution-plots { min-width: 0; }
+.rs-plot-card { margin: 12px 0; padding: 12px; border: 1px solid var(--rs-border); border-radius: 6px; min-width: 0; }
+.rs-plot-card h4 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--rs-text); overflow-wrap: anywhere; }
+.rs-plot-card canvas, .rs-plot-card img { display: block; width: 100%; max-width: 960px; height: auto; object-fit: contain; background: white; border-radius: 4px; }
+.rs-plot-legend, .rs-plot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; }
+.rs-plot-legend span { display: inline-flex; align-items: center; gap: 5px; color: var(--rs-text); font-size: 11px; }
+.rs-plot-legend i { width: 12px; height: 3px; display: inline-block; }
+.rs-plot-card details { color: var(--rs-muted); font-size: 12px; }
+.rs-plot-table { overflow: auto; max-height: 250px; margin-top: 8px; }
+.rs-plot-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.rs-plot-table th, .rs-plot-table td { padding: 5px 8px; border-bottom: 1px solid var(--rs-border); text-align: right; }
+.rs-plot-table th:first-child, .rs-plot-table td:first-child { text-align: left; }
+.rs-preview-select,.rs-point-values,.rs-plot-inspect { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.rs-preview-select button { max-width:100%; overflow-wrap:anywhere; text-align:left; }
+.rs-preview-select button[aria-pressed=true],.rs-plot-legend button[aria-pressed=true] { background:var(--rs-selection); color:var(--rs-accent); }
+.rs-plot-card { padding:clamp(8px,1.4vw,18px); margin:0; background:var(--rs-background); }
+.rs-plot-card canvas { background:var(--rs-background); max-width:none; }
+.rs-plot-image { overflow:auto; max-height: min(70vh,800px); background:var(--rs-panel); border:1px solid var(--rs-border); border-radius:8px; }
+.rs-plot-image img { margin:auto; max-width:none; }
+.rs-plot-image[data-actual=true] img { width:auto; max-width:none; }
+.rs-plot-inspect { padding:7px 0; color:var(--rs-muted); }
+.rs-plot-inspect input { flex:1; min-width:100px; accent-color:var(--rs-accent); }
+.rs-point-values { font-variant-numeric:tabular-nums; padding:8px; background:var(--rs-panel); border:1px solid var(--rs-border); border-radius:6px; }
+.rs-plot-table th { position:sticky;top:0;background:var(--rs-toolbar); color:var(--rs-accent); }
+.rs-plot-table td { max-width:360px; white-space:pre-wrap; overflow-wrap:anywhere; }

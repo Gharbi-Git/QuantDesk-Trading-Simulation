@@ -23,7 +23,7 @@ public sealed class SourceArchiveConfiguration
 
             table.HasCheckConstraint(
                 "ck_source_archives_format_version",
-                "format_version = '1.0'");
+                "format_version IN ('1.0', '2.0')");
 
             table.HasCheckConstraint(
                 "ck_source_archives_digest",

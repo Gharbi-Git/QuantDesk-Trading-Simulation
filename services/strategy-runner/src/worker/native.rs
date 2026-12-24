@@ -305,7 +305,7 @@ impl NativeRuntime {
         let validated = validate_source_archive(&archive, &metadata).map_err(err)?;
         let hierarchy = validate_workspace_hierarchy(&validated).map_err(err)?;
         let workspace = validate_workspace_paths(&hierarchy).map_err(err)?;
-        let spec = crate::runtime::sandbox_specification::SandboxSpecification::new(
+        let mut spec = crate::runtime::sandbox_specification::SandboxSpecification::new(
             LaunchRequest {
                 attempt: job.key.identity()?,
                 mode: &job.mode,
@@ -326,6 +326,7 @@ impl NativeRuntime {
             &workspace,
         )
         .map_err(err)?;
+        spec.bind_working_directory(&workspace, job.working_directory.as_deref().unwrap_or("")).map_err(err)?;
         Ok((spec, archive))
     }
     pub fn validate_job(&self, job: &Job) -> Result<(), String> {
@@ -481,8 +482,23 @@ impl NativeRuntime {
                 cleanup_observation: None,
                 process_start_observation: local.process_start_observation.cloned(),
                 process_exit_observation: local.process_exit_observation.cloned(),
+                workspace_tar_hex: None,
             }
         };
+        if spec.native_workspace() && evidence.outcome == "Succeeded" &&
+            !evidence.requires_reconciliation && execution.can_dispose_source() {
+            // Capture is independent of process stdout. Failure leaves no candidate;
+            // terminal settlement records that publication was unavailable.
+            match execution.collect_workspace(&transport, Instant::now() + Duration::from_secs(15)).await {
+                Ok(bytes) => {
+                    use std::fmt::Write;
+                    let mut hex = String::with_capacity(bytes.len() * 2);
+                    for byte in bytes { write!(&mut hex, "{byte:02x}").expect("writing to String"); }
+                    evidence.workspace_tar_hex = Some(hex);
+                }
+                Err(_) => eprintln!("worker native workspace capture unavailable"),
+            }
+        }
         if execution.can_dispose_source()
             && execution
                 .dispose_source(&transport, Instant::now() + Duration::from_secs(30))
@@ -537,7 +553,7 @@ impl NativeRuntime {
         .await
         .map_err(err)?;
         let a = report.after.state;
-        if a.execution != ProcessState::Absent
+        if report.after.keeper.is_some() || a.execution != ProcessState::Absent
             || a.stage != ProcessState::Absent
             || a.verify != ProcessState::Absent
             || a.parent != ParentState::Absent

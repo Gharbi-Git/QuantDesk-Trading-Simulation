@@ -43,7 +43,7 @@ use super::native_output::CaptureSession;
 
 use super::reference_gate::{
     GATE_EXIT_CANCELLED, GATE_EXIT_FAILURE, GATE_EXIT_TIMEOUT, GateError, MAX_COMMAND_LINE_BYTES,
-    MAX_STATUS_BYTES, gate_signal_handlers_ready,
+    MAX_STATUS_BYTES, bootstrap_signal_handlers_ready, gate_signal_handlers_ready,
 };
 
 use super::native_execution_watchdog::{
@@ -185,28 +185,30 @@ impl RuntimeBinding {
     pub fn exit_observation(&self) -> Option<&NativeProcessObservation> {
         self.exit_observed.as_ref()
     }
-    fn observe_script(&mut self, process: &PinnedProcess, gate: &ScriptGateCommand) {
-        // Same pinned process directory opened before release. It cannot be
-        // redirected to a reused PID. Both membership reads must match.
-        if self.script_observed.is_some() || !self.release_requested {
-            return;
-        }
+    fn bootstrap_ready(&self, process: &PinnedProcess, gate: &ScriptGateCommand) -> bool {
+        // The original proc directory stays pinned across exec. A different
+        // process, a substituted argv, or an unhandled release signal cannot
+        // authorize the next mutation. No researcher code runs at this stage.
         if process.membership().ok().as_ref() != Some(&self.process_path) {
-            return;
+            return false;
         }
         let Ok(argv) = process.read_file("cmdline", MAX_COMMAND_LINE_BYTES) else {
-            return;
+            return false;
         };
-        if !gate.matches_released_command_line(&argv)
-            || process.membership().ok().as_ref() != Some(&self.process_path)
-        {
-            return;
+        if !gate.matches_bootstrap_command_line(&argv) {
+            return false;
         }
-        self.script_observed = NativeProcessObservation::now(
-            "PINNED_SCRIPT_ARGV",
-            self.identity.runtime_id(),
-            self.pid,
-        );
+        let Ok(status) = process.read_file("status", MAX_STATUS_BYTES) else {
+            return false;
+        };
+        if !matches!(bootstrap_signal_handlers_ready(&status), Ok(true)) {
+            return false;
+        }
+        // Establish readiness for the replacement, not the previous gate.
+        process.membership().ok().as_ref() == Some(&self.process_path)
+            && process
+                .read_file("cmdline", MAX_COMMAND_LINE_BYTES)
+                .is_ok_and(|argv| gate.matches_bootstrap_command_line(&argv))
     }
     fn record_verified_exit(&mut self, exit: ReferenceExit) {
         self.verified_exit = Some(exit);
@@ -809,9 +811,6 @@ async fn observe_released_execution(
     creation: &ContainerCreationReceipt,
     image: &VerifiedImage,
     binding: &mut RuntimeBinding,
-    process: &PinnedProcess,
-    gate: &ScriptGateCommand,
-    lease: Option<&crate::worker::lease_guard::LeasePermit>,
     watchdog: &NativeExecutionWatchdog,
     cancellation: &AtomicBool,
     deadline: Instant,
@@ -819,10 +818,6 @@ async fn observe_released_execution(
     let mut sampling_failed = false;
 
     loop {
-        binding.observe_script(process, gate);
-        if let (Some(lease), Some(observed)) = (lease, binding.script_observation()) {
-            lease.observe_start(observed.clone());
-        }
         let observation = tokio::select! {
             biased;
 
@@ -1253,7 +1248,7 @@ pub(super) async fn execute_bound_reference(
         return Err(RuntimeBindingError::CancelledBeforeRelease);
     }
 
-    // Retain the binding before the one permitted release mutation.
+    // Retain the binding before the first trusted interpreter transition.
     let binding = binding_slot.insert(binding);
 
     // Attach to the exact running, verified, silent gate before authorizing
@@ -1322,97 +1317,137 @@ pub(super) async fn execute_bound_reference(
             Ok(ReleasedOutcome::Stop(reason))
         }
         (Ok(None), None) => Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure)),
-        (Ok(None), Some(release_deadline)) => async {
-            // The intent must be durable before the one gate mutation. A
-            // missing marker on restart is still UNKNOWN, including legacy runs.
-            if let Some(lease) = control.lease {
-                lease.persist_launch_intent().await
-                    .map_err(|_| RuntimeBindingError::LaunchJournalUnavailable)?;
-                // Fsync may consume the remaining authority. Never extend the
-                // originally selected dispatch deadline or revive a stopped lease.
-                if Instant::now() >= release_deadline || lease.deadline().is_none() {
+        (Ok(None), Some(release_deadline)) => {
+            async {
+                // Stage one replaces the initial gate with a trusted, silent
+                // script-specific interpreter. It cannot execute researcher source
+                // until the second release, even for an empty script.
+                if let Some(reason) =
+                    pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
+                {
+                    return Ok(ReleasedOutcome::Stop(reason));
+                }
+                if control
+                    .lease
+                    .is_some_and(|lease| lease.deadline().is_none())
+                {
                     return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
                 }
-            }
-            if let Some(reason) = pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref()) {
-                return Ok(ReleasedOutcome::Stop(reason));
-            }
-            binding.release_requested = true;
-            binding
-                .capture
-                .as_ref()
-                .expect("capture established before release")
-                .authorize_release();
-            let release_call =
-                transport.release_created_container(creation, cancellation, release_deadline);
-            tokio::pin!(release_call);
-            let release = loop {
-                tokio::select! {
-                    result = &mut release_call => break result.map_err(|_| RuntimeBindingError::TransportFailed),
-                    _ = tokio::time::sleep(Duration::from_millis(2)) => {
-                        binding.observe_script(&process, &expected_gate);
-                    }
-                }
-            };
+                let first = transport
+                    .release_created_container(creation, cancellation, release_deadline)
+                    .await
+                    .map_err(|_| RuntimeBindingError::TransportFailed)?;
+                verify_mutation_response(&first, creation)?;
 
-            let release = release.and_then(|output| verify_mutation_response(&output, creation));
-            if release.is_ok() {
-                binding.release_acknowledged = true;
-                // Keep the process observation if it is already available,
-                // but do not publish it until the release acknowledgement is durable.
-                binding.observe_script(&process, &expected_gate);
+                // There is no observation race: the replacement cannot proceed
+                // until we have independently observed its exact argv and both
+                // signal handlers. Do not retry an uncertain mutation.
+                loop {
+                    if let Some(reason) =
+                        pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
+                    {
+                        return Ok(ReleasedOutcome::Stop(reason));
+                    }
+                    if Instant::now() >= release_deadline
+                        || control
+                            .lease
+                            .is_some_and(|lease| lease.deadline().is_none())
+                    {
+                        return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
+                    }
+                    let observation =
+                        inspect_process(transport, creation, &image, release_deadline).await?;
+                    require_healthy_gate_launch(&observation, binding.pid(), binding.started_at())?;
+                    if binding.bootstrap_ready(&process, &expected_gate) {
+                        break;
+                    }
+                    wait_for_next_observation(release_deadline).await?;
+                }
+
+                // A durable launch intent is mandatory before the second mutation,
+                // which alone authorizes execution of the selected source.
                 if let Some(lease) = control.lease {
-                    lease.persist_launch_ack().await
+                    lease
+                        .persist_launch_intent()
+                        .await
                         .map_err(|_| RuntimeBindingError::LaunchJournalUnavailable)?;
                 }
-            }
-            match release {
-                Ok(())
-                    if control
-                        .lease
-                        .is_some_and(|lease| !lease.acknowledgement_valid(release_deadline)) =>
+                if let Some(reason) =
+                    pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
                 {
-                    // Verified Docker acknowledgement establishes the mutation,
-                    // not that it completed within the grant. Contain through the
-                    // existing owned termination path; never report normal success.
-                    let reason =
-                        pending_stop(&watchdog, cancellation, deadline, binding.capture.as_ref())
-                            .unwrap_or(StopReason::InfrastructureFailure);
-                    Ok(ReleasedOutcome::Stop(reason))
+                    return Ok(ReleasedOutcome::Stop(reason));
                 }
-                Ok(()) => {
-                    binding.observe_script(&process, &expected_gate);
-                    if let (Some(lease), Some(observed)) =
-                        (control.lease, binding.script_observation())
-                    {
-                        lease.observe_start(observed.clone());
-                    }
-
-                    #[cfg(test)]
-                    if super::owned_termination::TerminationFault::CrashAfterVerifiedRelease
-                        .is_set(transport)
-                    {
-                        println!("M05_E64_WORKER_EXIT_AFTER_VERIFIED_RELEASE");
-                        std::process::exit(73);
-                    }
-
-                    observe_released_execution(
-                        transport,
-                        creation,
-                        &image,
-                        binding,
-                        &process,
-                        &expected_gate,
-                        control.lease,
-                        &watchdog,
-                        cancellation,
-                        deadline,
-                    )
+                if Instant::now() >= release_deadline
+                    || control
+                        .lease
+                        .is_some_and(|lease| lease.deadline().is_none())
+                {
+                    return Ok(ReleasedOutcome::Stop(StopReason::InfrastructureFailure));
+                }
+                require_live_parent(parent.observe()?)?;
+                if !binding.bootstrap_ready(&process, &expected_gate) {
+                    return Err(RuntimeBindingError::InvalidBinding);
+                }
+                // Record the observation before releasing source; publish it only
+                // after the second mutation is acknowledged and journaled.
+                let observed = NativeProcessObservation::now(
+                    "PINNED_SCRIPT_ARGV",
+                    binding.identity.runtime_id(),
+                    binding.pid,
+                )
+                .ok_or(RuntimeBindingError::InvalidProcessIdentity)?;
+                binding.release_requested = true;
+                binding
+                    .capture
+                    .as_ref()
+                    .expect("capture established before release")
+                    .authorize_release();
+                let second = transport
+                    .release_script_bootstrap(creation, cancellation, release_deadline)
                     .await
+                    .map_err(|_| RuntimeBindingError::TransportFailed)?;
+                verify_mutation_response(&second, creation)?;
+                binding.release_acknowledged = true;
+                binding.script_observed = Some(observed.clone());
+                if let Some(lease) = control.lease {
+                    lease
+                        .persist_launch_ack()
+                        .await
+                        .map_err(|_| RuntimeBindingError::LaunchJournalUnavailable)?;
+                    if !lease.acknowledgement_valid(release_deadline) {
+                        let reason = pending_stop(
+                            &watchdog,
+                            cancellation,
+                            deadline,
+                            binding.capture.as_ref(),
+                        )
+                        .unwrap_or(StopReason::InfrastructureFailure);
+                        return Ok(ReleasedOutcome::Stop(reason));
+                    }
+                    lease.observe_start(observed);
                 }
-                Err(error) => Err(error),
+
+                #[cfg(test)]
+                if super::owned_termination::TerminationFault::CrashAfterVerifiedRelease
+                    .is_set(transport)
+                {
+                    println!("M05_E64_WORKER_EXIT_AFTER_VERIFIED_RELEASE");
+                    std::process::exit(73);
+                }
+
+                observe_released_execution(
+                    transport,
+                    creation,
+                    &image,
+                    binding,
+                    &watchdog,
+                    cancellation,
+                    deadline,
+                )
+                .await
             }
-        }.await,
+            .await
+        }
     };
 
     // Capture the stop decision before awaiting watchdog finalization, so

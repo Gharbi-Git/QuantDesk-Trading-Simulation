@@ -1,0 +1,47 @@
+{
+  "checkpoint": "M05-FE11R3",
+  "expectedBaseline": "26c929f plus unchanged backend/launch files from f3702ec",
+  "hashNormalization": "UTF-8 without BOM, LF line endings",
+  "files": [
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchExecutionRegistration.cs",
+      "baseSha256": "4e6bdf3f35087d601ced6afd9edfe45aac4ce489acc8bdb6a9fef3fb376498b8",
+      "replacementSha256": "1818f6c764bd934c127ed427ae9d55eaedef636d0043c6a73b5f28cd40de5dfb"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Execution/ResearchAssignmentAcceptanceContract.cs",
+      "baseSha256": "0a4ee7e696a94b1959f968845b3a6d570a22c380242cdc92ec0141720af1b43e",
+      "replacementSha256": "fb39ca0540a14b87bfc82d704afd3acf2ec966f902ae0ce327aec704a91e6e2e"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchAssignmentAcceptance.cs",
+      "baseSha256": "19e56dae57e253095fbfaa5ebc201f85b49e7bd175f282a23ace2e1c1a7208a1",
+      "replacementSha256": "8ccc48a0b27c6adfe0bd32b57efae38cb8e83f89e7ca41b4bd9db9cb65346c29"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchExecutionService.cs",
+      "baseSha256": "08892ef6d78d601c9d07d2c4826c7caeb3023f65744ae4d8d099332a23170443",
+      "replacementSha256": "79a8c92bd089e7109154c9b2c42d3ab518adecea6d1c2107a065f038625b6599"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchObservedRunSettlement.cs",
+      "baseSha256": "67effdd79e2629015ebd7ddd1dde7ecaafe5d4ce2a8591934468ffb0c183c2a5",
+      "replacementSha256": "6f6f2707935dbeed1c7d950b32af42b35e40852b3d309d19ce3c79a34106542d"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchWorkerDeliveryIntake.cs",
+      "baseSha256": "36c8165a853deafd61797914efd7e76edd5ee70621125c27e2b5f4d232d7051f",
+      "replacementSha256": "434641f4079bb210f44f10bfee017b128b5fab6f0ffc35cd35521e1fc95e04d1"
+    },
+    {
+      "path": "apps/api/tests/QuantDesk.IntegrationTests/ResearchMultiProjectDispatchTests.cs",
+      "baseSha256": null,
+      "replacementSha256": "e08356417cc3c5b8be80a7803273aef4fbb6b54f6ed242d4bd34eed6b695806a"
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/Start-I7FPilot.ps1",
+      "baseSha256": "2b3725fcf9a20967a514be802f4224520ad20864374ebab4445a857998332105",
+      "replacementSha256": "baa48fcbf167df01ab6fa5977f108578da7cb9fc676ca6458a5832ea5b8dbb51"
+    }
+  ]
+}

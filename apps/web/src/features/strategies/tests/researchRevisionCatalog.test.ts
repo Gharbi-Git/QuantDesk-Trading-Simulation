@@ -619,7 +619,7 @@ describe('Research revision archive metadata', () => {
         page({
           items: [
             revision(5, {
-              formatVersion: '2.0',
+              formatVersion: '3.0',
             }),
           ],
         }),

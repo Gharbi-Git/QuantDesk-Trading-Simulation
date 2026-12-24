@@ -18,7 +18,7 @@ public sealed record ResearchWorkspaceNodeResponse(
 
         var kind = node.Kind switch
         {
-            WorkspaceNodeKind.File => "file",
+            WorkspaceNodeKind.File => node.IsBinary ? "binary" : "file",
 
             WorkspaceNodeKind.Folder => "folder",
 

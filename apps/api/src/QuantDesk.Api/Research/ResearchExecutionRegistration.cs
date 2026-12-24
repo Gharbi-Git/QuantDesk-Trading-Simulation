@@ -22,9 +22,11 @@ public static class ResearchExecutionRegistration
         var enabled = section.GetValue<bool>("Enabled");
         var acceptance = enabled ? new ResearchAssignmentAcceptanceOptions(true, section["WorkerId"] ?? "",
             section.GetValue<Guid>("ProjectId"), section["EnvironmentDigest"] ?? "",
-            section.GetValue<bool>("EnableObservedRuns"), section["RuntimeImageId"], section.GetValue<bool>("EnableRecovery"), section.GetValue<bool>("EnableEnvironmentCoordination")) : ResearchAssignmentAcceptanceOptions.Disabled;
+            section.GetValue<bool>("EnableObservedRuns"), section["RuntimeImageId"], section.GetValue<bool>("EnableRecovery"),
+            section.GetValue<bool>("EnableEnvironmentCoordination"), section.GetValue<bool>("EnableAllProjects"), section.GetValue<bool>("EnableNativeWorkspace")) : ResearchAssignmentAcceptanceOptions.Disabled;
         if (enabled && (!host.IsDevelopment() || !configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance") ||
-            !acceptance.Valid || !environments.Any(e => e.Digest == acceptance.EnvironmentDigest)))
+            !acceptance.Valid || !environments.Any(e => e.Digest == acceptance.EnvironmentDigest) ||
+            (acceptance.EnableAllProjects && environments.Count(e => e.Digest == acceptance.EnvironmentDigest) != 1)))
             throw new InvalidOperationException("Assignment acceptance requires explicit local Development configuration and an approved environment.");
         services.AddSingleton(acceptance);
         services.AddScoped<IResearchAssignmentAcceptance, ResearchAssignmentAcceptance>();

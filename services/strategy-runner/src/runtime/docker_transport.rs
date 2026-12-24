@@ -910,6 +910,29 @@ impl DockerTransport {
         cancellation: &std::sync::atomic::AtomicBool,
         deadline: Instant,
     ) -> TransportResult<CapturedOutput> {
+        self.signal_gate(receipt, cancellation, deadline, false)
+            .await
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) async fn release_script_bootstrap(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        cancellation: &std::sync::atomic::AtomicBool,
+        deadline: Instant,
+    ) -> TransportResult<CapturedOutput> {
+        self.signal_gate(receipt, cancellation, deadline, true)
+            .await
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn signal_gate(
+        &self,
+        receipt: &ContainerCreationReceipt,
+        cancellation: &std::sync::atomic::AtomicBool,
+        deadline: Instant,
+        bootstrap: bool,
+    ) -> TransportResult<CapturedOutput> {
         if Instant::now() >= deadline {
             return Err(TransportError::DeadlineExceeded);
         }
@@ -926,7 +949,11 @@ impl DockerTransport {
         command.args([
             "container",
             "kill",
-            "--signal=SIGUSR1",
+            if bootstrap {
+                "--signal=SIGUSR2"
+            } else {
+                "--signal=SIGUSR1"
+            },
             receipt.identity().runtime_id(),
         ]);
 

@@ -1,4 +1,3 @@
-
 import {
   useEffect,
   useState,
@@ -12,12 +11,14 @@ import {
 import {
   createExecutionObserver,
   EMPTY_EXECUTION_OBSERVATION,
+  getExecutionObservationIdentity,
 } from '../types/executionObservation'
 
 import type {
   ExecutionSubmissionController,
   ExecutionSubmissionState,
 } from '../types/executionSubmission'
+
 
 export function useExecutionObservation(
   submissionController: ExecutionSubmissionController,
@@ -39,30 +40,52 @@ export function useExecutionObservation(
       ? submission.receipt
       : null
 
-  // Attach observation only after receiving
-  // the authoritative admission identity.
+  const recoveredStatus =
+    submission.phase === 'recovered'
+    || submission.phase === 'recovered-settled'
+      ? submission.recoveryTarget.status
+      : null
+
+  // Attach to the authoritative execution identity.
+  // Recovery must never fabricate an admission receipt.
 
   useEffect(() => {
     if (receipt) {
       observer.observe(receipt)
+    } else if (recoveredStatus) {
+      observer.observeRecovered(recoveredStatus)
     } else {
       observer.clear()
     }
 
     return observer.pause
-  }, [observer, receipt])
+  }, [
+    observer,
+    receipt,
+    recoveredStatus,
+  ])
 
-  // Hide previous-run evidence immediately
-  // when a new submission intent begins.
+  const identity =
+    receipt ?? recoveredStatus
+
+  const observed =
+    getExecutionObservationIdentity(snapshot)
+
+  // Evidence is visible only for the matching execution
+  // identity, submission timestamp and provenance.
 
   const state =
-    receipt
-    && snapshot.receipt?.executionId === receipt.executionId
+    identity
+    && observed
+    && observed.executionId.toLowerCase()
+      === identity.executionId.toLowerCase()
+    && observed.submittedAt === identity.submittedAt
+    && Boolean(snapshot.receipt) === Boolean(receipt)
       ? snapshot
       : EMPTY_EXECUTION_OBSERVATION
 
-  // The observer must confirm status and final events
-  // before releasing the submission controller.
+  // Both newly admitted and recovered executions require
+  // confirmed terminal status and final event evidence.
 
   useEffect(() => {
     if (
@@ -71,7 +94,10 @@ export function useExecutionObservation(
     ) {
       submissionController.settle(state.status)
     }
-  }, [submissionController, state])
+  }, [
+    submissionController,
+    state,
+  ])
 
   return {
     state,

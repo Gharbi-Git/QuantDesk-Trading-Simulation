@@ -1210,6 +1210,7 @@ app.MapResearchRunConfigurationEndpoints();
 app.MapResearchDatasetAttachmentEndpoints();
 app.MapResearchExecutionEndpoints();
 app.MapResearchWorkerAdmissionGate();
+app.MapResearchLibraryEndpoints();
 
 // -------------------------------------------------------
 // Start application

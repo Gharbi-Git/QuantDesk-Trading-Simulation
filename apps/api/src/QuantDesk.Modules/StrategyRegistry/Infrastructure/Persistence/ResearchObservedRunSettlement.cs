@@ -18,7 +18,8 @@ internal static class ResearchObservedRunSettlement
     private static async Task<ResearchWorkerClaimReceipt?> BoundClaimAsync(QuantDeskDbContext db, ResearchExecution e,
         ResearchExecutionAttempt a, ResearchAssignmentAcceptanceOptions? options, CancellationToken ct)
     {
-        if (options is not { Valid: true, EnableObservedRuns: true } || options.WorkerId != a.WorkerId || options.ProjectId != e.ProjectId) return null;
+        if (options is not { Valid: true, EnableObservedRuns: true } || options.WorkerId != a.WorkerId ||
+            !options.AllowsProject(e.ProjectId) || a.ExecutionId != e.Id || a.OwnerUserId != e.OwnerUserId) return null;
         var connection = db.Database.GetConnectionString();
         if (string.IsNullOrEmpty(connection)) return null;
         var parsed = new NpgsqlConnectionStringBuilder(connection);
@@ -138,8 +139,15 @@ internal static class ResearchObservedRunSettlement
             ["process"] = proposal.GetProperty("process"), ["output"] = proposal.GetProperty("output"), ["diagnostics"] = proposal.GetProperty("diagnostics"),
             ["structuredResults"] = new { status = "DISABLED", metrics = Array.Empty<object>(), tables = Array.Empty<object>(), charts = Array.Empty<object>() },
             ["artifacts"] = proposal.GetProperty("artifacts"), ["resourceUsage"] = proposal.GetProperty("resourceUsage"),
-            ["reproducibility"] = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string,object>(), datasets = Array.Empty<object>() }
+            ["reproducibility"] = ResearchExecutionService.Reproducibility(spec, source)
         };
+        if (spec.GetProperty("resources").GetProperty("policyVersion").GetString() == ResearchExecutionService.NativeWorkspacePolicy)
+        {
+            var cwd = spec.GetProperty("workingDirectory").GetString() ?? "";
+            result["workspacePublication"] = state == "SUCCEEDED" && stopReason is null && evidence.Outcome == "Succeeded"
+                ? await ResearchNativeWorkspacePublication.PublishAsync(db, e, evidence, cwd, now, ct)
+                : new ResearchNativeWorkspacePublication.Receipt("NOT_APPLICABLE", cwd);
+        }
         if (proposal.TryGetProperty("error",out var error)) result["error"] = error;
         if (stopReason is not null) result["stopReason"] = stopReason;
         var resultJson = JsonSerializer.Serialize(result,ExecutionWire.Json);

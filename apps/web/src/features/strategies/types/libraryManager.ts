@@ -45,7 +45,7 @@ export function inspectDependencyManifest(
     return { kind: 'missing' }
   }
 
-  if (node.kind !== 'file') {
+  if (node.kind !== 'file' || node.binary) {
     return { kind: 'not-file' }
   }
 

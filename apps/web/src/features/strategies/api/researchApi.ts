@@ -755,6 +755,27 @@ export function createResearchApiClient(
       })
     },
 
+    async downloadWorkspaceZip(projectId: ResearchGuid, signal?: AbortSignal): Promise<Blob> {
+      const response = await send(workspacePath(projectId) + '/zip', {
+        method: 'GET', headers: {Accept:'application/zip'}, signal,
+      })
+      if (!response.ok) throw await readHttpError(response, signal)
+      if (response.headers.get('content-type')?.split(';')[0] !== 'application/zip')
+        throw new ResearchApiError(0, 'INVALID_WORKSPACE_RESPONSE', 'Expected a ZIP download.')
+      return response.blob()
+    },
+
+    async parseWorkspaceZip(projectId: ResearchGuid, file: Blob, signal?: AbortSignal): Promise<unknown> {
+      if (file.size > 8 * 1024 * 1024)
+        throw new ResearchApiError(0, 'INVALID_WORKSPACE_REQUEST', 'ZIP exceeds 8 MiB.')
+      const token = await getCsrfToken(signal)
+      const response = await send(workspacePath(projectId) + '/zip/parse', {
+        method:'POST', headers:{'Content-Type':'application/zip',Accept:'application/json',[CSRF_HEADER]:token}, body:file, signal,
+      })
+      if (!response.ok) throw await readHttpError(response, signal)
+      return readJsonResponse(response, signal)
+    },
+
     saveWorkspace(
       projectId: ResearchGuid,
       request: SaveResearchWorkspaceRequest,

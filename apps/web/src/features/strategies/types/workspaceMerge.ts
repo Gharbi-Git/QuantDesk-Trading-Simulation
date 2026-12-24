@@ -108,7 +108,7 @@ export function areMergeNodesEqual(
     left.kind === 'file'
     && right.kind === 'file'
   ) {
-    return left.content === right.content
+    return left.binary === right.binary && left.content === right.content
   }
 
   return true

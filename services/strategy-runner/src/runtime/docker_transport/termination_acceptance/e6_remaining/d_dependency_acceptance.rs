@@ -287,6 +287,7 @@ mod worker_acceptance {
             policy_version: POLICY_VERSION.into(),
             resource_profile_id: RESOURCE_PROFILE_ID.into(),
             metadata: String::from_utf8(f.metadata.clone()).unwrap(),
+            working_directory: None,
             archive_hex: hex,
         }
     }

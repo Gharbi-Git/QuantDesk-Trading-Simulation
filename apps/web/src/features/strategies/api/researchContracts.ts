@@ -181,7 +181,7 @@ export interface ResearchWorkspaceFileNode {
     id: string;
     parentId: string | null;
     name: string;
-    kind: "file";
+    kind: "file" | "binary";
     content: string;
 }
 
@@ -239,7 +239,7 @@ export interface ResearchWorkspaceFileNodeRequest {
     id: string;
     parentId: string | null;
     name: string;
-    kind: "file";
+    kind: "file" | "binary";
     content: string;
 }
 

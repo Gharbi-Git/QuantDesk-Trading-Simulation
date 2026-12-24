@@ -711,3 +711,25 @@ fn specification_owns_its_validated_configuration() {
 
     assert_eq!(specification.argv()[3], "/workspace/main.py");
 }
+
+#[test]
+fn native_workspace_binds_only_a_saved_directory() {
+    use quantdesk_strategy_runner::runtime::sandbox_specification::NATIVE_WORKSPACE_POLICY;
+    let approved = approved_environment();
+    let parameters = json!({});
+    let mut launch = request(approved.identity(), &parameters);
+    launch.policy_version = NATIVE_WORKSPACE_POLICY;
+    let metadata = ArchiveMetadata::from_json(PORTABLE_METADATA).unwrap();
+    let archive = validate_source_archive(PORTABLE_ARCHIVE, &metadata).unwrap();
+    let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+    let workspace = validate_workspace_paths(&hierarchy).unwrap();
+    let mut specification = SandboxSpecification::new(launch, &approved, &workspace).unwrap();
+    assert_eq!(specification.policy_version(), NATIVE_WORKSPACE_POLICY);
+    assert!(specification.native_workspace());
+    specification.bind_working_directory(&workspace, "models").unwrap();
+    assert_eq!(specification.working_directory(), "/workspace/models");
+    assert!(specification.bind_working_directory(&workspace, "../models").is_err());
+    assert!(specification.bind_working_directory(&workspace, "main.py").is_err());
+    let mut legacy = valid_specification();
+    assert!(legacy.bind_working_directory(&workspace, "models").is_err());
+}

@@ -116,14 +116,8 @@ import {
   describeExecutionObservation,
   getExecutionObservationIdentity,
 } from '../types/executionObservation'
-
-import {
-  useExecutionRecovery,
-} from '../hooks/useExecutionRecovery'
-
-import {
-  ExecutionRecoveryPanel,
-} from '../components/workbench/ExecutionRecoveryPanel'
+import { useExecutionRecovery } from '../hooks/useExecutionRecovery'
+import { ExecutionRecoveryPanel } from '../components/workbench/ExecutionRecoveryPanel'
 import {
   researchExecutionApi,
 } from '../api/researchExecutionApi'
@@ -229,7 +223,9 @@ import { useResearchPreferences } from '../hooks/useResearchPreferences'
 import { ResearchThemeContext } from '../components/settings/ResearchThemeContext'
 import { ResearchSettingsDialog } from '../components/settings/ResearchSettingsDialog'
 
+import { useServerAutosave } from '../hooks/useServerAutosave'
 import './research-studio.css'
+import './research-identity.css'
 import '../components/workbench/advanced-editor.css'
 import '../components/groups/editor-groups.css'
 import '../components/settings/research-themes.css'
@@ -515,6 +511,8 @@ function SharedResearchWorkbench({
     useState(false)
   const [historyOpen, setHistoryOpen] =
     useState(false)
+  const [analysisMode, setAnalysisMode] = useState(false)
+  const [leavingWorkspace, setLeavingWorkspace] = useState(false)
 
   const layoutOwnerId =
     storage === 'server'
@@ -601,17 +599,14 @@ function SharedResearchWorkbench({
   const { state: observation, retry: retryObservation } = useExecutionObservation(
     submissionController, submissionState,
   )
-  const recoveryProjectId =
-    storage === 'server'
-      ? project.id
-      : null
+  const recoveryProjectId = storage === 'server'
+    ? project.id
+    : null
 
-  const executionRecovery =
-    useExecutionRecovery(
-      recoveryProjectId,
-      submissionController,
-    )
-
+  const executionRecovery = useExecutionRecovery(
+    recoveryProjectId,
+    submissionController,
+  )
 
   const [cancellationController] = useState(
     () => createExecutionCancellationController(
@@ -626,34 +621,24 @@ function SharedResearchWorkbench({
   )
 
   const currentExecutionIdentity =
-    getExecutionSubmissionIdentity(
-      submissionState,
-    )
+    getExecutionSubmissionIdentity(submissionState)
 
-  const cancellationExecutionId =
-    storage === 'server'
-      ? currentExecutionIdentity?.executionId ?? null
-      : null
+  const cancellationExecutionId = storage === 'server'
+    ? currentExecutionIdentity?.executionId ?? null
+    : null
 
-
-  const cancellationTarget:
-    ExecutionCancellationTarget | null =
-
+  const cancellationTarget: ExecutionCancellationTarget | null =
     cancellationExecutionId !== null
     && isExecutionAwaitingSettlement(submissionState)
       ? {
           executionId: cancellationExecutionId,
-
-          status:
-            observation.status?.executionId
-              === cancellationExecutionId
-              ? observation.status
-              : submissionState.phase === 'recovered'
-                ? submissionState.recoveryTarget.status
-                : null,
+          status: observation.status?.executionId === cancellationExecutionId
+            ? observation.status
+            : submissionState.phase === 'recovered'
+              ? submissionState.recoveryTarget.status
+              : null,
         }
       : null
-
 
   const cancellationBlockedReason =
     executionCancellationBlockReason(
@@ -663,8 +648,7 @@ function SharedResearchWorkbench({
 
   const retryCancellation =
     cancellationState.phase === 'uncertain'
-    && cancellationState.executionId
-      === cancellationTarget?.executionId
+    && cancellationState.executionId === cancellationTarget?.executionId
     && cancellationBlockedReason === null
 
   const cancellationNotice =
@@ -674,16 +658,12 @@ function SharedResearchWorkbench({
       observation.status,
     )
 
-
   const resultTarget = useMemo(() => {
-    if (storage !== 'server') {
-      return null
-    }
+    if (storage !== 'server') return null
 
     if (
       submissionState.phase === 'settled'
-      && submissionState.status.executionId
-        === submissionState.receipt.executionId
+      && submissionState.status.executionId === submissionState.receipt.executionId
     ) {
       return createExecutionResultTarget(
         submissionState.status,
@@ -703,17 +683,30 @@ function SharedResearchWorkbench({
     }
 
     return null
-  }, [
-    storage,
-    submissionState,
-  ])
+  }, [storage, submissionState])
 
+  const refreshedExecutionRef = useRef<string | null>(null)
+  const [runRefreshNotice, setRunRefreshNotice] = useState('')
+  const settledSuccess = (submissionState.phase === 'settled' || submissionState.phase === 'recovered-settled')
+    && submissionState.status.state === 'SUCCEEDED' ? submissionState.status.executionId : null
+  const refreshAfterRun = revisionRestoration?.refreshAfterRun
+  const workspaceRefreshStatus = revisionRestoration?.getSnapshot().status
+  useEffect(() => {
+    if (!settledSuccess || !refreshAfterRun || workspaceRefreshStatus !== 'ready' ||
+        refreshedExecutionRef.current === settledSuccess) return
+    refreshedExecutionRef.current = settledSuccess
+    setRunRefreshNotice('')
+    void refreshAfterRun().then(ok => {
+      if (!ok) setRunRefreshNotice('Run complete. Check workspace revision or reload after reconciling unsaved edits.')
+    })
+  }, [settledSuccess, refreshAfterRun, workspaceRefreshStatus])
 
   const recoveredExecutionId =
     submissionState.phase === 'recovered'
     || submissionState.phase === 'recovered-settled'
       ? submissionState.recoveryTarget.status.executionId
       : null
+
  const [localRunSettings, setLocalRunSettings] =
   useState<ProjectExecutionSettings>(
     () =>
@@ -756,6 +749,7 @@ const toolbarExecutionTarget = resolveServerExecutionTarget({
   configurations: serverRunConfigurations?.getSnapshot(),
 })
 const executionBlockedReason = executionSubmissionBlockReason(submissionState)
+  ?? executionRecovery.getRunBlockReason(recoveryProjectId)
   ?? (toolbarExecutionTarget.ok ? null : toolbarExecutionTarget.reason)
 
 const unavailableConfigurationIds =
@@ -780,6 +774,18 @@ const unavailableConfigurationIds =
 
   const [focusMode, setFocusMode] =
     useState(false)
+
+  useEffect(() => {
+    if (recoveredExecutionId === null) return
+
+    setFocusMode(false)
+    setActiveBottomPanel('output')
+    setOutputVisible(true)
+  }, [
+    recoveredExecutionId,
+    setActiveBottomPanel,
+    setOutputVisible,
+  ])
 
   const [searchQuery, setSearchQuery] =
     useState('')
@@ -821,11 +827,26 @@ const unavailableConfigurationIds =
   // 7. Derived workbench state
   // ==========================================================
 
-  const showSidebar =
-    sidebarVisible && !focusMode
+  const showSidebar = sidebarVisible && !focusMode && !analysisMode
+  const showOutput = analysisMode || (outputVisible && !focusMode)
 
-  const showOutput =
-    outputVisible && !focusMode
+  useServerAutosave(
+    revisionRestoration?.getSnapshot,
+    revisionRestoration?.subscribe,
+    workspace.save,
+    preferences.files,
+    storage !== 'server' || leavingWorkspace || historyOpen || settingsOpen
+      || Boolean(runConfigDialog) || Boolean(liveConflict?.isOpen()),
+  )
+
+  function selectAnalysisMode(enabled: boolean) {
+    setAnalysisMode(enabled)
+    setFocusMode(false)
+    if (enabled) {
+      setOutputVisible(true)
+      setActiveBottomPanel('results')
+    }
+  }
 
   useEffect(() => {
     if (!showSidebar || activity !== 'search') {
@@ -1145,12 +1166,14 @@ const unavailableConfigurationIds =
   // ==========================================================
 
   function showExplorer() {
+    setAnalysisMode(false)
     setFocusMode(false)
     setActivity('explorer')
     setSidebarVisible(true)
   }
 
   function selectActivity(next: WorkbenchActivity) {
+    setAnalysisMode(false)
     setFocusMode(false)
     setTabMenu(null)
 
@@ -1436,6 +1459,7 @@ const unavailableConfigurationIds =
       return true
     }
 
+    setLeavingWorkspace(true)
     setLeavePromptOpen(true)
 
     let leaving = false
@@ -1529,6 +1553,7 @@ const unavailableConfigurationIds =
       return true
     } finally {
       if (!leaving) {
+        setLeavingWorkspace(false)
         setLeavePromptOpen(false)
       }
     }
@@ -1669,19 +1694,15 @@ function handleExecutionAction(
     const currentSubmission =
       submissionController.getSnapshot()
 
-    const identity =
-      getExecutionSubmissionIdentity(
-        currentSubmission,
-      )
+    const identity = getExecutionSubmissionIdentity(
+      currentSubmission,
+    )
 
     if (
       storage !== 'server'
-      || !isExecutionAwaitingSettlement(
-        currentSubmission,
-      )
+      || !isExecutionAwaitingSettlement(currentSubmission)
       || cancellationTarget === null
-      || cancellationTarget.executionId
-        !== identity?.executionId
+      || cancellationTarget.executionId !== identity?.executionId
     ) {
       showExecutionNotice(
         'No current execution to stop.',
@@ -1724,20 +1745,20 @@ function handleExecutionAction(
     return
   }
 
-  const recoveryBlock =
-    executionRecovery.getRunBlockReason(
-      recoveryProjectId,
-    )
+  const recoveryBlock = executionRecovery.getRunBlockReason(
+    recoveryProjectId,
+  )
 
   if (recoveryBlock !== null) {
     showExecutionNotice(recoveryBlock)
-
     return
   }
 
   const resolved = resolveServerExecutionTarget({
     storage,
+
     projectId: project.id,
+
     action,
 
     workspace:
@@ -1749,8 +1770,8 @@ function handleExecutionAction(
 
   if (!resolved.ok) {
     showExecutionNotice(
-      'Execution not submitted: '
-      + resolved.reason,
+      'Execution not submitted: ' +
+      resolved.reason,
     )
 
     return
@@ -1802,6 +1823,7 @@ function retryExecutionSubmission(): void {
         break
 
       case 'search':
+        setAnalysisMode(false)
         setFocusMode(false)
         setActivity('search')
         setSidebarVisible(true)
@@ -1813,17 +1835,20 @@ function retryExecutionSubmission(): void {
         break
 
       case 'show-libraries':
+        setAnalysisMode(false)
         setFocusMode(false)
         setActivity('libraries')
         setSidebarVisible(true)
         break
 
       case 'sidebar':
+        setAnalysisMode(false)
         setFocusMode(false)
         setSidebarVisible(!showSidebar)
         break
 
       case 'output':
+        setAnalysisMode(false)
         setFocusMode(false)
         setOutputVisible(!showOutput)
         break
@@ -1868,6 +1893,7 @@ function retryExecutionSubmission(): void {
         break
 
       case 'focus':
+        setAnalysisMode(false)
         setFocusMode(
           (previous) => !previous,
         )
@@ -2166,6 +2192,7 @@ if (
       <div
         className="research-studio"
         data-research-theme={preferences.theme}
+        data-analysis-mode={analysisMode ? "true" : "false"}
         data-gramm="false"
         data-gramm_editor="false"
         data-enable-grammarly="false"
@@ -2190,9 +2217,11 @@ if (
             Research Studio
           </span>
 
-          <span className="rs-title-end">
-            {project.name}
-          </span>
+          <div className="rs-view-switch" role="group" aria-label="Workspace view">
+            <button type="button" aria-pressed={!analysisMode} onClick={() => selectAnalysisMode(false)}>Research</button>
+            <button type="button" aria-pressed={analysisMode} onClick={() => selectAnalysisMode(true)}>Analysis</button>
+          </div>
+          <span className="rs-title-end" title={project.name}>{project.name}</span>
         </header>
 
         {/* Workspace toolbar */}
@@ -2407,23 +2436,23 @@ if (
           </div>
         </div>
 
-       <ExecutionRecoveryPanel
-  recovery={executionRecovery.state}
-  onRefresh={() => {
-    void executionRecovery.refresh()
-  }}
-  onRecover={executionId => {
-    if (!executionRecovery.select(executionId)) {
-      showExecutionNotice(
-        'Unable to recover this execution. Refresh recovery discovery.',
-      )
-    }
-  }}
-/>
+        <ExecutionRecoveryPanel
+          recovery={executionRecovery.state}
+          onRefresh={() => {
+            void executionRecovery.refresh()
+          }}
+          onRecover={executionId => {
+            if (!executionRecovery.select(executionId)) {
+              showExecutionNotice(
+                'Unable to recover this execution. Refresh recovery discovery.',
+              )
+            }
+          }}
+        />
 
-{/* Main workbench */}
+        {/* Main workbench */}
 
-<main className="rs-workbench">
+        <main className="rs-workbench">
           {/* Activity bar */}
 
           {!focusMode && (
@@ -2515,6 +2544,8 @@ if (
               {activity === 'explorer' ? (
                 <WorkspaceExplorer
                   projectName={project.name}
+                  serverProjectId={storage === 'server' ? project.id : undefined}
+                  runRefreshNotice={runRefreshNotice}
                   workspace={workspace}
                   activeFileId={activeGroup.activeFileId}
                   expanded={expanded}
@@ -2539,6 +2570,10 @@ if (
               ) : activity === 'libraries' ? (
                 <LibraryManager
                   nodes={workspace.nodes}
+                  onCreateRequirements={() => {
+                    try { const id = workspace.create('file', null, 'requirements.txt'); setRootExpanded(true); openFile(id) }
+                    catch (error) { showExecutionNotice(error instanceof Error ? error.message : 'Could not create requirements.txt') }
+                  }}
                   onOpenFile={(id) => openFile(id)}
                 />
               ) : (
@@ -2768,7 +2803,7 @@ if (
 
             {/* Shared execution and output panel */}
 
-            {showOutput && (
+            {showOutput && !analysisMode && (
               <ResizeHandle
                 axis="vertical"
                 label="Resize bottom panel"
@@ -2805,10 +2840,9 @@ resultTarget={resultTarget}
     describeExecutionObservation(observation)
   }
   executionEvents={observation.events}
-observedExecutionId={
-  getExecutionObservationIdentity(observation)
-    ?.executionId ?? null
-}
+  observedExecutionId={
+    getExecutionObservationIdentity(observation)?.executionId ?? null
+  }
   observedState={
     observation.status?.state ?? null
   }
@@ -2844,7 +2878,7 @@ historyRefreshKey={
       : undefined
   }
   onSelect={setActiveBottomPanel}
-  onClose={() => setOutputVisible(false)}
+  onClose={() => { setAnalysisMode(false); setOutputVisible(false) }}
 />
             </AnimatedPanel>
           </section>
@@ -2950,12 +2984,12 @@ historyRefreshKey={
                 className="rs-focus-status"
                 title={
                   storage === 'server'
-                    ? 'Server autosave is not yet integrated'
+                    ? 'Automatically commits changes to the server when enabled'
                     : 'Automatic workspace saving is disabled'
                 }
               >
                 {storage === 'server'
-                  ? 'Manual server saves'
+                  ? (preferences.files.enabled ? 'Server autosave on' : 'Server autosave off')
                   : 'Autosave off'}
               </span>
             )}
@@ -3002,7 +3036,7 @@ historyRefreshKey={
                   role="status"
                   title={
                     draftRecovery.captureState.error ??
-                    'Unsaved source is captured in browser recovery storage'
+                    'Existing recovery backup is separate from committed server saves'
                   }
                 >
                   {draftRecovery.captureState.status === 'writing'
@@ -3046,31 +3080,25 @@ historyRefreshKey={
             >
               <CircleDashed size={12} aria-hidden="true" />
               {storage !== 'server'
-  ? 'Server project required'
-  : submissionState.phase === 'submitting'
-    ? 'Submitting execution'
-    : submissionState.phase === 'uncertain'
-      ? 'Admission uncertain'
-      : observation.phase === 'paused'
-        || observation.phase === 'retrying'
-        ? `${observation.status?.state ?? 'Admitted'} · observation interrupted`
-        : observation.status
-          ? observation.status.state
-            + (
-                observation.phase === 'settled'
-                  ? ''
-                  : ' · observing'
-              )
-          : submissionState.phase === 'settled'
-            || submissionState.phase === 'recovered-settled'
-            ? submissionState.status.state
-            : submissionState.phase === 'admitted'
-              ? 'Execution admitted'
-              : submissionState.phase === 'recovered'
-                ? 'Execution recovered'
-                : submissionState.phase === 'rejected'
-                  ? 'Admission rejected'
-                  : 'SCRIPT admission'}
+                ? 'Server project required'
+                : submissionState.phase === 'submitting'
+                  ? 'Submitting execution'
+                  : submissionState.phase === 'uncertain'
+                    ? 'Admission uncertain'
+                    : observation.phase === 'paused' || observation.phase === 'retrying'
+                      ? `${observation.status?.state ?? 'Admitted'} · observation interrupted`
+                      : observation.status
+                        ? observation.status.state + (observation.phase === 'settled' ? '' : ' · observing')
+                        : submissionState.phase === 'settled'
+                          || submissionState.phase === 'recovered-settled'
+                          ? submissionState.status.state
+                          : submissionState.phase === 'admitted'
+                            ? 'Execution admitted'
+                            : submissionState.phase === 'recovered'
+                              ? 'Execution recovered'
+                              : submissionState.phase === 'rejected'
+                        ? 'Admission rejected'
+                        : 'SCRIPT admission'}
             </span>
 
             <span>UTF-8</span>

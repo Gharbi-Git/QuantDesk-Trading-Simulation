@@ -44,6 +44,9 @@ pub const SHM_TMPFS: &str =
     "/dev/shm:rw,nosuid,nodev,noexec,size=1m,nr_inodes=128,uid=65532,gid=65532,mode=0700";
 pub const MQUEUE_TMPFS: &str =
     "/dev/mqueue:ro,nosuid,nodev,noexec,size=4k,nr_inodes=1,uid=0,gid=0,mode=0555";
+const NATIVE_OUTPUT_TMPFS: &str = "/outputs:rw,nosuid,nodev,noexec,size=16m,nr_inodes=64,uid=65532,gid=65532,mode=0700";
+const NATIVE_SCRATCH_TMPFS: &str = "/scratch:rw,nosuid,nodev,noexec,size=128m,nr_inodes=256,uid=65532,gid=65532,mode=0700";
+const NATIVE_TMPFS: &[&str] = &[NATIVE_OUTPUT_TMPFS, NATIVE_SCRATCH_TMPFS, SHM_TMPFS, MQUEUE_TMPFS];
 const BOUNDED_TMPFS: &[&str] = &[OUTPUT_TMPFS, SCRATCH_TMPFS, SHM_TMPFS, MQUEUE_TMPFS];
 #[cfg(target_os = "linux")]
 const LEGACY_TMPFS: &[&str] = &[OUTPUT_TMPFS, SCRATCH_TMPFS];
@@ -193,6 +196,8 @@ pub struct DockerContainerPlan {
     launch_mode: ContainerLaunchMode,
     tmpfs: &'static [&'static str],
     dependencies: Option<DependencyBinding>,
+    native_workspace: bool,
+    working_directory: String,
 }
 
 impl DockerContainerPlan {
@@ -232,7 +237,7 @@ impl DockerContainerPlan {
         source_plan: &SourceVolumePlan,
         launch_mode: ContainerLaunchMode,
     ) -> CreationResult<Self> {
-        Self::from_source_with_mounts(specification, source_plan, launch_mode, BOUNDED_TMPFS)
+        Self::from_source_with_mounts(specification, source_plan, launch_mode, if specification.native_workspace() { NATIVE_TMPFS } else { BOUNDED_TMPFS })
     }
 
     /// Legacy configuration is recognized only for abandoned-attempt cleanup.
@@ -332,12 +337,18 @@ impl DockerContainerPlan {
             launch_mode,
             tmpfs,
             dependencies: specification.dependencies().cloned(),
+            native_workspace: specification.native_workspace(),
+            working_directory: specification.working_directory().to_owned(),
         })
     }
 
     pub(super) fn permits_creation(&self) -> bool {
-        self.tmpfs == BOUNDED_TMPFS
+        self.tmpfs == if self.native_workspace { NATIVE_TMPFS } else { BOUNDED_TMPFS }
     }
+
+    pub(super) fn native_workspace(&self) -> bool { self.native_workspace }
+
+    pub(super) fn working_directory(&self) -> &str { &self.working_directory }
 
     pub(super) fn tmpfs_definitions(&self) -> &[&str] {
         self.tmpfs

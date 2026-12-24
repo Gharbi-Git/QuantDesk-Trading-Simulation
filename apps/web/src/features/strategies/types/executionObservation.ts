@@ -32,6 +32,7 @@ export type ExecutionObservationPhase =
 export interface ExecutionObservationState {
   readonly phase: ExecutionObservationPhase
   readonly receipt: ExecutionReceipt | null
+  readonly recoveredFrom: ExecutionStatus | null
   readonly status: ExecutionStatus | null
   readonly events: readonly ExecutionEvent[]
   readonly afterSequence: number
@@ -54,6 +55,7 @@ export const EMPTY_EXECUTION_OBSERVATION:
   ExecutionObservationState = Object.freeze({
     phase: 'idle',
     receipt: null,
+    recoveredFrom: null,
     status: null,
     events: Object.freeze([]),
     afterSequence: 0,
@@ -62,6 +64,14 @@ export const EMPTY_EXECUTION_OBSERVATION:
     consecutiveFailures: 0,
     error: null,
   })
+  export function getExecutionObservationIdentity(
+  state: ExecutionObservationState,
+): Pick<
+  ExecutionReceipt,
+  'executionId' | 'submittedAt'
+> | null {
+  return state.receipt ?? state.recoveredFrom
+}
 
 // ============================================================
 // 1. Cross-response consistency
@@ -91,13 +101,16 @@ function checkStatus(
   previous: ExecutionObservationState,
   next: ExecutionStatus,
 ): void {
+   const identity =
+    getExecutionObservationIdentity(previous)
+
   requireObservation(
-    previous.receipt
+    identity
     && sameId(
-      previous.receipt.executionId,
+      identity.executionId,
       next.executionId,
     )
-    && previous.receipt.submittedAt === next.submittedAt,
+    && identity.submittedAt === next.submittedAt,
     'Status identity mismatch.',
   )
 
@@ -143,15 +156,17 @@ function appendPage(
   previous: ExecutionObservationState,
   page: ExecutionEventPage,
 ): ExecutionObservationState {
+   const identity =
+    getExecutionObservationIdentity(previous)
+
   requireObservation(
-    previous.receipt
+    identity
     && sameId(
       page.executionId,
-      previous.receipt.executionId,
+      identity.executionId,
     ),
     'Event page identity mismatch.',
   )
-
   requireObservation(
     page.earliestAvailableSequence === 1
     && page.latestSequence >= previous.latestSequence,
@@ -281,13 +296,18 @@ function isSettled(
 export function describeExecutionObservation(
   state: ExecutionObservationState,
 ): string {
-  if (!state.receipt) return ''
+  const identity =
+    getExecutionObservationIdentity(state)
+
+  if (!identity) {
+    return ''
+  }
 
   const summary = state.status
-    ? `Execution ${state.receipt.executionId}: ${state.status.state}. `
+    ? `Execution ${identity.executionId}: ${state.status.state}. `
       + `State revision ${state.status.stateRevision}. `
       + `Events ${state.afterSequence}/${state.latestSequence}.`
-    : `Execution ${state.receipt.executionId}: awaiting authoritative status.`
+    : `Execution ${identity.executionId}: awaiting authoritative status.`
 
   if (state.phase === 'settled') {
     return summary + ' Terminal evidence confirmed.'
@@ -400,15 +420,17 @@ export function createExecutionObserver(
   // Retrieve status, then at most one ordered event page.
   // Schedule the next cycle only after the current cycle ends.
   // ----------------------------------------------------------
+async function poll(
+  token: number,
+): Promise<void> {
+  const identity =
+    getExecutionObservationIdentity(state)
 
-  async function poll(
-    token: number,
-  ): Promise<void> {
-    if (!current(token) || !state.receipt) {
-      return
-    }
+  if (!current(token) || !identity) {
+    return
+  }
 
-    const id = state.receipt.executionId
+  const id = identity.executionId
 
     const controller = new AbortController()
 
@@ -547,7 +569,7 @@ export function createExecutionObserver(
   function resume(): void {
     if (
       active
-      || !state.receipt
+      || !getExecutionObservationIdentity(state)
       || state.phase === 'settled'
     ) {
       return
@@ -569,6 +591,8 @@ export function createExecutionObserver(
         state.receipt.executionId,
         receipt.executionId,
       )
+      || state.receipt.submittedAt
+        !== receipt.submittedAt
     ) {
       pause()
 
@@ -576,6 +600,39 @@ export function createExecutionObserver(
         ...EMPTY_EXECUTION_OBSERVATION,
         phase: 'observing',
         receipt: { ...receipt },
+      })
+    }
+
+    if (state.phase !== 'paused') {
+      resume()
+    }
+  }
+
+
+  function observeRecovered(
+    status: ExecutionStatus,
+  ): void {
+    const previous = state.recoveredFrom
+
+    if (
+      !previous
+      || !sameId(
+        previous.executionId,
+        status.executionId,
+      )
+      || previous.submittedAt !== status.submittedAt
+    ) {
+      pause()
+
+      const discovered =
+        Object.freeze(structuredClone(status))
+
+      publish({
+        ...EMPTY_EXECUTION_OBSERVATION,
+        phase: 'observing',
+        recoveredFrom: discovered,
+        status: discovered,
+        latestSequence: discovered.latestEventSequence,
       })
     }
 
@@ -613,6 +670,7 @@ export function createExecutionObserver(
     getSnapshot,
     subscribe,
     observe,
+    observeRecovered,
     pause,
     clear,
     retry,

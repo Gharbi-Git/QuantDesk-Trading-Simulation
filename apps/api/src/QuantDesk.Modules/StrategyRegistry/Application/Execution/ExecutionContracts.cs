@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace QuantDesk.Modules.StrategyRegistry.Application.Execution;
 
 public sealed record ExecutionIntent(Guid ProjectId, Guid RevisionId, string EntryPointFileId,
-    string? EnvironmentProfileId, string? ResourceProfileId);
+    string? EnvironmentProfileId, string? ResourceProfileId, string? WorkingDirectory = null);
 
 public sealed record ApprovedExecutionEnvironment(string ProfileId, string EnvironmentId,
     string Version, string Digest, string PythonVersion);
@@ -32,6 +32,8 @@ public interface IResearchExecutionService
         Guid owner,
         Guid id,
         CancellationToken ct);
+
+    Task<ExecutionReply> WorkspaceCandidateAsync(Guid owner, Guid id, CancellationToken ct);
 
     Task<ExecutionReply> EventsAsync(
         Guid owner,

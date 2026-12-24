@@ -27,6 +27,7 @@ import {
 } from '../../types/executionConsole'
 
 
+import { ExecutionPlotsPanel } from './ExecutionPlotsPanel'
 import './execution-result-panel.css'
 
 type Detail = readonly [
@@ -77,9 +78,10 @@ function evidenceStatus(
 }
 
 function ResultEvidence({
-  result,
+  result, active,
 }: {
   result: ExecutionResult
+  active: boolean
 }) {
   const {
     process,
@@ -105,6 +107,41 @@ function ResultEvidence({
 
   return (
     <div className="rs-result-view">
+      <div className="rs-result-overview">
+        <div className="rs-result-heading">
+          <h3>{source.entryPointPath}</h3>
+          <span className="rs-result-state" data-state={result.state}>{result.state}</span>
+        </div>
+        <div className="rs-result-kpis">
+          <div><span>End-to-end time</span><strong>{(Math.max(0,Date.parse(result.completedAt)-Date.parse(result.submittedAt))/1000).toFixed(2)} s</strong></div>
+          <div><span>CPU time</span><strong>{resourceUsage.cpuTimeMs === undefined ? 'Not reported' : resourceUsage.cpuTimeMs + ' ms'}</strong></div>
+          <div><span>Output captured</span><strong>{(output.stdout.capturedBytes + output.stderr.capturedBytes).toLocaleString()} B</strong></div>
+          <div><span>Execution mode</span><strong>{reproducibility.mode}</strong></div>
+        </div>
+        {stopReason && <p className="rs-output-muted">Stop reason: {stopReason}</p>}
+        {error && <p className="rs-result-error">{error.code}: {error.message}</p>}
+      </div>
+      {result.workspacePublication && <section className="rs-result-section">
+        <div className="rs-result-heading"><h3>Project files</h3>
+          <span className="rs-result-state">{result.workspacePublication.status}</span></div>
+        <p>Working directory: {result.workspacePublication.workingDirectory || 'Project root'}</p>
+        <p role="status">{({
+          PUBLISHED: 'Changes saved in a new project revision. Open the files in Explorer.',
+          UNCHANGED: 'No project files changed.',
+          CONFLICT: 'The project changed during execution. The run did not overwrite it.',
+          REJECTED: 'Generated workspace exceeded its limits or contained unsupported entries. No changes saved.',
+          UNAVAILABLE: 'The worker could not verify a complete workspace capture. No changes saved.',
+          NOT_APPLICABLE: 'Only successfully settled runs can publish workspace changes.',
+        })[result.workspacePublication.status]}</p>
+        {result.workspacePublication.status === 'CONFLICT' && result.workspacePublication.candidateExpiresAt &&
+          <a className="rs-evidence-button" href={`/api/research/executions/${result.executionId}/workspace-candidate`}>
+            Download conflict workspace ZIP (available for 24 hours)
+          </a>}
+      </section>}
+      <ExecutionPlotsPanel key={result.resultId} result={result} active={active} />
+      <details className="rs-result-technical">
+        <summary>Execution evidence & reproducibility</summary>
+        <div className="rs-result-view">
       <section className="rs-result-section">
         <div className="rs-result-heading">
           <h3>
@@ -126,6 +163,7 @@ function ResultEvidence({
             ['Contract version', result.contractVersion],
             ['Submitted', result.submittedAt],
             ['Completed', result.completedAt],
+            ['Total elapsed (ms)', Math.max(0, Date.parse(result.completedAt) - Date.parse(result.submittedAt))],
             ['Stop reason', stopReason ?? 'None'],
           ]}
         />
@@ -243,6 +281,7 @@ function ResultEvidence({
           </div>
         )}
       </section>
+
 
       <section className="rs-result-section">
         <h3>
@@ -630,14 +669,17 @@ function ResultEvidence({
           />
         </details>
       </section>
+        </div>
+      </details>
     </div>
   )
 }
 
 export function ExecutionResultPanel({
-  target,
+  target, active = true,
 }: {
   target: ExecutionResultTarget | null
+  active?: boolean
 }) {
   const [controller] = useState(
     () => createExecutionResultController(
@@ -709,6 +751,7 @@ if (state.phase === 'ready') {
 
       <ResultEvidence
         result={state.result}
+        active={active}
       />
     </>
   )

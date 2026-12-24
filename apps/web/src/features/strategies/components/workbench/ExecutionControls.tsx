@@ -169,7 +169,7 @@ export function ExecutionControls({
         disabled={runDisabled}
         onClick={run}
       >
-        <Play size={16} />
+        <Play size={16} /> <span>Run</span>
       </button>
 
       <button
@@ -187,7 +187,7 @@ export function ExecutionControls({
         disabled={stopDisabled}
         onClick={stop}
       >
-        <Square size={14} />
+        <Square size={14} /> <span>Stop</span>
       </button>
 
       <button

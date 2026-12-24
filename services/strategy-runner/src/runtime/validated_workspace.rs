@@ -72,7 +72,7 @@ impl ValidatedWorkspaceEntry {
     }
 
     pub fn is_file(&self) -> bool {
-        self.kind == WorkspaceNodeKind::File
+        matches!(self.kind, WorkspaceNodeKind::File | WorkspaceNodeKind::Binary)
     }
 
     pub fn is_folder(&self) -> bool {
@@ -126,7 +126,7 @@ impl ValidatedWorkspace<'_> {
         })?;
 
         require(
-            entry.is_file() && is_python_filename(entry.relative_path()),
+            entry.kind() == WorkspaceNodeKind::File && is_python_filename(entry.relative_path()),
             "Entry point must identify a Python file.",
         )?;
 
@@ -195,6 +195,11 @@ pub fn validate_workspace_paths<'a>(
 
         if node.is_folder() {
             require(bytes.is_empty(), "Workspace folder contains source bytes.")?;
+        } else if node.kind() == WorkspaceNodeKind::File {
+            require(
+                std::str::from_utf8(bytes).is_ok(),
+                "Text file contains invalid UTF-8.",
+            )?;
         }
 
         let entry = ValidatedWorkspaceEntry {

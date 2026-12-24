@@ -176,6 +176,7 @@ function createNewDraft(
       environmentProfileId: null,
 
       resourceProfileId: null,
+      workingDirectory: "",
     },
 
     parameterText: '{}',
@@ -211,6 +212,7 @@ function createEditDraft(
 
       resourceProfileId:
         configuration.resourceProfileId,
+      workingDirectory: configuration.workingDirectory ?? "",
     },
 
     parameterText:
@@ -269,6 +271,9 @@ export function ServerRunConfigurationsDialog({
     .sort((first, second) =>
       first.path.localeCompare(second.path),
     )
+
+  const directories = committedNodes.filter(node => node.kind === 'folder')
+    .map(node => getNodePath(committedNodes, node.id)).sort()
 
   const [draft, setDraft] =
     useState<EditorDraft | null>(() => {
@@ -987,6 +992,18 @@ export function ServerRunConfigurationsDialog({
                       References follow stable file IDs.
                       Save new Python files before selecting them.
                     </small>
+                  </label>
+
+                  <label>
+                    Working directory
+                    <select value={draft.metadata.workingDirectory ?? ""}
+                      onChange={event => patchMetadata({workingDirectory: event.target.value})}>
+                      <option value="">Project root</option>
+                      {draft.metadata.workingDirectory && !directories.includes(draft.metadata.workingDirectory) &&
+                        <option value={draft.metadata.workingDirectory}>Missing: {draft.metadata.workingDirectory}</option>}
+                      {directories.map(path => <option key={path} value={path}>{path}</option>)}
+                    </select>
+                    <small>Relative Python reads and writes start here. Successful native runs save files back to the project.</small>
                   </label>
 
                   <label>

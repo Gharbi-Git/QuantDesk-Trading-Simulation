@@ -57,7 +57,7 @@ internal static class ResearchNeverAllocatedSettlement
             ["diagnostics"] = proposal.GetProperty("diagnostics"),
             ["structuredResults"] = new { status = "DISABLED", metrics = Array.Empty<object>(), tables = Array.Empty<object>(), charts = Array.Empty<object>() },
             ["artifacts"] = proposal.GetProperty("artifacts"), ["resourceUsage"] = proposal.GetProperty("resourceUsage"),
-            ["reproducibility"] = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string,object>(), datasets = Array.Empty<object>() }
+            ["reproducibility"] = ResearchExecutionService.Reproducibility(spec, source)
         };
         if (proposal.TryGetProperty("error", out var error)) result["error"] = error;
         if (e.StopReason is { } reason) result["stopReason"] = reason;

@@ -12,6 +12,8 @@ export type WorkspaceFile = {
   name: string
   kind: 'file'
   content: string
+  /** Base64 only in the transport/working copy; persisted ZIP stores native bytes. */
+  binary?: true
 }
 
 export type WorkspaceNode = WorkspaceFile | WorkspaceFolder
@@ -277,11 +279,12 @@ export function isValidWorkspace(
 
     if (
       node.kind === 'file' &&
-      typeof node.content !== 'string'
+      (typeof node.content !== 'string' || (node.binary !== undefined && node.binary !== true))
     ) {
       return false
     }
 
+    if (node.kind === 'folder' && node.binary !== undefined) return false
     if (ids.has(node.id)) return false
 
     ids.add(node.id)

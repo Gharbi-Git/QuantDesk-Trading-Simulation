@@ -26,9 +26,9 @@ from pathlib import Path
 
 PYTHON_EXECUTABLE = "/usr/local/bin/python3"
 
-LAUNCHER_PATH = Path(
-    "/gate-runtime/script_gate.py"
-)
+LAUNCHER_PATH = Path("/gate-runtime/script_gate.py")
+if not LAUNCHER_PATH.is_file():
+    LAUNCHER_PATH = Path(__file__).resolve().parents[1] / "src/runtime/script_gate.py"
 
 WORKSPACE = Path("/workspace")
 
@@ -115,7 +115,7 @@ class ScriptGateAcceptance(unittest.TestCase):
             directory.name
         )
 
-    def start_gate(self, *entry_arguments):
+    def start_gate(self, *entry_arguments, cwd=WORKSPACE):
         process = subprocess.Popen(
             [
                 PYTHON_EXECUTABLE,
@@ -123,7 +123,7 @@ class ScriptGateAcceptance(unittest.TestCase):
                 launcher_source(),
                 *entry_arguments,
             ],
-            cwd=WORKSPACE,
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -138,8 +138,10 @@ class ScriptGateAcceptance(unittest.TestCase):
 
         return process
 
-    def await_ready(self, process):
+    def await_ready(self, process, bootstrap=False):
         deadline = time.monotonic() + 5.0
+        mask = ((1 << (signal.SIGUSR2 - 1)) | (1 << (signal.SIGTERM - 1))
+                if bootstrap else REQUIRED_SIGNAL_MASK)
 
         while time.monotonic() < deadline:
             self.assertIsNone(
@@ -153,17 +155,22 @@ class ScriptGateAcceptance(unittest.TestCase):
 
             handlers_installed = (
                 fields["SigCgt"]
-                & REQUIRED_SIGNAL_MASK
-            ) == REQUIRED_SIGNAL_MASK
+                & mask
+            ) == mask
 
             unavailable = (
                 fields["SigBlk"]
                 | fields["SigIgn"]
                 | fields["SigPnd"]
                 | fields["ShdPnd"]
-            ) & REQUIRED_SIGNAL_MASK
+            ) & mask
 
             if handlers_installed and unavailable == 0:
+                if bootstrap:
+                    argv = Path(f"/proc/{process.pid}/cmdline").read_bytes().split(b"\0")
+                    self.assertEqual(argv[:5], [PYTHON_EXECUTABLE.encode(), b"-B", b"-u", b"-P", b"-c"])
+                    self.assertEqual(argv[5], launcher_source().encode("utf-8"))
+                    self.assertEqual(argv[6], b"--qd-script-bootstrap-v1")
                 return
 
             time.sleep(0.01)
@@ -276,9 +283,10 @@ class ScriptGateAcceptance(unittest.TestCase):
             "PASS researcher source remains unexecuted before release"
         )
 
-        process.send_signal(
-            signal.SIGUSR1
-        )
+        process.send_signal(signal.SIGUSR1)
+        self.await_ready(process, bootstrap=True)
+        self.assertFalse(marker.exists(), "First release executed user source")
+        process.send_signal(signal.SIGUSR2)
 
         stdout, stderr = process.communicate(
             timeout=10
@@ -309,6 +317,118 @@ class ScriptGateAcceptance(unittest.TestCase):
         print(
             "PASS ordinary sibling module import"
         )
+
+    def test_nested_script_can_import_project_root_package(self):
+        # Unique trusted test fixture in the project root. The ordinary
+        # script directory stays first in sys.path.
+        with tempfile.NamedTemporaryFile(
+            mode="w", prefix="qd_root_helper_", suffix=".py",
+            dir=WORKSPACE, delete=False, encoding="utf-8",
+        ) as module:
+            module.write("VALUE = 73\n")
+            module_path = Path(module.name)
+        self.addCleanup(module_path.unlink, missing_ok=True)
+        nested = self.root / "models"
+        nested.mkdir()
+        script = nested / "pipeline.py"
+        script.write_text(f"from {module_path.stem} import VALUE\nprint(VALUE)\n", encoding="utf-8")
+        process = self.start_gate(str(script))
+        self.await_ready(process)
+        process.send_signal(signal.SIGUSR1)
+        self.await_ready(process, bootstrap=True)
+        process.send_signal(signal.SIGUSR2)
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "73")
+
+    def test_native_working_directory_relative_write_and_import(self):
+        cwd = self.root / "data"
+        cwd.mkdir()
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (cwd / "local_helper.py").write_text("VALUE = 91\n", encoding="utf-8")
+        script = scripts / "main.py"
+        script.write_text(
+            "from local_helper import VALUE\nfrom pathlib import Path\n"
+            "Path('prices.csv').write_text(f'price\\n{VALUE}\\n')\nprint(VALUE)\n",
+            encoding="utf-8",
+        )
+        process = self.start_gate(str(script), cwd=cwd)
+        self.await_ready(process)
+        process.send_signal(signal.SIGUSR1)
+        self.await_ready(process, bootstrap=True)
+        self.assertFalse((cwd / "prices.csv").exists())
+        process.send_signal(signal.SIGUSR2)
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "91")
+        self.assertEqual((cwd / "prices.csv").read_text(), "price\n91\n")
+        self.assertFalse((scripts / "prices.csv").exists())
+
+    def test_fast_scripts_wait_for_second_release(self):
+        for source, expected_code, expected_out in (
+            ("", 0, ""),
+            ("print(42)", 0, "42\n"),
+            ("raise SystemExit(7)", 7, ""),
+            ("raise RuntimeError('expected failure')", 1, ""),
+        ):
+            with self.subTest(source=source):
+                script = self.root / "fast.py"
+                script.write_text(source, encoding="utf-8")
+                child = self.start_gate(str(script))
+                self.await_ready(child)
+                child.send_signal(signal.SIGUSR1)
+                self.await_ready(child, bootstrap=True)
+                # Prove readiness survives the old 50ms observation interval.
+                time.sleep(0.2)
+                self.assertIsNone(child.poll())
+                child.send_signal(signal.SIGUSR2)
+                stdout, stderr = child.communicate(timeout=5)
+                self.assertEqual(child.returncode, expected_code, stderr)
+                self.assertEqual(stdout, expected_out)
+
+    def test_cancellation_between_stages_never_executes_source(self):
+        script, marker = self.create_marker_script()
+        child = self.start_gate(str(script))
+        self.await_ready(child)
+        child.send_signal(signal.SIGUSR1)
+        self.await_ready(child, bootstrap=True)
+        child.send_signal(signal.SIGTERM)
+        stdout, stderr = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 143, stderr)
+        self.assertEqual(stdout, "")
+        self.assertFalse(marker.exists())
+
+    def test_unreleased_bootstrap_times_out(self):
+        script, marker = self.create_marker_script()
+        child = self.start_gate(str(script))
+        self.await_ready(child)
+        child.send_signal(signal.SIGUSR1)
+        self.await_ready(child, bootstrap=True)
+        stdout, stderr = child.communicate(timeout=35)
+        self.assertEqual(child.returncode, 124, stderr)
+        self.assertEqual(stdout, "")
+        self.assertFalse(marker.exists())
+
+    def test_spawn_process_pool_preserves_main_identity(self):
+        script = self.root / "parallel.py"
+        script.write_text(
+            "import multiprocessing as mp\n"
+            "from concurrent.futures import ProcessPoolExecutor\n"
+            "def compute(x): return x * x\n"
+            "if __name__ == '__main__':\n"
+            "    with ProcessPoolExecutor(2, mp_context=mp.get_context('spawn')) as pool:\n"
+            "        print(list(pool.map(compute, [2, 3])))\n",
+            encoding="utf-8",
+        )
+        child = self.start_gate(str(script))
+        self.await_ready(child)
+        child.send_signal(signal.SIGUSR1)
+        self.await_ready(child, bootstrap=True)
+        child.send_signal(signal.SIGUSR2)
+        stdout, stderr = child.communicate(timeout=10)
+        self.assertEqual(child.returncode, 0, stderr)
+        self.assertEqual(stdout, "[4, 9]\n")
 
     def test_cancellation_before_release_never_executes_source(self):
         script, marker = (

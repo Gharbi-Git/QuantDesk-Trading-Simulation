@@ -463,6 +463,7 @@ export interface ExecutionReproducibility {
   resources: ExecutionResourceEvidence
   parameters: ResearchJsonObject
   datasets: ExecutionDatasetEvidence[]
+  workingDirectory?: string
   runnerVersion?: string
   sdkVersion?: string
 }
@@ -487,6 +488,13 @@ export interface ExecutionResultBase {
 
   resourceUsage: ExecutionResourceUsage
   reproducibility: ExecutionReproducibility
+  workspacePublication?: {
+    status: 'PUBLISHED' | 'UNCHANGED' | 'CONFLICT' | 'REJECTED' | 'UNAVAILABLE' | 'NOT_APPLICABLE'
+    workingDirectory: string
+    revisionId?: string
+    candidateExpiresAt?: ResearchUtcDateTime
+    captureDigest?: string
+  }
 }
 
 export type SuccessfulExecutionResult =

@@ -36,6 +36,8 @@ const LAUNCHER_SOURCE: &str = include_str!("reference_gate.py");
 // Signal masks use bit position signal_number - 1.
 const SIGUSR1_MASK: u64 = 1 << 9;
 
+const SIGUSR2_MASK: u64 = 1 << 11;
+
 const SIGTERM_MASK: u64 = 1 << 14;
 
 const REQUIRED_SIGNAL_MASK: u64 = SIGUSR1_MASK | SIGTERM_MASK;
@@ -155,19 +157,18 @@ struct SignalStatus {
 }
 
 impl SignalStatus {
-    fn ready(self) -> bool {
+    fn ready(self, required: u64) -> bool {
         // Both cancellation and release handlers
         // must have been installed.
-        let handlers_installed = self.caught & REQUIRED_SIGNAL_MASK == REQUIRED_SIGNAL_MASK;
+        let handlers_installed = self.caught & required == required;
 
         // Neither signal may be blocked or ignored.
-        let signals_available =
-            self.blocked & REQUIRED_SIGNAL_MASK == 0 && self.ignored & REQUIRED_SIGNAL_MASK == 0;
+        let signals_available = self.blocked & required == 0 && self.ignored & required == 0;
 
         // Unexpected pending authorization or
         // cancellation must not establish readiness.
-        let no_pending_control_signals = self.pending & REQUIRED_SIGNAL_MASK == 0
-            && self.shared_pending & REQUIRED_SIGNAL_MASK == 0;
+        let no_pending_control_signals =
+            self.pending & required == 0 && self.shared_pending & required == 0;
 
         handlers_installed && signals_available && no_pending_control_signals
     }
@@ -181,7 +182,13 @@ impl SignalStatus {
 ///
 /// This does not establish complete runtime binding.
 pub fn gate_signal_handlers_ready(bytes: &[u8]) -> GateResult<bool> {
-    Ok(parse_signal_status(bytes)?.ready())
+    Ok(parse_signal_status(bytes)?.ready(REQUIRED_SIGNAL_MASK))
+}
+
+/// The replacement must catch SIGUSR2, which the original gate never
+/// installs. This excludes stale first-stage readiness during exec.
+pub fn bootstrap_signal_handlers_ready(bytes: &[u8]) -> GateResult<bool> {
+    Ok(parse_signal_status(bytes)?.ready(SIGUSR2_MASK | SIGTERM_MASK))
 }
 
 fn parse_signal_status(bytes: &[u8]) -> GateResult<SignalStatus> {
@@ -265,6 +272,27 @@ fn parse_signal_mask(value: &str) -> GateResult<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bootstrap_requires_distinct_release_signal() {
+        let second = SIGUSR2_MASK | SIGTERM_MASK;
+        assert_eq!(
+            bootstrap_signal_handlers_ready(status(second, 0, 0, 0, 0).as_bytes()),
+            Ok(true)
+        );
+        assert_eq!(
+            bootstrap_signal_handlers_ready(status(REQUIRED_SIGNAL_MASK, 0, 0, 0, 0).as_bytes()),
+            Ok(false)
+        );
+        assert_eq!(
+            bootstrap_signal_handlers_ready(status(second, 0, 0, SIGUSR2_MASK, 0).as_bytes()),
+            Ok(false)
+        );
+        assert_eq!(
+            bootstrap_signal_handlers_ready(status(second, SIGUSR2_MASK, 0, 0, 0).as_bytes()),
+            Ok(false)
+        );
+    }
 
     fn status(
         caught: u64,

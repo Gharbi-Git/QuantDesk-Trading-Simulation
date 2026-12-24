@@ -954,3 +954,541 @@ describe('Terminal admission lock release', () => {
     })
   })
 })
+
+// ============================================================
+// 5. Recovered execution admission and observation
+// ============================================================
+
+function recoveredTarget(
+  status: ExecutionStatus = queued,
+) {
+  return {
+    projectId: ID,
+    revisionId: OTHER,
+    entryPointFileId: 'main',
+    entryPointPath: 'main.py',
+    status,
+  }
+}
+
+
+function recoverySubmissionSetup() {
+  const submitExecution =
+    vi.fn<ExecutionSubmissionApi['submitExecution']>()
+
+  const createKey =
+    vi.fn(() => 'unexpected-recovery-key')
+
+  const controller =
+    createExecutionSubmissionController({
+      api: {
+        submitExecution,
+      },
+      createKey,
+    })
+
+  return {
+    controller,
+    submitExecution,
+    createKey,
+  }
+}
+
+
+describe('Recovered execution admission', () => {
+  it('recovers an execution without submitting or creating an idempotency key', () => {
+    const {
+      controller,
+      submitExecution,
+      createKey,
+    } = recoverySubmissionSetup()
+
+    expect(
+      controller.recover(recoveredTarget()),
+    ).toBe(true)
+
+    expect(
+      controller.getSnapshot(),
+    ).toMatchObject({
+      phase: 'recovered',
+      recoveryTarget: {
+        projectId: ID,
+        revisionId: OTHER,
+        status: queued,
+      },
+    })
+
+    expect(
+      controller.getSnapshot(),
+    ).not.toHaveProperty('receipt')
+
+    expect(
+      controller.getSnapshot(),
+    ).not.toHaveProperty('intent')
+
+    expect(submitExecution)
+      .not.toHaveBeenCalled()
+
+    expect(createKey)
+      .not.toHaveBeenCalled()
+  })
+
+  it('preserves the recovered execution snapshot independently', () => {
+    const {
+      controller,
+    } = recoverySubmissionSetup()
+
+    const discovered =
+      recoveredTarget()
+
+    controller.recover(discovered)
+
+    discovered.entryPointPath = 'changed.py'
+
+    const state =
+      controller.getSnapshot()
+
+    expect(state).toMatchObject({
+      phase: 'recovered',
+      recoveryTarget: {
+        entryPointPath: 'main.py',
+      },
+    })
+  })
+
+  it('blocks new submissions and admission retries while recovering', async () => {
+    const {
+      controller,
+      submitExecution,
+      createKey,
+    } = recoverySubmissionSetup()
+
+    controller.recover(recoveredTarget())
+
+    expect(
+      executionSubmissionBlockReason(
+        controller.getSnapshot(),
+      ),
+    ).not.toBeNull()
+
+    expect(
+      await controller.start(target()),
+    ).toBe(false)
+
+    expect(
+      await controller.retry(),
+    ).toBe(false)
+
+    expect(submitExecution)
+      .not.toHaveBeenCalled()
+
+    expect(createKey)
+      .not.toHaveBeenCalled()
+  })
+
+  it('rejects terminal executions as active recovery candidates', () => {
+    const {
+      controller,
+    } = recoverySubmissionSetup()
+
+    expect(
+      controller.recover(
+        recoveredTarget(terminal),
+      ),
+    ).toBe(false)
+
+    expect(
+      controller.getSnapshot().phase,
+    ).toBe('idle')
+  })
+
+  it('does not replace an existing admitted execution', async () => {
+    const {
+      controller,
+      submitExecution,
+    } = recoverySubmissionSetup()
+
+    submitExecution.mockResolvedValue(receipt)
+
+    await controller.start(target())
+
+    expect(
+      controller.recover(
+        recoveredTarget({
+          ...queued,
+          executionId: OTHER,
+        }),
+      ),
+    ).toBe(false)
+
+    expect(
+      controller.getSnapshot().phase,
+    ).toBe('admitted')
+  })
+
+  it('does not replace an unresolved admission', async () => {
+    const {
+      controller,
+      submitExecution,
+    } = recoverySubmissionSetup()
+
+    submitExecution.mockRejectedValue(
+      new Error('Connection interrupted'),
+    )
+
+    await controller.start(target())
+
+    expect(
+      controller.getSnapshot().phase,
+    ).toBe('uncertain')
+
+    expect(
+      controller.recover(recoveredTarget()),
+    ).toBe(false)
+
+    expect(
+      controller.getSnapshot().phase,
+    ).toBe('uncertain')
+  })
+
+  it('rejects unrelated and regressed terminal status', () => {
+    const {
+      controller,
+    } = recoverySubmissionSetup()
+
+    controller.recover(recoveredTarget())
+
+    expect(
+      controller.settle({
+        ...terminal,
+        executionId: OTHER,
+      }),
+    ).toBe(false)
+
+    expect(
+      controller.settle({
+        ...terminal,
+        stateRevision: queued.stateRevision,
+      }),
+    ).toBe(false)
+
+    expect(
+      controller.settle(queued),
+    ).toBe(false)
+
+    expect(
+      controller.getSnapshot().phase,
+    ).toBe('recovered')
+  })
+
+  it('does not reopen an execution already confirmed as settled', () => {
+    const {
+      controller,
+    } = recoverySubmissionSetup()
+
+    controller.recover(recoveredTarget())
+
+    expect(
+      controller.settle(terminal),
+    ).toBe(true)
+
+    expect(
+      controller.getSnapshot().phase,
+    ).toBe('recovered-settled')
+
+    expect(
+      controller.recover(recoveredTarget()),
+    ).toBe(false)
+
+    expect(
+      executionSubmissionBlockReason(
+        controller.getSnapshot(),
+      ),
+    ).toBeNull()
+  })
+})
+
+
+describe('Recovered execution observation', () => {
+  it('replays recovered execution events from cursor zero', async () => {
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    getExecutionStatus.mockResolvedValue(queued)
+
+    getExecutionEvents.mockResolvedValue(
+      page([initial]),
+    )
+
+    observer.observeRecovered(queued)
+
+    await tick()
+
+    expect(
+      observer.getSnapshot(),
+    ).toMatchObject({
+      phase: 'observing',
+      receipt: null,
+      recoveredFrom: queued,
+      status: queued,
+      afterSequence: 1,
+      events: [initial],
+    })
+
+    expect(getExecutionEvents)
+      .toHaveBeenCalledExactlyOnceWith(
+        ID,
+        {
+          afterSequence: 0,
+          limit: 16,
+        },
+        expect.any(AbortSignal),
+      )
+  })
+
+  it('rejects status revision regression relative to the discovery snapshot', async () => {
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    getExecutionStatus.mockResolvedValue(queued)
+
+    observer.observeRecovered({
+      ...queued,
+      stateRevision: queued.stateRevision + 1,
+    })
+
+    await tick()
+
+    expect(
+      observer.getSnapshot(),
+    ).toMatchObject({
+      phase: 'retrying',
+      error: 'Server state revision regressed.',
+    })
+
+    expect(getExecutionEvents)
+      .not.toHaveBeenCalled()
+  })
+
+  it('rejects event watermark regression relative to discovery', async () => {
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    getExecutionStatus.mockResolvedValue(queued)
+
+    observer.observeRecovered({
+      ...queued,
+      latestEventSequence:
+        queued.latestEventSequence + 1,
+    })
+
+    await tick()
+
+    expect(
+      observer.getSnapshot(),
+    ).toMatchObject({
+      phase: 'retrying',
+      error: 'Server event watermark regressed.',
+    })
+
+    expect(getExecutionEvents)
+      .not.toHaveBeenCalled()
+  })
+
+  it('rejects status belonging to another execution', async () => {
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    getExecutionStatus.mockResolvedValue({
+      ...queued,
+      executionId: OTHER,
+    })
+
+    observer.observeRecovered(queued)
+
+    await tick()
+
+    expect(
+      observer.getSnapshot(),
+    ).toMatchObject({
+      phase: 'retrying',
+      error: 'Status identity mismatch.',
+    })
+
+    expect(getExecutionEvents)
+      .not.toHaveBeenCalled()
+  })
+
+  it('resumes recovery without replaying accepted events', async () => {
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    getExecutionStatus
+      .mockResolvedValueOnce(queued)
+      .mockResolvedValueOnce(terminal)
+
+    getExecutionEvents
+      .mockResolvedValueOnce(
+        page([initial]),
+      )
+      .mockResolvedValueOnce(
+        page([
+          resultEvent(2),
+          completion(3),
+        ], 1, 3),
+      )
+
+    observer.observeRecovered(queued)
+
+    await tick()
+
+    observer.pause()
+
+    observer.observeRecovered(queued)
+
+    await tick()
+
+    expect(
+      observer.getSnapshot().phase,
+    ).toBe('settled')
+
+    expect(
+      getExecutionEvents.mock.calls.map(
+        call => call[1]?.afterSequence,
+      ),
+    ).toEqual([0, 1])
+  })
+
+  it('clears recovered evidence when attaching to a newly admitted execution', async () => {
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    getExecutionStatus
+      .mockResolvedValueOnce(queued)
+
+    getExecutionEvents
+      .mockResolvedValueOnce(
+        page([initial]),
+      )
+
+    observer.observeRecovered(queued)
+
+    await tick()
+
+    getExecutionStatus.mockReturnValueOnce(
+      new Promise<ExecutionStatus>(() => {}),
+    )
+
+    observer.observe({
+      ...receipt,
+      executionId: OTHER,
+    })
+
+    expect(
+      observer.getSnapshot(),
+    ).toMatchObject({
+      receipt: {
+        executionId: OTHER,
+      },
+      recoveredFrom: null,
+      status: null,
+      events: [],
+      afterSequence: 0,
+    })
+  })
+
+  it('settles an execution that completed between discovery and reattachment', async () => {
+    const {
+      controller,
+      submitExecution,
+      createKey,
+    } = recoverySubmissionSetup()
+
+    const {
+      observer,
+      getExecutionStatus,
+      getExecutionEvents,
+    } = setup()
+
+    controller.recover(recoveredTarget())
+
+    getExecutionStatus
+      .mockResolvedValue(terminal)
+
+    getExecutionEvents
+      .mockResolvedValue(
+        page([
+          initial,
+          resultEvent(2),
+          completion(3),
+        ]),
+      )
+
+    observer.observeRecovered(queued)
+
+    await tick()
+
+    const observation =
+      observer.getSnapshot()
+
+    expect(observation.phase)
+      .toBe('settled')
+
+    expect(observation.receipt)
+      .toBeNull()
+
+    expect(observation.status)
+      .toEqual(terminal)
+
+    expect(observation.afterSequence)
+      .toBe(3)
+
+    if (!observation.status) {
+      throw new Error(
+        'Expected confirmed terminal status.',
+      )
+    }
+
+    expect(
+      controller.settle(observation.status),
+    ).toBe(true)
+
+    expect(
+      controller.getSnapshot(),
+    ).toMatchObject({
+      phase: 'recovered-settled',
+      recoveryTarget: recoveredTarget(),
+      status: terminal,
+    })
+
+    expect(
+      executionSubmissionBlockReason(
+        controller.getSnapshot(),
+      ),
+    ).toBeNull()
+
+    expect(submitExecution)
+      .not.toHaveBeenCalled()
+
+    expect(createKey)
+      .not.toHaveBeenCalled()
+  })
+})

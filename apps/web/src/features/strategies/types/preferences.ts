@@ -1,3 +1,4 @@
+import { quantdeskIdentity } from '../../../app/styles/quantdeskIdentity'
 import { normalizeShortcutOverrides } from './shortcutPreferences'
 import type { ShortcutOverrides } from './shortcutPreferences'
 
@@ -92,12 +93,12 @@ type StorageService = Pick<
 export const RESEARCH_THEMES = [
   {
     id: 'graphite',
-    label: 'Graphite',
-    description: 'The original QuantDesk workspace.',
-    background: '#191b1e',
-    panel: '#303238',
-    foreground: '#d4d7dd',
-    accent: '#86a9d2',
+    label: 'QuantDesk Nocturne',
+    description: 'The platform’s warm gold and wine identity.',
+    background: quantdeskIdentity.background,
+    panel: quantdeskIdentity.panel,
+    foreground: quantdeskIdentity.foreground,
+    accent: quantdeskIdentity.accent,
   },
   {
     id: 'dark',

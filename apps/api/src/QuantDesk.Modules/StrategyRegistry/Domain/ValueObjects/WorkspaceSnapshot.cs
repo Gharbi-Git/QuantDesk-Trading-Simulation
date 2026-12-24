@@ -81,8 +81,7 @@ public sealed class WorkspaceSnapshot
             if (node.IsFile)
             {
                 var bytes =
-                    WorkspacePathRules.GetUtf8ByteCount(
-                        node.Content!);
+                    node.ContentByteCount;
 
                 if (bytes > WorkspaceLimits.MaxFileBytes)
                 {

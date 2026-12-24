@@ -1045,6 +1045,14 @@ export function decodeExecutionResult(
   )
 
   validateResultSemantics(result)
+  if (result.workspacePublication) {
+    const publication = result.workspacePublication
+    requireEvidence(result.reproducibility.resources.policyVersion === 'mvp-003'
+      && publication.workingDirectory === result.reproducibility.workingDirectory
+      && encoder.encode(publication.workingDirectory).length <= 512
+      && (result.state === 'SUCCEEDED' || publication.status === 'NOT_APPLICABLE'),
+      'WORKSPACE_PUBLICATION_AUTHORITY')
+  }
 
   return result
 }

@@ -1,3 +1,5 @@
+import { NativeFilePreview } from '../editor/NativeFilePreview'
+
 
 import { useState } from 'react'
 
@@ -602,7 +604,7 @@ export function EditorGroupPane({
         data-gramm_editor="false"
         data-enable-grammarly="false"
       >
-        {currentFile ? (
+        {currentFile?.binary ? (<NativeFilePreview file={currentFile}/>) : currentFile ? (
           <SessionPythonEditor
             key={currentFile.id}
             ownerId={ownerId}

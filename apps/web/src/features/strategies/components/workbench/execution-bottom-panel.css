@@ -350,3 +350,39 @@
     gap: 5px;
   }
 }
+/* FE12: readable, stream-oriented console; no whitespace normalization. */
+.rs-console-search, .rs-library-search {
+  background: var(--rs-panel); color: var(--rs-text);
+  border: 1px solid var(--rs-border); border-radius: 4px;
+  min-width: 0; padding: 5px 8px; font: inherit;
+}
+.rs-console-search { width: 150px; }
+.rs-console-summary { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--rs-muted); font-size: 11px; }
+.rs-console-transcript { border: 1px solid var(--rs-border); border-radius: 6px; padding: 8px 12px; min-width: 0; background: var(--rs-panel); }
+.rs-console-block { padding: 8px 0; min-width: 0; border-bottom: 1px solid var(--rs-border); }
+.rs-console-block:last-child { border-bottom: 0; }
+.rs-console-block header { display: flex; align-items: center; gap: 10px; font: 11px system-ui,sans-serif; color: var(--rs-muted); margin-bottom: 7px; }
+.rs-console-block[data-kind="stderr"] header strong { color: #e58b79; }
+.rs-console-block[data-kind="stdout"] header strong { color: var(--rs-accent); }
+.rs-console-block pre { font: 12px/1.65 Consolas, "Cascadia Mono", monospace; color: var(--rs-text); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; tab-size: 4; }
+.rs-console-transcript[data-wrap="false"] pre { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.rs-execution-panel .rs-output-content[hidden] { display:none !important; }
+.rs-console-completion { display:flex; justify-content:space-between; gap:8px; align-items:center; color:var(--rs-muted); padding:7px 10px; border-radius:7px; background:var(--rs-panel); border:1px solid var(--rs-border); }
+.rs-evidence-state[data-state="SUCCEEDED"] { color:var(--rs-success); }
+.rs-evidence-state[data-state="FAILED"] { color:var(--rs-danger); }
+.rs-evidence-state[data-state="CANCELLED"],.rs-evidence-state[data-state="TIMED_OUT"] { color:var(--rs-muted); }
+.rs-console-transcript { background:var(--rs-background); padding:8px 14px; }
+.rs-console-block { content-visibility:auto; contain-intrinsic-size:auto 90px; }
+.rs-console-block header { font-size:11px; letter-spacing:.04em; }
+.rs-console-block[data-kind="stderr"] header strong { color:var(--rs-danger); }
+.rs-console-block pre { font-size:12px; line-height:1.65; }
+.rs-result-overview { background:var(--rs-panel); border:1px solid var(--rs-border); padding:15px; border-radius:10px; }
+.rs-result-overview h3 { color:var(--rs-text); font-size:16px; margin:0; overflow-wrap:anywhere; }
+.rs-result-kpis { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); margin-top:12px; }
+.rs-result-kpis > div { min-width:0; background:var(--rs-background); border:1px solid var(--rs-border); padding:12px; border-radius:7px; display:flex; flex-direction:column; gap:5px; }
+.rs-result-kpis span { color:var(--rs-muted);font-size:11px; }
+.rs-result-kpis strong { font-size:18px;font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.rs-result-technical { border:1px solid var(--rs-border); border-radius:8px; padding:12px; }
+.rs-result-technical > summary { color:var(--rs-accent); cursor:pointer; font-weight:600; }
+.rs-result-technical > .rs-result-view { margin-top:12px; }
+.rs-result-state[data-state="CANCELLED"],.rs-result-state[data-state="TIMED_OUT"] { color:var(--rs-muted); }

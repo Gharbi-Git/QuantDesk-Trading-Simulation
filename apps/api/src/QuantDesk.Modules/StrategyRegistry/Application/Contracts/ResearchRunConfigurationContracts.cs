@@ -11,7 +11,8 @@ public sealed record CreateResearchRunConfigurationRequest(
     Guid ExpectedRevisionId,
     string? EnvironmentProfileId = null,
     string? ResourceProfileId = null,
-    string? ParametersJson = null)
+    string? ParametersJson = null,
+    string? WorkingDirectory = null)
 {
     public bool IsValid =>
         !string.IsNullOrWhiteSpace(Name)
@@ -28,7 +29,8 @@ public sealed record UpdateResearchRunConfigurationRequest(
     long ExpectedVersion,
     string? EnvironmentProfileId = null,
     string? ResourceProfileId = null,
-    string? ParametersJson = null)
+    string? ParametersJson = null,
+    string? WorkingDirectory = null)
 {
     public bool IsValid =>
         !string.IsNullOrWhiteSpace(Name)
@@ -59,7 +61,8 @@ public sealed record ResearchRunConfigurationSnapshot(
     string ParametersJson,
     long Version,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc)
+    DateTime UpdatedAtUtc,
+    string WorkingDirectory = "")
 {
     public static ResearchRunConfigurationSnapshot
         FromConfiguration(
@@ -79,7 +82,8 @@ public sealed record ResearchRunConfigurationSnapshot(
             configuration.ParametersJson,
             configuration.Version,
             configuration.CreatedAtUtc,
-            configuration.UpdatedAtUtc);
+            configuration.UpdatedAtUtc,
+            configuration.WorkingDirectory);
     }
 }
 

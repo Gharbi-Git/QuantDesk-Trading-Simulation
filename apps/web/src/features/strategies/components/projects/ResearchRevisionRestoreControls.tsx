@@ -44,7 +44,7 @@ export type ResearchRevisionRestoration = Pick<
   | 'getSnapshot'
   | 'subscribe'
   | 'restoreRevision'
->
+> & Partial<Pick<ServerResearchWorkspace, 'refreshAfterRun'>>
 
 type Props = {
   history: ResearchRevisionHistory

@@ -77,7 +77,7 @@ public sealed class ZipSourceArchiveReader
             SourceArchiveFormat.MaxManifestBytes,
             checksums[manifestEntry.FullName]);
 
-        var manifest = ParseManifest(manifestBytes);
+        var manifest = ParseManifest(manifestBytes, archive.FormatVersion);
 
         // Validate the complete logical tree before
         // reading any source file contents.
@@ -117,6 +117,11 @@ public sealed class ZipSourceArchiveReader
             // Do not normalize line endings or
             // silently replace invalid UTF-8.
 
+            if (node.IsBinary)
+            {
+                reconstructedNodes.Add(WorkspaceNode.CreateBinaryFile(node.Id, node.ParentId, node.Name, contentBytes));
+                continue;
+            }
             var content =
                 SourceArchiveFormat.StrictUtf8
                     .GetString(contentBytes);
@@ -139,10 +144,7 @@ public sealed class ZipSourceArchiveReader
     private static void ValidateArchiveMetadata(
         SourceArchive archive)
     {
-        if (!string.Equals(
-                archive.FormatVersion,
-                SourceArchiveFormat.Version,
-                StringComparison.Ordinal))
+        if (!SourceArchive.IsSupportedFormat(archive.FormatVersion))
         {
             throw new InvalidDataException(
                 "Unsupported source archive format version.");
@@ -328,7 +330,7 @@ public sealed class ZipSourceArchiveReader
     return bytes;
 }
     private static SourceArchiveManifest ParseManifest(
-        byte[] manifestBytes)
+        byte[] manifestBytes, string expectedVersion)
     {
         using var document = JsonDocument.Parse(
             manifestBytes,
@@ -352,7 +354,7 @@ public sealed class ZipSourceArchiveReader
 
         if (!string.Equals(
                 version,
-                SourceArchiveFormat.Version,
+                expectedVersion,
                 StringComparison.Ordinal))
         {
             throw new InvalidDataException(
@@ -407,7 +409,8 @@ public sealed class ZipSourceArchiveReader
                 properties["kind"]);
 
             if (kind != SourceArchiveFormat.FileKind &&
-                kind != SourceArchiveFormat.FolderKind)
+                kind != SourceArchiveFormat.FolderKind &&
+                !(version == SourceArchive.NativeFormatVersion && kind == SourceArchiveFormat.BinaryKind))
             {
                 throw new InvalidDataException(
                     "Unsupported manifest node kind.");
@@ -421,6 +424,8 @@ public sealed class ZipSourceArchiveReader
                     kind));
         }
 
+        if (version == SourceArchive.NativeFormatVersion && !nodes.Any(n => n.Kind == SourceArchiveFormat.BinaryKind))
+            throw new InvalidDataException("Native archive must contain at least one binary file.");
         return new SourceArchiveManifest(
             version,
             nodes.AsReadOnly());
@@ -496,6 +501,8 @@ public sealed class ZipSourceArchiveReader
                         node.Id,
                         node.ParentId,
                         node.Name)
+                    : node.Kind == SourceArchiveFormat.BinaryKind
+                    ? WorkspaceNode.CreateBinaryFile(node.Id, node.ParentId, node.Name, Array.Empty<byte>())
                     : WorkspaceNode.CreateFile(
                         node.Id,
                         node.ParentId,

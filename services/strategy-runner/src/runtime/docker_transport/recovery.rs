@@ -97,6 +97,7 @@ pub struct RecoveryInventory {
     pub execution: Option<ContainerEvidence>,
     pub stage: Option<ContainerEvidence>,
     pub verify: Option<ContainerEvidence>,
+    pub keeper: Option<ContainerEvidence>,
     pub source_volume: String,
     pub parent_path: String,
 }
@@ -437,7 +438,11 @@ async fn scan(
         deadline,
     )
     .await?;
-    let known_ids: BTreeSet<String> = [&execution_id, &stage_id, &verify_id]
+    let keeper_id = if expected.source.native_workspace() {
+        let labels = evidence(helper_labels(&expected.source, HelperMode::Keeper))?;
+        single_identity(transport, &helper_name(&expected.source, HelperMode::Keeper), &labels, deadline).await?
+    } else { None };
+    let known_ids: BTreeSet<String> = [&execution_id, &stage_id, &verify_id, &keeper_id]
         .into_iter()
         .filter_map(|id| id.clone())
         .collect();
@@ -473,7 +478,7 @@ async fn scan(
         Some(id) => Some(inspect_execution(transport, expected, id, deadline).await?),
         None => None,
     };
-    let (stage, verify) = if stage_id.is_some() || verify_id.is_some() {
+    let (stage, verify, keeper) = if stage_id.is_some() || verify_id.is_some() || keeper_id.is_some() {
         let image = evidence(
             verify_helper_image(
                 transport,
@@ -504,9 +509,13 @@ async fn scan(
             ),
             None => None,
         };
-        (stage, verify)
+        let keeper = match keeper_id {
+            Some(id) => Some(inspect_source_helper(transport, expected, &image, HelperMode::Keeper, id, deadline).await?),
+            None => None,
+        };
+        (stage, verify, keeper)
     } else {
-        (None, None)
+        (None, None, None)
     };
     let parent = evidence(AttemptParent::pin_for_recovery(
         expected.plan.cgroup_plan(),
@@ -543,6 +552,7 @@ async fn scan(
         execution,
         stage,
         verify,
+        keeper,
         source_volume: expected.source.name().to_owned(),
         parent_path: expected
             .plan
@@ -872,6 +882,7 @@ pub async fn reconcile_attempt(
     for (helper, mode) in [
         (before.stage.as_ref(), HelperMode::Stage),
         (before.verify.as_ref(), HelperMode::Verify),
+        (before.keeper.as_ref(), HelperMode::Keeper),
     ] {
         if let Some(helper) = helper {
             recover_helper(transport, &expected, helper, mode, deadline).await?;
@@ -882,7 +893,8 @@ pub async fn reconcile_attempt(
     require(
         intermediate.execution.is_none()
             && intermediate.stage.is_none()
-            && intermediate.verify.is_none(),
+            && intermediate.verify.is_none()
+            && intermediate.keeper.is_none(),
         "Containers remain after cleanup",
     )?;
     require(
@@ -916,6 +928,7 @@ pub async fn reconcile_attempt(
             && after.execution.is_none()
             && after.stage.is_none()
             && after.verify.is_none()
+            && after.keeper.is_none()
             && after.state.parent == ParentState::Absent
             && after.state.source_present == (before.state.source_present && !source_disposed),
         "Final recovery evidence incomplete",

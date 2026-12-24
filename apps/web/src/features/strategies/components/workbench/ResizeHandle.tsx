@@ -1,5 +1,5 @@
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { PointerEvent, KeyboardEvent } from 'react'
 
 type ResizeHandleProps = {
@@ -25,6 +25,13 @@ export function ResizeHandle({
   } | null>(null)
 
   const horizontal = axis === 'horizontal'
+  const frame = useRef<number | null>(null)
+  const pending = useRef<number | null>(null)
+  const resizeRef = useRef(onResize)
+  useEffect(() => { resizeRef.current = onResize }, [onResize])
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current)
+  }, [])
 
   function resize(next: number) {
     onResize(Math.max(min, Math.min(max, next)))
@@ -58,13 +65,20 @@ export function ResizeHandle({
 
     const delta = position - drag.current.position
 
-    resize(
-      drag.current.size + (horizontal ? delta : -delta),
-    )
+    pending.current = Math.max(min, Math.min(max, drag.current.size + (horizontal ? delta : -delta)))
+    if (frame.current === null) frame.current = requestAnimationFrame(() => {
+      frame.current = null
+      if (pending.current !== null) resizeRef.current(pending.current)
+      pending.current = null
+    })
   }
 
   function stopDragging() {
     drag.current = null
+    if (frame.current !== null) cancelAnimationFrame(frame.current)
+    frame.current = null
+    if (pending.current !== null) resizeRef.current(pending.current)
+    pending.current = null
   }
 
   function handleKeyDown(

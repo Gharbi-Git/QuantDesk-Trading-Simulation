@@ -1,0 +1,211 @@
+{
+  "baseBranch": "feature/m05-research-execution-frontend",
+  "baseCommit": "26c929f08afb18120b620c90db580f36c41d0f3f",
+  "scope": "FE18 / FE21 partial / FE22 / FE23; FE19 FE20 FE24 automatic publication pending",
+  "files": [
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchWorkspaceEndpoints.cs",
+      "sha256": "f91d1399e2527dcd5b3759c861a0bf39f82b1f89bcf676b5bc4eb611fa976cb5"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchWorkspaceHttpContracts.cs",
+      "sha256": "fcd0965f4c0478c0380b7af61a63e4dd7e973868094374d151a693a1f9c7ddba"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchWorkspaceSaveHttpContracts.cs",
+      "sha256": "b2a85863cfaf777f448f640093985e5bf451d62e7d0e472a5753e1cb388057fc"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261224010000_ResearchNativeSourceArchive.Designer.cs",
+      "sha256": "68b20a4515ed105be81a6093c7f26a9ba83afe1700f8b7a7d480bf4c2fe83e44"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261224010000_ResearchNativeSourceArchive.cs",
+      "sha256": "45dfa8c91aa72c17c878de4190f37027698d1d4b1264466e5fa7977dc226fce6"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/QuantDeskDbContextModelSnapshot.cs",
+      "sha256": "b93e4c0a7e611d46484ad7a366c551e335a8998b56d82a8b1f511259feeb34d1"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/Entities/SourceArchive.cs",
+      "sha256": "d19505d0edf79e73678ab7d8e7ffbc42d53638871597440f4cd554c592fbfa6f"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/ValueObjects/NativeWorkspaceSnapshot.cs",
+      "sha256": "5831357f4c37f8e7328a75fcf45f0f6476ca3ca1631a141a770a940a23a3217c"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/ValueObjects/WorkspaceNode.cs",
+      "sha256": "1f594349c2a41ffee5b32a5c60b309131066b5609dceba6910fdeacebdd7f3c3"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/ValueObjects/WorkspaceSnapshot.cs",
+      "sha256": "e13f1ad9115da8c0ce3fe7738f982857aeebe41afdc3ac3916312541edd341c1"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Archives/ResearchProjectZipCodec.cs",
+      "sha256": "a1e9d2c91b50f6cf877c4bf49372caf54927939254b701c2cf544c7ac88059fb"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Archives/SourceArchiveFormat.cs",
+      "sha256": "a3fa967742a4d6bce9fff77b190a6600acf7c0cede166f6d6aaad05aeffa58ae"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Archives/ZipSourceArchiveReader.cs",
+      "sha256": "6078b57cf2a6262a802f75824d616469a815817ada64ece33dcd355c8f2aa7f1"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Archives/ZipSourceArchiveStructure.cs",
+      "sha256": "b27fec86930d73027b0c8881ddca05f7bc420436d648089ba29df8cb49cfea65"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Archives/ZipSourceArchiveWriter.cs",
+      "sha256": "3b5f75d9b4ba8bf2fb66653cd97e9a5036779daaada0c6c5d5a377538f428bcf"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchWorkspaceService.cs",
+      "sha256": "59105e9866a5c90635b84af0b2ac3fb7feee2f607bd3b0630d66366aa7ae9fb9"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/SourceArchiveConfiguration.cs",
+      "sha256": "93fa36cc5d175b14528cf346229f90d856a1823549054cb0b1ebc9ff73aa8f10"
+    },
+    {
+      "path": "apps/api/tests/QuantDesk.UnitTests/ResearchNativeArchiveTests.cs",
+      "sha256": "5e19734271815f14f0dcf85fdb48820246fc87aff08719ff68648c4558f88aae"
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchApi.ts",
+      "sha256": "d3437e1ac88f1eb00b283c0ce29b2ad57cd1343d958c1f970a0a9ee3b1958e10"
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchContracts.ts",
+      "sha256": "6fbc13d114e9c4d707e41b1ed540ccc8aef45bd770b1f3a5ad1323c07bea8c58"
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchRevisionCatalog.ts",
+      "sha256": "0d356806715b296776e973ff70ecba15f3a3dd2e51648cfc5fd4764ed07c5970"
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchWorkspaceAdapter.ts",
+      "sha256": "1a0b497f90698a215c76e32a902fcd2afb2160fb3cef7fb20bc543e598e17f14"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/editor/NativeFilePreview.tsx",
+      "sha256": "76da9780b6fcaffc16fcbb0d1d67c7abe748e4a61c5badb6feacf610a05c2f35"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/explorer/WorkspaceExplorer.tsx",
+      "sha256": "9036d59d63998dd39b3525da801effc83ed8a7e22f4191c6bf4c1990e65a3a54"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/groups/EditorGroupPane.tsx",
+      "sha256": "1f1d41a4362059491b94eef14a3bf5e6ca77c08c0b9dc93b48564e22218afbdb"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchReconciliationPanel.tsx",
+      "sha256": "dbe671ca899081b8142b7636362ce44250211e7ea1153e15ca05d6d17d1d08ce"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchRevisionComparisonPanel.tsx",
+      "sha256": "f94c31ece52fbdb20d294df7198b471106a313ed7767e085e0166e0a2609e7a3"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchRevisionHistoryDialog.tsx",
+      "sha256": "253e2a4d2204b957fd447f6f75f2d581c2e87b5df8d72d29db39160cae52ba61"
+    },
+    {
+      "path": "apps/web/src/features/strategies/hooks/serverWorkbenchWorkspace.ts",
+      "sha256": "5d6ae77dd6602352bd633264cdffe1ef8ead8a32d369f7513e306f23c9eef9bb"
+    },
+    {
+      "path": "apps/web/src/features/strategies/hooks/useResearchWorkspace.ts",
+      "sha256": "abacb65e46a17cb0af161988b7896b9446fdbd673f8b716cbaf4c8e603243838"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/nativeWorkspaceFiles.test.ts",
+      "sha256": "46e478f9c972cca9b5dff780cb02847322c21a42fed84aaf1a1fc038ae43918f"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchRevisionCatalog.test.ts",
+      "sha256": "af7cda05bd900e685e27abd311f76120304be94960ea751b0aa6ec46afddf0ee"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchWorkspaceAdapter.test.ts",
+      "sha256": "b7b40fff3e0a4230232a2bda69da91fe0f073fd77adcef275793e37d36633492"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/libraryManager.ts",
+      "sha256": "f70a76c41f42e4e0e5e3d754fdde1d655c85fcfbdcc8216a6e9f009a0a1218ce"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/nativeWorkspaceFiles.ts",
+      "sha256": "9ae70111f3b8cd3eba8fecc1e610c737e37674c65afc03bf301b9366d8bcbd22"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchRevisionComparison.ts",
+      "sha256": "aa2ffbe2aa9244d06f03f4a1801824d4c5fea3acdf61ea2f412962f3c789e771"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/runConfigurations.ts",
+      "sha256": "b6250a67a59364aa7c35a3474cd17ef08c9334225a2cd277b76bf8a5ae642c34"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/workspace.ts",
+      "sha256": "361f7ab76fac8d46ee61cf7ae1ea8a5d50919c0c784565251e1992e4a9ef58ef"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/workspaceMerge.ts",
+      "sha256": "2fe185cb6066fd7787fae0e50d1cfd4649a8dfb585012ca984774ccd9db8f59f"
+    },
+    {
+      "path": "docs/m05/FE18-FE24-native-workspace-integration.md",
+      "sha256": "3ffd22abf428156867ddef5c9be57c44a7b14869dff37ff3933b0849d3d63546"
+    },
+    {
+      "path": "docs/m05/FE18-native-archive-and-project-files.md",
+      "sha256": "629d52e50a7f3c38bfc40e6d6c8f27ad416ec21ac02389ce1fbf3813d479faa6"
+    },
+    {
+      "path": "infra/docker/strategy-runner.Dockerfile",
+      "sha256": "6c11a9630df6859c4274a1e04b00e3f6a57953e0a1750dbe813ffb2119620be7"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/script_gate.py",
+      "sha256": "5ec9e1275aba524aa41096587b08411e1a706a916340a862b619d32eea4b27c2"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/source_archive.rs",
+      "sha256": "41f386a4b32f1a301e2e6c16f11bd2aac893446d554f56ccf88a6c9da33b907d"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/validated_workspace.rs",
+      "sha256": "0035ff8a8fe159992a2bc5d9a16ac6135bbe5a04270f49bb5b820efee45ec0c0"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/workspace_manifest.rs",
+      "sha256": "c51312aab2b24dbf36d258b2a8e0e4b467eacc039715f4e9412a923fdadc9c78"
+    },
+    {
+      "path": "services/strategy-runner/tests/native_source_archive_compatibility.rs",
+      "sha256": "809f7216c8deb97c73c7782ab89357b2c3605d7ce4ca26b26ff7b0ee90236b1d"
+    },
+    {
+      "path": "services/strategy-runner/tests/script_gate_acceptance.py",
+      "sha256": "04891e1606c0be96e34e8874789c9ff182387ee4e2d49ee370854b13a9a8ff0a"
+    },
+    {
+      "path": "services/strategy-runner/tests/source_archive_compatibility.rs",
+      "sha256": "e6308f65dfe4fcd53c882f436fb544b17e3f11f93879ac005995fa41c102ff44"
+    },
+    {
+      "path": "tests/contracts/fixtures/source-archives/v2/native.json",
+      "sha256": "2ef2cbf0337b22912e9091146d3dba2e194d9ab8d2819208fc5ead13247d06bc"
+    },
+    {
+      "path": "tests/contracts/fixtures/source-archives/v2/native.zip",
+      "sha256": "720269493147a317aa4d984c12aeaaeaca6ffbed9d89da9420523426d79147a3"
+    }
+  ]
+}

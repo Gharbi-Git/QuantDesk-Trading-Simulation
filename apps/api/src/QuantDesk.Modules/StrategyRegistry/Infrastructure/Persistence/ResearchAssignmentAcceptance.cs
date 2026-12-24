@@ -11,8 +11,9 @@ using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 // Guarded local transport acceptance, not production dispatch. The original
-// stop-only path remains the default; the observed-run pilot is separately
-// scoped to an explicit test worker, project and environment.
+// stop-only path remains the default. Observed run dispatch is separately
+// scoped to a trusted worker and approved environment, with either one
+// nominated project or explicit all-project Development authority.
 public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceArchiveReader archives,
     TimeProvider clock, ResearchAssignmentAcceptanceOptions options,
     IReadOnlyList<ApprovedExecutionEnvironment> environments) : IResearchAssignmentAcceptance
@@ -29,10 +30,19 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             .All(p => p.Length > 0 && p.All(char.IsAsciiDigit));
     }
     private string ClaimHash(int slots) => ClaimHash(options, slots);
-    private static string ClaimHash(ResearchAssignmentAcceptanceOptions config, int slots) => config.EnableObservedRuns
-        ? Hash(JsonSerializer.Serialize(new { protocol = config.EnableEnvironmentCoordination ? "qd-environment-coordination-v1" : "qd-observed-run-acceptance-v1", config.ProjectId, config.EnvironmentDigest, config.RuntimeImageId, slots, caps = ObservedCapabilities }, ExecutionWire.Json))
-        : Hash(JsonSerializer.Serialize(new { protocol = "qd-assignment-acceptance-v1", config.ProjectId, config.EnvironmentDigest, slots, caps = Capabilities }, ExecutionWire.Json));
-    private bool PilotReceipt(ResearchWorkerClaimReceipt receipt) => MatchesReceipt(options,receipt);
+    private static string ClaimHash(ResearchAssignmentAcceptanceOptions config, int slots)
+    {
+        // Keep legacy receipt hashes byte-for-byte compatible. The explicit
+        // all-project mode uses a distinct authority domain: a prior pilot
+        // claim cannot become an all-project lease or recovery grant.
+        if (config.EnableAllProjects)
+            return Hash(JsonSerializer.Serialize(new { protocol = "qd-all-project-dispatch-v1",
+                config.ProjectId, config.EnvironmentDigest, config.RuntimeImageId, slots, caps = ObservedCapabilities }, ExecutionWire.Json));
+        return config.EnableObservedRuns
+            ? Hash(JsonSerializer.Serialize(new { protocol = config.EnableEnvironmentCoordination ? "qd-environment-coordination-v1" : "qd-observed-run-acceptance-v1", config.ProjectId, config.EnvironmentDigest, config.RuntimeImageId, slots, caps = ObservedCapabilities }, ExecutionWire.Json))
+            : Hash(JsonSerializer.Serialize(new { protocol = "qd-assignment-acceptance-v1", config.ProjectId, config.EnvironmentDigest, slots, caps = Capabilities }, ExecutionWire.Json));
+    }
+    private bool ScopedReceipt(ResearchWorkerClaimReceipt receipt) => MatchesReceipt(options,receipt);
     internal static bool MatchesReceipt(ResearchAssignmentAcceptanceOptions config, ResearchWorkerClaimReceipt receipt) =>
         config.Valid && config.WorkerId == receipt.WorkerId && ClaimId(receipt.RequestId) && Enumerable.Range(1,32).Any(slots => receipt.IntentHash == ClaimHash(config,slots));
     private static ExecutionReply Reject(int status) => new(status, new { accepted = false });
@@ -64,7 +74,8 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await ResearchCoordinatorTransaction.LockAsync(db, ct);
         return await AuthenticateLockedAsync(workerId, token, ct) is not null &&
-            await db.ResearchProjects.AnyAsync(p => p.Id == options.ProjectId && p.DeletedAtUtc == null, ct);
+            (options.EnableAllProjects ||
+                await db.ResearchProjects.AnyAsync(p => p.Id == options.ProjectId && p.DeletedAtUtc == null, ct));
     }
 
     public async Task<ExecutionReply> ExchangeAsync(WorkerDeliveryRequest request, string token, CancellationToken ct)
@@ -120,8 +131,10 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
 
     private async Task<ResearchWorkerAssignment?> BuildAssignmentAsync(ResearchExecution e, ResearchExecutionAttempt a, CancellationToken ct, bool recovery = false)
     {
-        // Bound the disclosure to the explicitly nominated project and its immutable revision.
-        if (e.ProjectId != options.ProjectId) return null;
+        // Scope alone is not ownership. Bind the job to its exact persisted
+        // execution, researcher and immutable project revision before disclosure.
+        if (!options.AllowsProject(e.ProjectId) || a.ExecutionId != e.Id ||
+            a.OwnerUserId != e.OwnerUserId || a.WorkerId != options.WorkerId) return null;
         var project = await db.ResearchProjects.FromSqlInterpolated($"SELECT * FROM research_projects WHERE id = {e.ProjectId} AND owner_user_id = {e.OwnerUserId} AND deleted_at_utc IS NULL FOR NO KEY UPDATE")
             .AsNoTracking().SingleOrDefaultAsync(ct);
         if (project is null) return null;
@@ -142,18 +155,35 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                     x.EnvironmentId == environment.GetProperty("environmentId").GetString() && x.Version == environment.GetProperty("version").GetString() &&
                     x.PythonVersion == environment.GetProperty("pythonVersion").GetString()) ||
                 spec.GetProperty("mode").GetString() != "SCRIPT" || resources.GetProperty("profileId").GetString() != "standard" ||
-                resources.GetProperty("policyVersion").GetString() != ResearchExecutionService.PolicyVersion || spec.GetProperty("parameters").EnumerateObject().Any() ||
+                (resources.GetProperty("policyVersion").GetString() is not (ResearchExecutionService.PolicyVersion or ResearchExecutionService.NativeWorkspacePolicy)) || spec.GetProperty("parameters").EnumerateObject().Any() ||
                 spec.GetProperty("datasets").GetArrayLength() != 0 ||
                 !spec.GetProperty("requiredCapabilities").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).SequenceEqual(Capabilities)) return null;
-            if (archives.Read(archive).ResolvePythonEntryPoint(e.EntryPointFileId) != e.EntryPointPath || WorkerPrivateProtocol.Bytes(e.EntryPointPath) > 512) return null;
+            var policy = resources.GetProperty("policyVersion").GetString()!;
+            // Recovery of an already-admitted native attempt remains possible when
+            // the operator disables new native admission.
+            if (policy == ResearchExecutionService.NativeWorkspacePolicy && !options.EnableNativeWorkspace && !recovery) return null;
+            var workspace = archives.Read(archive);
+            if (workspace.ResolvePythonEntryPoint(e.EntryPointFileId) != e.EntryPointPath || WorkerPrivateProtocol.Bytes(e.EntryPointPath) > 512) return null;
+            var cwd = spec.TryGetProperty("workingDirectory", out var directory) ? directory.GetString() : "";
+            if (cwd is null || WorkerPrivateProtocol.Bytes(cwd) > 512 ||
+                (cwd.Length != 0 && (policy != ResearchExecutionService.NativeWorkspacePolicy ||
+                !workspace.Nodes.Any(n => n.IsFolder && workspace.GetPath(n.Id) == cwd)))) return null;
             var bytes = archive.GetVerifiedContent();
             var metadata = JsonSerializer.Serialize(new { archive.FormatVersion, archive.Digest, archive.CompressedSizeBytes,
                 archive.UncompressedSizeBytes, archive.EntryCount }, ExecutionWire.Json);
             return new(new(e.Id.ToString("D"), a.Id.ToString("D"), a.WorkerId, recovery ? 1 : a.FenceGeneration), e.OwnerUserId.ToString("D"),
-                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", ResearchExecutionService.PolicyVersion, "standard", metadata, Convert.ToHexStringLower(bytes));
+                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", policy, "standard", metadata, Convert.ToHexStringLower(bytes), policy == ResearchExecutionService.NativeWorkspacePolicy ? cwd : null);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return null; }
     }
+
+    // Use the same scope for environment demand and actual claims. EF must
+    // translate the scope predicate, not call the in-memory AllowsProject method.
+    private IQueryable<ResearchExecution> EligibleQueue(DateTime now) => db.ResearchExecutions.Where(e =>
+        (options.EnableAllProjects || e.ProjectId == options.ProjectId) &&
+        e.State == "QUEUED" && e.QueueDeadlineUtc > now &&
+        db.ResearchProjects.Any(p => p.Id == e.ProjectId && p.OwnerUserId == e.OwnerUserId && p.DeletedAtUtc == null) &&
+        !db.ResearchExecutionAttempts.Any(a => a.OwnerUserId == e.OwnerUserId && a.ReleasedAtUtc == null));
 
     private async Task<ExecutionReply> ClaimAsync(WorkerDeliveryRequest r, DateTime now, CancellationToken ct)
     {
@@ -169,7 +199,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             if (old.AttemptId is not { } oldId) return Ok(new { requestId = r.RequestId, job = (ResearchWorkerAssignment?)null });
             var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == oldId, ct);
             var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);
-            if (e.ProjectId != options.ProjectId || !PilotReceipt(old) || (options.EnableObservedRuns &&
+            if (!options.AllowsProject(e.ProjectId) || !ScopedReceipt(old) || (options.EnableObservedRuns &&
                 await db.ResearchWorkerRenewalReceipts.AnyAsync(x => x.AttemptId == a.Id && x.Directive == "RUN_ALLOWED",ct))) return Reject(409);
             ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
             if (!CanExchange(e, a, now)) return Reject(409);
@@ -180,13 +210,17 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         }
         if (options.EnableEnvironmentCoordination && !await HasFreshEnvironmentAsync(r.WorkerId,r.RequestId,now,ct)) return Reject(409);
         ResearchWorkerAssignment? job = null;
-        // Pilot is always one attempt per worker, independent of advertised slots.
+        // Keep a single active attempt per worker in either scope, regardless
+        // of the number of advertised slots or number of eligible projects.
         if (slots > 0 && !await db.ResearchExecutionAttempts.AnyAsync(x => x.WorkerId == r.WorkerId && x.ReleasedAtUtc == null, ct) &&
             await db.ResearchExecutionAttempts.CountAsync(x => x.ReleasedAtUtc == null, ct) < 32)
         {
-            var queued = await db.ResearchExecutions.Where(e => e.ProjectId == options.ProjectId && e.State == "QUEUED" && e.QueueDeadlineUtc > now &&
-                !db.ResearchExecutionAttempts.Any(a => a.OwnerUserId == e.OwnerUserId && a.ReleasedAtUtc == null))
-                .OrderBy(e => e.SubmittedAtUtc).ThenBy(e => e.Id).Take(2).ToListAsync(ct);
+            // The global admission queue is bounded to 32. In all-project
+            // mode scan that bound so an incompatible older run cannot block
+            // otherwise eligible projects. Preserve the old pilot scan bound.
+            var queued = await EligibleQueue(now)
+                .OrderBy(e => e.SubmittedAtUtc).ThenBy(e => e.Id)
+                .Take(options.EnableAllProjects ? 32 : 2).ToListAsync(ct);
             foreach (var e in queued)
             {
                 var a = ResearchExecutionAttempt.Claim(e, r.WorkerId, now);
@@ -229,7 +263,8 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         {
             var a = await db.ResearchExecutionAttempts.SingleAsync(x => x.Id == attemptId, ct);
             var e = await db.ResearchExecutions.SingleAsync(x => x.Id == a.ExecutionId, ct);
-            if (e.ProjectId != options.ProjectId || !PilotReceipt(old)) return Reject(409);
+            if (!options.AllowsProject(e.ProjectId) || a.OwnerUserId != e.OwnerUserId ||
+                !ScopedReceipt(old)) return Reject(409);
             ResearchCoordinatorTransaction.Advance(db, e, a, now, true);
             resolved = e.IsTerminal && a.ReleasedAtUtc is not null;
             // A lost claim response can be reconstructed for cleanup only, never
@@ -244,7 +279,8 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
     }
 
     private bool CanExchange(ResearchExecution e, ResearchExecutionAttempt a, DateTime now) =>
-        e.ProjectId == options.ProjectId && !a.Quarantined && a.ReleasedAtUtc is null && a.FenceGeneration == 1 && now < a.LeaseExpiresAtUtc &&
+        options.AllowsProject(e.ProjectId) && a.ExecutionId == e.Id && a.OwnerUserId == e.OwnerUserId &&
+        a.WorkerId == options.WorkerId && !a.Quarantined && a.ReleasedAtUtc is null && a.FenceGeneration == 1 && now < a.LeaseExpiresAtUtc &&
         (options.EnableObservedRuns ? e.State is ("PREPARING" or "RUNNING" or "STOPPING") : e.State == "STOPPING" && e.StopReason == "POLICY_REVOKED");
 
     private sealed record PendingLease(DateTime ExpiresAtUtc, DateTime OwnershipExpiresAtUtc, string? StopReason, DateTime? StopRequestedAtUtc, long StateRevision);
@@ -257,7 +293,8 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         if (a is null) return Reject(409);
         var e = await db.ResearchExecutions.SingleAsync(x => x.Id == execution, ct);
         var claim = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerId == r.WorkerId && x.AttemptId == a.Id, ct);
-        if (e.ProjectId != options.ProjectId || claim is null || !PilotReceipt(claim)) return Reject(409);
+        if (!options.AllowsProject(e.ProjectId) || a.OwnerUserId != e.OwnerUserId ||
+            claim is null || !ScopedReceipt(claim)) return Reject(409);
         if (r.Operation == "progress")
         {
             if (r.RequestId != claim.RequestId + "-preparing" || r.Payload.GetProperty("phase").GetString() != "Preparing") return Reject(409);
@@ -326,7 +363,8 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         if (a is null) return Reject(409);
         var e = await db.ResearchExecutions.SingleAsync(x => x.Id == execution,ct);
         var claim = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.AttemptId == a.Id && x.WorkerId == a.WorkerId,ct);
-        if (claim is null || !PilotReceipt(claim) || e.ProjectId != options.ProjectId) return Reject(409);
+        if (claim is null || !ScopedReceipt(claim) || !options.AllowsProject(e.ProjectId) ||
+            a.OwnerUserId != e.OwnerUserId) return Reject(409);
         using var spec = JsonDocument.Parse(e.SpecificationJson);
         var source = spec.RootElement.GetProperty("source");
         if (record.ResearcherId != e.OwnerUserId.ToString("D") || record.RevisionId != e.RevisionId.ToString("D") ||
@@ -418,7 +456,7 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
             ["submittedAt"] = ExecutionWire.Utc(e.SubmittedAtUtc), ["completedAt"] = ExecutionWire.Utc(now), ["process"] = process, ["output"] = output,
             ["diagnostics"] = Array.Empty<object>(), ["structuredResults"] = new { status = "DISABLED", metrics = Array.Empty<object>(), tables = Array.Empty<object>(), charts = Array.Empty<object>() },
             ["artifacts"] = new { status = "DISABLED", entries = Array.Empty<object>() }, ["resourceUsage"] = new Dictionary<string,long>(),
-            ["reproducibility"] = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string,object>(), datasets = Array.Empty<object>() }
+            ["reproducibility"] = ResearchExecutionService.Reproducibility(spec, source)
         };
         if (e.StopReason is { } reason) result["stopReason"] = reason;
         if (state == "FAILED") result["error"] = new { code = "INFRASTRUCTURE_FAILURE", message = launchUnknown
@@ -474,7 +512,9 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
         }
         // Check demand without allocating an attempt. Immutable specification is
         // verified again by BuildAssignmentAsync before any source disclosure.
-        var queued = await db.ResearchExecutions.AsNoTracking().Where(e => e.ProjectId == options.ProjectId && e.State == "QUEUED" && e.QueueDeadlineUtc > now).Select(e => e.SpecificationJson).Take(32).ToListAsync(ct);
+        var queued = await EligibleQueue(now).AsNoTracking()
+            .OrderBy(e => e.SubmittedAtUtc).ThenBy(e => e.Id)
+            .Select(e => e.SpecificationJson).Take(32).ToListAsync(ct);
         var demand = queued.Any(spec => MatchesEnvironment(spec,env));
         var ready = r.Payload.GetProperty("state").GetString() == "READY";
         var decision = !demand ? "WAIT" : ready ? "READY" : r.Payload.GetProperty("canPrepare").GetBoolean() ? "PREPARE" : "WAIT";

@@ -783,6 +783,7 @@ function serializeSubmission(
     'mode',
     'environmentProfileId',
     'resourceProfileId',
+    'workingDirectory',
     'parameters',
     'datasets',
   ])
@@ -880,6 +881,14 @@ function serializeSubmission(
       submission.resourceProfileId
   }
 
+  if (submission.workingDirectory !== undefined) {
+    const cwd = submission.workingDirectory
+    if (typeof cwd !== 'string' || new TextEncoder().encode(cwd).length > 512 ||
+        (cwd !== '' && cwd.split('/').some(part => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f\\:]/u.test(part)))) {
+      throw invalidArgument('Working directory must be a relative project folder.')
+    }
+    body.workingDirectory = cwd
+  }
   return JSON.stringify(body)
 }
 

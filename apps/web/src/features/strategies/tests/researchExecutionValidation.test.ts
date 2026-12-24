@@ -749,3 +749,28 @@ describe('Execution evidence integrity', () => {
     )
   })
 })
+
+describe('Native project publication receipt', () => {
+  const digest = 'sha256:' + 'a'.repeat(64)
+  it('accepts a published revision bound to the admitted working directory', () => {
+    const base = validResult()
+    const value = {
+      ...base,
+      reproducibility: {...base.reproducibility, workingDirectory: 'data',
+        resources: {...base.reproducibility.resources, policyVersion: 'mvp-003'}},
+      workspacePublication:{status:'PUBLISHED', workingDirectory:'data', revisionId: 'revision-002', captureDigest:digest},
+    }
+    expect(decodeExecutionResult(value, EXECUTION_ID).workspacePublication).toEqual(value.workspacePublication)
+  })
+  it('rejects a publication under legacy policy or mismatched directory', () => {
+    const base = validResult()
+    expect(() => decodeExecutionResult({...base,
+      workspacePublication:{status:'PUBLISHED', workingDirectory:'data', revisionId:'revision-002',captureDigest:digest}}, EXECUTION_ID)).toThrow(ExecutionEvidenceValidationError)
+  })
+  it('rejects a publication without its immutable capture digest', () => {
+    const base = validResult()
+    expect(() => decodeExecutionResult({...base,
+      reproducibility:{...base.reproducibility, workingDirectory:'', resources:{...base.reproducibility.resources,policyVersion:'mvp-003'}},
+      workspacePublication:{status:'PUBLISHED',workingDirectory:'',revisionId:'revision-002'}},EXECUTION_ID)).toThrow(ExecutionEvidenceValidationError)
+  })
+})

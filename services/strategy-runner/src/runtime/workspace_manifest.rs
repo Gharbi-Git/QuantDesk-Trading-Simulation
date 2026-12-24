@@ -17,7 +17,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer};
 
 use super::source_archive::{
-    BinaryValidatedArchive, FORMAT_VERSION, MAX_MANIFEST_BYTES, MAX_NODES,
+    BinaryValidatedArchive, FORMAT_VERSION, NATIVE_FORMAT_VERSION, MAX_MANIFEST_BYTES, MAX_NODES,
 };
 
 pub const MAX_IDENTIFIER_LENGTH: usize = 128;
@@ -49,6 +49,7 @@ pub type WorkspaceManifestResult<T> = Result<T, WorkspaceManifestError>;
 pub enum WorkspaceNodeKind {
     File,
     Folder,
+    Binary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -83,7 +84,7 @@ impl WorkspaceNode {
     }
 
     pub fn is_file(&self) -> bool {
-        self.kind == WorkspaceNodeKind::File
+        matches!(self.kind, WorkspaceNodeKind::File | WorkspaceNodeKind::Binary)
     }
 
     pub fn is_folder(&self) -> bool {
@@ -169,6 +170,10 @@ pub fn validate_workspace_hierarchy(
     archive: &BinaryValidatedArchive,
 ) -> WorkspaceManifestResult<ValidatedWorkspaceHierarchy<'_>> {
     let manifest = parse_manifest(archive.manifest_bytes())?;
+    require(
+        manifest.format_version == archive.format_version(),
+        "Archive and manifest version mismatch.",
+    )?;
 
     require(
         archive.entry_count() == manifest.nodes.len() + 1,
@@ -230,7 +235,10 @@ fn parse_manifest(bytes: &[u8]) -> WorkspaceManifestResult<ManifestDocument> {
         .map_err(|_| WorkspaceManifestError::new("Invalid manifest properties or field types."))?;
 
     require(
-        manifest.format_version == FORMAT_VERSION,
+        matches!(
+            manifest.format_version.as_str(),
+            FORMAT_VERSION | NATIVE_FORMAT_VERSION
+        ),
         "Unsupported manifest format version.",
     )?;
 
@@ -239,6 +247,14 @@ fn parse_manifest(bytes: &[u8]) -> WorkspaceManifestResult<ManifestDocument> {
         "Manifest contains too many workspace nodes.",
     )?;
 
+    let contains_binary = manifest
+        .nodes
+        .iter()
+        .any(|node| node.kind() == WorkspaceNodeKind::Binary);
+    require(
+        contains_binary == (manifest.format_version == NATIVE_FORMAT_VERSION),
+        "Binary nodes must use native archive format.",
+    )?;
     Ok(manifest)
 }
 

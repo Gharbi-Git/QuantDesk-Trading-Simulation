@@ -118,7 +118,8 @@ public sealed partial class ResearchRunConfigurationWriter
                         request.Mode,
                         request.EnvironmentProfileId,
                         request.ResourceProfileId,
-                        request.ParametersJson);
+                        request.ParametersJson,
+                        request.WorkingDirectory);
             }
             catch (ArgumentException)
             {

@@ -17,6 +17,9 @@ import type {
   ExecutionReceipt,
   ExecutionStatus,
 } from '../api/researchExecutionContracts'
+import type {
+  ExecutionRecoveryTarget,
+} from './executionRecovery'
 
 import type {
   CommittedExecutionTarget,
@@ -63,6 +66,15 @@ export type ExecutionSubmissionState =
       readonly receipt: ExecutionReceipt
       readonly status: ExecutionStatus
     }
+      | {
+      readonly phase: 'recovered'
+      readonly recoveryTarget: ExecutionRecoveryTarget
+    }
+  | {
+      readonly phase: 'recovered-settled'
+      readonly recoveryTarget: ExecutionRecoveryTarget
+      readonly status: ExecutionStatus
+    }
 
 export type ExecutionSubmissionApi = Pick<
   ResearchExecutionApiClient,
@@ -84,6 +96,10 @@ export interface ExecutionSubmissionController {
   ): Promise<boolean>
 
   retry(): Promise<boolean>
+
+  recover(
+    target: ExecutionRecoveryTarget,
+  ): boolean
 
   settle(status: ExecutionStatus): boolean
 }
@@ -160,13 +176,42 @@ function createIntent(
 // ============================================================
 // 4. Public state interpretation
 // ============================================================
-
 export function isAdmissionUnresolved(
   state: ExecutionSubmissionState,
 ): boolean {
   return (
     state.phase === 'submitting'
     || state.phase === 'uncertain'
+  )
+}
+
+export function getExecutionSubmissionIdentity(
+  state: ExecutionSubmissionState,
+): Pick<
+  ExecutionReceipt,
+  'executionId' | 'submittedAt'
+> | null {
+  switch (state.phase) {
+    case 'admitted':
+    case 'settled':
+      return state.receipt
+
+    case 'recovered':
+    case 'recovered-settled':
+      return state.recoveryTarget.status
+
+    default:
+      return null
+  }
+}
+
+
+export function isExecutionAwaitingSettlement(
+  state: ExecutionSubmissionState,
+): boolean {
+  return (
+    state.phase === 'admitted'
+    || state.phase === 'recovered'
   )
 }
 
@@ -182,6 +227,9 @@ export function executionSubmissionBlockReason(
 
     case 'admitted':
       return 'An admitted execution is awaiting confirmed terminal settlement.'
+
+    case 'recovered':
+      return 'A recovered execution is awaiting confirmed terminal settlement.'
 
     default:
       return null
@@ -216,6 +264,17 @@ export function describeExecutionSubmission(
         + `Revision: ${state.intent.target.revisionNumber}. `
         + `Admission receipt: ${state.receipt.state}. `
         + 'Live execution status is reported separately.'
+
+    case 'recovered':
+      return `Execution recovered: ${state.recoveryTarget.status.executionId}. `
+        + `File: ${state.recoveryTarget.entryPointPath}. `
+        + `Revision: ${state.recoveryTarget.revisionId}. `
+        + 'Observing the original server execution.'
+
+    case 'recovered-settled':
+      return `Recovered execution settled: ${state.status.executionId}. `
+        + `File: ${state.recoveryTarget.entryPointPath}. `
+        + `Final state: ${state.status.state}.`
 
     case 'settled':
       return `Execution settled: ${state.receipt.executionId}. `
@@ -380,35 +439,119 @@ export function createExecutionSubmissionController(
   // against the final event pair.
   // ----------------------------------------------------------
 
+  // ----------------------------------------------------------
+  // Recover an existing authoritative execution.
+  // No admission request or idempotency key is created.
+  // ----------------------------------------------------------
+
+  function recover(
+    target: ExecutionRecoveryTarget,
+  ): boolean {
+    if (
+      executionSubmissionBlockReason(state) !== null
+      || isTerminalExecutionState(target.status.state)
+    ) {
+      return false
+    }
+
+    const previous =
+      getExecutionSubmissionIdentity(state)
+
+    // Do not reopen a confirmed execution from stale history.
+    if (
+      previous
+      && previous.executionId.toLowerCase()
+        === target.status.executionId.toLowerCase()
+    ) {
+      return false
+    }
+
+    const recoveryTarget =
+      structuredClone(target)
+
+    Object.freeze(recoveryTarget.status)
+    Object.freeze(recoveryTarget)
+
+    publish({
+      phase: 'recovered',
+      recoveryTarget,
+    })
+
+    return true
+  }
+
+
+  // ----------------------------------------------------------
+  // Release the execution lock after the observer confirms
+  // authoritative terminal status and final event evidence.
+  // ----------------------------------------------------------
+
   function settle(
     status: ExecutionStatus,
   ): boolean {
+    const current = state
+
     if (
-      state.phase !== 'admitted'
-      || !isTerminalExecutionState(status.state)
-      || state.receipt.executionId.toLowerCase()
+      current.phase !== 'admitted'
+      && current.phase !== 'recovered'
+    ) {
+      return false
+    }
+
+    const identity =
+      current.phase === 'admitted'
+        ? current.receipt
+        : current.recoveryTarget.status
+
+    if (
+      !isTerminalExecutionState(status.state)
+      || identity.executionId.toLowerCase()
         !== status.executionId.toLowerCase()
-      || state.receipt.submittedAt !== status.submittedAt
+      || identity.submittedAt !== status.submittedAt
       || !status.resultId
       || !status.completedAt
     ) {
       return false
     }
 
-    publish({
-      ...state,
-      phase: 'settled',
-      status: Object.freeze(structuredClone(status)),
-    })
+    const confirmed =
+      Object.freeze(structuredClone(status))
+
+    if (current.phase === 'recovered') {
+      const discovered =
+        current.recoveryTarget.status
+
+      if (
+        status.stateRevision
+          <= discovered.stateRevision
+
+        || status.latestEventSequence
+          < discovered.latestEventSequence
+      ) {
+        return false
+      }
+
+      publish({
+        ...current,
+        phase: 'recovered-settled',
+        status: confirmed,
+      })
+    } else {
+      publish({
+        ...current,
+        phase: 'settled',
+        status: confirmed,
+      })
+    }
 
     return true
   }
-
   return {
     getSnapshot,
     subscribe,
     start,
     retry,
+    recover,
     settle,
   }
 }
