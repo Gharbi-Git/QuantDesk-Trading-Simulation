@@ -1,3 +1,4 @@
+using System.Text;
 using QuantDesk.Modules.StrategyRegistry.Domain.Rules;
 
 namespace QuantDesk.Modules.StrategyRegistry.Domain.ValueObjects;
@@ -13,6 +14,17 @@ public sealed class WorkspaceNode
     public WorkspaceNodeKind Kind { get; }
 
     public string? Content { get; }
+    // Canonical base64 is transport-only. The source ZIP contains native bytes.
+    public bool IsBinary { get; }
+    public int ContentByteCount => IsFolder ? 0 : IsBinary
+        ? Convert.FromBase64String(Content!).Length
+        : WorkspacePathRules.GetUtf8ByteCount(Content!);
+
+    public byte[] GetFileBytes()
+    {
+        if (!IsFile) throw new InvalidOperationException("Folders contain no bytes.");
+        return IsBinary ? Convert.FromBase64String(Content!) : new UTF8Encoding(false, true).GetBytes(Content!);
+    }
 
     public bool IsFile =>
         Kind == WorkspaceNodeKind.File;
@@ -21,7 +33,7 @@ public sealed class WorkspaceNode
         Kind == WorkspaceNodeKind.Folder;
 
     public bool IsPythonFile =>
-        IsFile &&
+        IsFile && !IsBinary &&
         Name.EndsWith(
             ".py",
             StringComparison.OrdinalIgnoreCase);
@@ -31,7 +43,7 @@ public sealed class WorkspaceNode
         string? parentId,
         string name,
         WorkspaceNodeKind kind,
-        string? content)
+        string? content, bool isBinary = false)
     {
         Id = WorkspacePathRules.ValidateIdentifier(id);
 
@@ -60,11 +72,21 @@ public sealed class WorkspaceNode
         {
             ArgumentNullException.ThrowIfNull(content);
 
-            WorkspacePathRules.GetUtf8ByteCount(content);
+            if (isBinary)
+            {
+                if (content.Length > ((WorkspaceLimits.MaxFileBytes + 2) / 3) * 4)
+                    throw new ArgumentException("Binary file exceeds the size limit.");
+                byte[] bytes;
+                try { bytes = Convert.FromBase64String(content); }
+                catch (FormatException ex) { throw new ArgumentException("Invalid binary file encoding.", ex); }
+                if (bytes.Length > WorkspaceLimits.MaxFileBytes || Convert.ToBase64String(bytes) != content)
+                    throw new ArgumentException("Binary file is oversized or not canonically encoded.");
+            }
+            else WorkspacePathRules.GetUtf8ByteCount(content);
         }
         else if (kind == WorkspaceNodeKind.Folder)
         {
-            if (content is not null)
+            if (content is not null || isBinary)
             {
                 throw new ArgumentException(
                     "Folders cannot contain text content.",
@@ -77,6 +99,7 @@ public sealed class WorkspaceNode
         }
 
         Content = content;
+        IsBinary = isBinary;
     }
 
     public static WorkspaceNode CreateFile(
@@ -92,6 +115,17 @@ public sealed class WorkspaceNode
             WorkspaceNodeKind.File,
             content);
     }
+
+    public static WorkspaceNode CreateBinaryFile(string id, string? parentId, string name, byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        if (bytes.Length > WorkspaceLimits.MaxFileBytes)
+            throw new ArgumentException("Binary file exceeds the size limit.");
+        return new(id, parentId, name, WorkspaceNodeKind.File, Convert.ToBase64String(bytes), true);
+    }
+
+    public static WorkspaceNode CreateEncodedBinaryFile(string id, string? parentId, string name, string base64)
+        => new(id, parentId, name, WorkspaceNodeKind.File, base64, true);
 
     public static WorkspaceNode CreateFolder(
         string id,
@@ -113,7 +147,7 @@ public sealed class WorkspaceNode
             ParentId,
             name,
             Kind,
-            Content);
+            Content, IsBinary);
     }
 
     public WorkspaceNode MoveTo(string? parentId)
@@ -123,12 +157,12 @@ public sealed class WorkspaceNode
             parentId,
             Name,
             Kind,
-            Content);
+            Content, IsBinary);
     }
 
     public WorkspaceNode WithContent(string content)
     {
-        if (!IsFile)
+        if (!IsFile || IsBinary)
         {
             throw new InvalidOperationException(
                 "Only files can contain text content.");

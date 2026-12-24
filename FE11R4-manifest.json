@@ -1,0 +1,51 @@
+{
+  "checkpoint": "M05-FE11R4",
+  "base": "FE11R3 + mvp-002 + FE11R2 service.rs",
+  "files": [
+    {
+      "path": "services/strategy-runner/src/runtime/dependency_gate.py",
+      "originalSha256": "d180400c0a44513a751d79dd259af1e26359d79aee12b4bd44e87389c0d2803e",
+      "replacementSha256": "6aaef22067e1605f43cfc3bf9dcb4f5cb5cb81de68de80f685ea738674964a83"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_transport/termination_acceptance/e6_remaining/e7_output_acceptance.rs",
+      "originalSha256": "663af347e3c295bb390d3d1b714267fb804857247a9ee01f6a002fbaba9c35d5",
+      "replacementSha256": "8ab29ef553cff6951e9d25bc36ace3c407fdeaa73ec6e141efb55caf1f463d75"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_transport.rs",
+      "originalSha256": "ff2445772f4259ed28c4471057ba6cf86d3f2891ba0f298416fc965d9fc5112d",
+      "replacementSha256": "d79cc33492d46b18cf8acb24ab05f557470418dd20dcef0f7ddf6709f1d8e3b1"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/reference_binding.rs",
+      "originalSha256": "eab7e271b313735dc6d53025649d517dd6a6a683bc2df55dcf6c4672dd84c3a7",
+      "replacementSha256": "4bf13f709939da71aa3680d849c214470b02b6d46d918b69b48966d2ae840512"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/reference_gate.rs",
+      "originalSha256": "398a16f3b75e99dafe0f6b604b65f1f252fec9f028ffb1079ca01058ab923af8",
+      "replacementSha256": "88b97a40931751a6a2f2e1dc9289741419102e3163195e0cb1347196acbcd694"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/script_gate.py",
+      "originalSha256": "ff196597bfbf58768267630dad58a8074fe4eede2eaa09985b29f35864339e6f",
+      "replacementSha256": "f878eef7dfd9d646d89fbb5d8bcdc79790454321dde662136955f28d158947bb"
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/script_gate.rs",
+      "originalSha256": "e71160fbb5ff48a449bf2f1f3ec3b9ada56aa2df7fd88cb8e4cbafa8f6b4bda5",
+      "replacementSha256": "8e57ad425fa01ef422220650f2a5ed69b1cc536595afde7a5c88faf027449ff8"
+    },
+    {
+      "path": "services/strategy-runner/src/worker/service.rs",
+      "originalSha256": "7870d8aed7201cdc66cb9eae92e0f81608d719bbe17c832ffefffa35e11bdc0e",
+      "replacementSha256": "9a8e95789ef75ffba201d28eb0f75392edda10039194cb9673b3aa3feaf4785b"
+    },
+    {
+      "path": "services/strategy-runner/tests/script_gate_acceptance.py",
+      "originalSha256": "46dc50b027f148720132f41ea05cacdc6b41e87df522b09cacdb3e81eef484ee",
+      "replacementSha256": "a84fd64fac96e97b63af3c75b9cf6dbdb312147af7e137ae11144306398e93ee"
+    }
+  ]
+}

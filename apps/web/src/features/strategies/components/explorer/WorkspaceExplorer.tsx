@@ -18,6 +18,8 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Upload,
+  Download,
 } from "lucide-react";
 
 import { getChildren, getNodePath, getSubtreeIds } from "../../types/workspace";
@@ -30,10 +32,16 @@ import type { NodeKind, WorkspaceNode } from "../../types/workspace";
 import type { ResearchWorkspace } from "../../hooks/useResearchWorkspace";
 
 import "./workspace-explorer.css";
+import { prepareNativeWorkspaceFile } from "../../types/nativeWorkspaceFiles";
+import { downloadResearchBlob } from "../../types/researchDownload";
+import { researchApi } from "../../api/researchApi";
+import { decodeServerWorkspaceNodes } from "../../api/researchWorkspaceAdapter";
 import "./workspace-drag-drop.css";
 
 type Props = {
   projectName: string;
+  serverProjectId?: string;
+  runRefreshNotice?: string;
   workspace: ResearchWorkspace;
   activeFileId: string | null;
   expanded: Set<string>;
@@ -78,6 +86,8 @@ export function WorkspaceFileIcon({ name }: { name: string }) {
 
 export function WorkspaceExplorer({
   projectName,
+  serverProjectId,
+  runRefreshNotice,
   workspace,
   activeFileId,
   expanded,
@@ -107,6 +117,75 @@ export function WorkspaceExplorer({
   const draftInputRef = useRef<HTMLInputElement>(null);
 
   const submittingRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const uploadParent = useRef<string | null>(null);
+  const mounted = useRef(true);
+  const [uploading, setUploading] = useState(false);
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const projectRef = useRef(serverProjectId);
+  projectRef.current = serverProjectId;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  function importBytes(name: string, bytes: Uint8Array, parentId: string | null) {
+    const current = workspaceRef.current;
+    if (!current.importFile) throw new Error("Server-backed workspace required.");
+    const input = prepareNativeWorkspaceFile(name, bytes);
+    const id = current.importFile(parentId, input.name, input.content, input.binary);
+    setRootExpanded(true);
+    if (parentId) setExpanded(old => new Set([...old, parentId]));
+    setNotice(input.name + " imported. Save the project before running.");
+    onOpen(id);
+  }
+
+  async function uploadFile(file: File) {
+    if (uploading) return;
+    const parent = uploadParent.current;
+    const projectAtStart = serverProjectId;
+    const stillCurrent = () => mounted.current && projectRef.current === projectAtStart;
+    setUploading(true); setNotice("");
+    try {
+      if (/\.zip$/i.test(file.name)) {
+        if (!serverProjectId || !workspaceRef.current.importTree) throw new Error("Server-backed workspace required.");
+        if (file.size > 8 * 1024 * 1024) throw new Error("Archive exceeds the 8 MiB limit.");
+        const response = await researchApi.parseWorkspaceZip(serverProjectId, file);
+        if (stillCurrent()) {
+          workspaceRef.current.importTree(parent, decodeServerWorkspaceNodes(response));
+          setRootExpanded(true);
+          if (parent) setExpanded(old => new Set([...old, parent]));
+          setNotice("ZIP imported. Save the project to persist the imported files.");
+        }
+        return;
+      }
+      if (file.size > 2 * 1024 * 1024) throw new Error("File exceeds the 2 MiB import limit.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (stillCurrent()) importBytes(file.name, bytes, parent);
+    } catch (reason) {
+      if (stillCurrent()) setNotice(reason instanceof Error ? reason.message : "Import failed.");
+    } finally {
+      if (mounted.current) setUploading(false);
+    }
+  }
+
+  // Preserve folder expansion and reveal parents of newly registered files.
+  const previousNodes = useRef(nodes);
+  useEffect(() => {
+    const previousIds = new Set(previousNodes.current.map(node => node.id));
+    previousNodes.current = nodes;
+    const added = nodes.filter(node => !previousIds.has(node.id));
+    if (!added.length) return;
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const parents = new Set<string>();
+    for (const node of added) {
+      let parent = node.parentId;
+      while (parent && !parents.has(parent)) {
+        parents.add(parent);
+        parent = byId.get(parent)?.parentId ?? null;
+      }
+    }
+    if (parents.size) setExpanded(old => new Set([...old, ...parents]));
+    setRootExpanded(true);
+  }, [nodes, setExpanded, setRootExpanded]);
 
   // Explorer drag-and-drop state
 
@@ -805,6 +884,26 @@ export function WorkspaceExplorer({
         <span>Explorer</span>
 
         <div className="rs-explorer-actions">
+          {serverProjectId && workspace.importFile && <>
+            <input type="file" hidden ref={inputRef} accept=".csv,.parquet,.pqt,.py,.json,.txt,.md,.png,.zip,.bin,.npy,.npz"
+              onChange={event=>{const file=event.target.files?.[0];event.target.value="";if(file)void uploadFile(file);}}/>
+            <button type="button" title="Import file into selected folder" aria-label="Import file"
+              disabled={uploading} onClick={()=>{uploadParent.current=selectedParent();inputRef.current?.click();}}>
+              <Upload size={17}/>
+            </button>
+            <button type="button" title="Download saved project ZIP" aria-label="Download project ZIP"
+              disabled={uploading} onClick={async () => {
+                try {
+                  if (workspaceRef.current.hasPendingChanges?.()) {
+                    setNotice("Save the workspace before downloading its server revision.");
+                    return;
+                  }
+                  const blob = await researchApi.downloadWorkspaceZip(serverProjectId);
+                  if (mounted.current && projectRef.current === serverProjectId) downloadResearchBlob(blob, projectName + ".zip");
+                } catch (reason) { if (mounted.current) setNotice(reason instanceof Error ? reason.message : "Download failed."); }
+              }}><Download size={17}/></button>
+          </>}
+
           <button
             type="button"
             title="New file"
@@ -854,6 +953,8 @@ export function WorkspaceExplorer({
       {rootExpanded && (
         <div className="rs-tree-content">{renderChildren(null, 0)}</div>
       )}
+
+      {runRefreshNotice && <div className="rs-tree-notice" role="status">{runRefreshNotice}</div>}
 
       {/* Operation feedback */}
 
@@ -912,7 +1013,7 @@ export function WorkspaceExplorer({
               {isRunnablePythonFile(menuNode) && (
                 <button
                   type="button"
-                  title="Runtime not connected ? show request target"
+                  title="Run committed Python file"
                   onClick={() => {
                     setMenu(null);
                     onRunFile(menuNode.id);

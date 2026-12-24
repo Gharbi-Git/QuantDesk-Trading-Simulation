@@ -53,6 +53,8 @@ const NODE_ID_PATTERN =
 const ARCHIVE_DIGEST_PATTERN =
   /^sha256:[0-9a-f]{64}$/
 
+import { nativeFileBytes } from '../types/nativeWorkspaceFiles'
+
 const encoder = new TextEncoder()
 
 // ============================================================
@@ -238,14 +240,14 @@ function validateEditorNodes(
     }
 
     if (node.kind === 'file') {
-      if (!hasValidUnicode(node.content)) {
+      if (!node.binary && !hasValidUnicode(node.content)) {
         throw failure(
           `Invalid Unicode source content: ${node.name}.`,
         )
       }
 
       const bytes =
-        encoder.encode(node.content).byteLength
+        (() => { try { return node.binary ? nativeFileBytes(node).byteLength : encoder.encode(node.content).byteLength } catch { throw failure('Invalid native binary content: ' + node.name) } })()
 
       if (bytes > MAX_FILE_BYTES) {
         throw failure(
@@ -312,12 +314,13 @@ export function decodeServerWorkspaceNodes(
       }
 
       if (
-        node.kind === 'file'
+        (node.kind === 'file' || node.kind === 'binary')
         && typeof node.content === 'string'
       ) {
         return {
           ...identity,
           kind: 'file',
+          ...(node.kind === 'binary' ? { binary: true as const } : {}),
           content: node.content,
         }
       }
@@ -380,7 +383,7 @@ export function encodeServerWorkspaceNodes(
 
       return {
         ...identity,
-        kind: 'file',
+        kind: node.binary ? 'binary' : 'file',
         content: node.content,
       }
     },
@@ -436,6 +439,7 @@ export function areWorkspaceNodesEqual(
     if (node.kind === 'file') {
       if (
         candidate.kind !== 'file'
+        || candidate.binary !== node.binary
         || candidate.content !== node.content
       ) {
         return false
@@ -480,7 +484,7 @@ export function validateWorkspaceRevision(
     )
   }
 
-  if (value.formatVersion !== '1.0') {
+  if (value.formatVersion !== '1.0' && value.formatVersion !== '2.0') {
     throw invalidResponse(
       'The workspace archive format is unsupported.',
     )

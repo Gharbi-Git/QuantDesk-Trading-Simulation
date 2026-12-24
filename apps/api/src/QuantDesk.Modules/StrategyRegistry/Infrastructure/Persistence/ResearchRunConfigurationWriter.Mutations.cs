@@ -142,7 +142,8 @@ public sealed partial class ResearchRunConfigurationWriter
                     request.EnvironmentProfileId,
                     request.ResourceProfileId,
                     GetUtcTimestamp(minimumTimestamp),
-                    request.ParametersJson);
+                    request.ParametersJson,
+                        request.WorkingDirectory);
             }
             catch (ArgumentException)
             {

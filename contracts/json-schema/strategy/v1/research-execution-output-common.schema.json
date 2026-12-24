@@ -968,6 +968,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "workingDirectory": {
+          "type": "string",
+          "maxLength": 512
         }
       },
       "required": [

@@ -149,7 +149,9 @@ impl ScriptGateCommand {
             arguments[7] = concat!(
                 include_str!("dependency_integrity.py"),
                 "\n",
-                include_str!("dependency_gate.py")
+                include_str!("dependency_gate.py"),
+                "\n",
+                include_str!("script_gate.py")
             )
             .replace("\r\n", "\n")
             .trim_end_matches(['\r', '\n'])
@@ -163,7 +165,19 @@ impl ScriptGateCommand {
                 .iter()
                 .map(|argument| argument.len() + 1)
                 .sum::<usize>();
-        if bytes > MAX_COMMAND_LINE_BYTES {
+        // The original gate contains more fixed flags than the bootstrap,
+        // but the bootstrap adds a marker. Bound both command documents.
+        let bootstrap_bytes = PYTHON_EXECUTABLE.len()
+            + 1
+            + ["-B", "-u", "-P", "-c", "--qd-script-bootstrap-v1"]
+                .iter()
+                .map(|s| s.len() + 1)
+                .sum::<usize>()
+            + arguments[7].len()
+            + 1
+            + absolute_entry_point.len()
+            + 1;
+        if bytes > MAX_COMMAND_LINE_BYTES || bootstrap_bytes > MAX_COMMAND_LINE_BYTES {
             return Err(ScriptGateError::InvalidCommandLine);
         }
 
@@ -213,11 +227,28 @@ impl ScriptGateCommand {
         [self.executable(), "-B", "-u", self.absolute_entry_point()]
     }
 
-    /// Distinguishes the released script argv from the trusted waiting gate.
-    /// This is a document check, not process identity or release authority.
-    pub fn matches_released_command_line(&self, bytes: &[u8]) -> bool {
+    /// Exact command of the replacement trusted interpreter. Unlike a direct
+    /// script exec, this process waits for a second authorization after its
+    /// argv and signal-handler readiness have been independently verified.
+    pub fn bootstrap_argv(&self) -> [&str; 8] {
+        [
+            self.executable(),
+            "-B",
+            "-u",
+            "-P",
+            "-c",
+            self.arguments[7].as_str(),
+            "--qd-script-bootstrap-v1",
+            self.absolute_entry_point(),
+        ]
+    }
+
+    pub fn matches_bootstrap_command_line(&self, bytes: &[u8]) -> bool {
+        if bytes.is_empty() || bytes.len() > MAX_COMMAND_LINE_BYTES {
+            return false;
+        }
         let mut expected = Vec::new();
-        for arg in self.released_argv() {
+        for arg in self.bootstrap_argv() {
             expected.extend_from_slice(arg.as_bytes());
             expected.push(0);
         }
@@ -263,7 +294,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn distinguishes_released_argv_from_gate_and_substituted_entry() {
+    fn distinguishes_bootstrap_argv_from_gate_and_substituted_entry() {
         let gate = ScriptGateCommand::from_relative_entry_point("nested/é.py").unwrap();
         let encode = |args: &[&str]| {
             let mut bytes = Vec::new();
@@ -273,17 +304,24 @@ mod tests {
             }
             bytes
         };
-        assert!(gate.matches_released_command_line(&encode(&gate.released_argv())));
-        assert!(!gate.matches_released_command_line(&encode(&gate.argv())));
-        assert!(!gate.matches_released_command_line(&encode(&[
+        assert!(gate.matches_bootstrap_command_line(&encode(&gate.bootstrap_argv())));
+        assert!(!gate.matches_bootstrap_command_line(&encode(&gate.argv())));
+        assert!(!gate.matches_bootstrap_command_line(&encode(&gate.released_argv())));
+        let mut wrong = gate.bootstrap_argv();
+        wrong[7] = "/workspace/wrong.py";
+        assert!(!gate.matches_bootstrap_command_line(&encode(&wrong)));
+        let mut wrong = gate.bootstrap_argv();
+        wrong[5] = "pass";
+        assert!(!gate.matches_bootstrap_command_line(&encode(&wrong)));
+        assert!(!gate.matches_bootstrap_command_line(&encode(&[
             gate.executable(),
             "-B",
             "-u",
             "/workspace/wrong.py"
         ])));
-        let mut missing_nul = encode(&gate.released_argv());
+        let mut missing_nul = encode(&gate.bootstrap_argv());
         missing_nul.pop();
-        assert!(!gate.matches_released_command_line(&missing_nul));
+        assert!(!gate.matches_bootstrap_command_line(&missing_nul));
     }
 
     use crate::runtime::sandbox_lifecycle::AttemptIdentity;

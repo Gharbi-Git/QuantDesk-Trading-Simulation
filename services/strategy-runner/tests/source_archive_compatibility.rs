@@ -135,7 +135,7 @@ fn rejects_modified_archive_digest() {
 fn rejects_unsupported_format_version() {
     let mut metadata = portable_metadata();
 
-    metadata.format_version = "2.0".to_owned();
+    metadata.format_version = "3.0".to_owned();
 
     assert!(validate_source_archive(PORTABLE_ARCHIVE, &metadata,).is_err());
 }

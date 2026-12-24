@@ -2049,3 +2049,34 @@ describe('Server workspace subscriptions', () => {
     ).toEqual(nodes())
   })
 })
+describe('Native run publication refresh', () => {
+  it('loads the committed revision and generated file into the clean project tree', async () => {
+    const { controller, persistence } = await readyWorkspace()
+    const updated = snapshot(2)
+    updated.nodes.push({id:'csv', kind:'file', name:'result.csv', parentId:'src', content:'price\n100\n'})
+    persistence.load.mockResolvedValueOnce(updated)
+    expect(await controller.refreshAfterRun()).toBe(true)
+    expect(controller.getSnapshot().baseline?.revision?.id).toBe(revisionId(2))
+    expect(controller.getSnapshot().nodes).toContainEqual(updated.nodes.at(-1))
+    expect(controller.getSnapshot().dirty).toBe(false)
+  })
+
+  it('preserves unsaved edits and disallows an overwrite when a run advances the revision', async () => {
+    const { controller, persistence } = await readyWorkspace()
+    controller.replaceNodes(nodes('local edit\n'))
+    persistence.load.mockResolvedValueOnce(snapshot(2, 'run edit\n'))
+    expect(await controller.refreshAfterRun()).toBe(false)
+    expect(controller.getSnapshot().nodes).toEqual(nodes('local edit\n'))
+    expect(controller.getSnapshot().status).toBe('conflict')
+    expect(controller.getSnapshot().requiresReload).toBe(true)
+  })
+
+  it('does not discard dirty edits when a terminal run has made no revision', async () => {
+    const { controller, persistence } = await readyWorkspace()
+    controller.replaceNodes(nodes('local edit\n'))
+    persistence.load.mockResolvedValueOnce(snapshot())
+    expect(await controller.refreshAfterRun()).toBe(true)
+    expect(controller.getSnapshot().dirty).toBe(true)
+    expect(controller.getSnapshot().nodes).toEqual(nodes('local edit\n'))
+  })
+})

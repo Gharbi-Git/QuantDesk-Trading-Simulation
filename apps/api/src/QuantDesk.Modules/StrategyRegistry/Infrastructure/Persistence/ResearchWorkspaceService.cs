@@ -213,6 +213,16 @@ public sealed class ResearchWorkspaceService
 
         try
         {
+            // Serialize head changes with the native execution publication path.
+            // Acquire the project row before inserting the next revision number.
+            var locked = await _context.ResearchProjects.FromSqlInterpolated(
+                $"SELECT * FROM research_projects WHERE id = {projectId} AND owner_user_id = {ownerUserId} AND deleted_at_utc IS NULL FOR UPDATE")
+                .AsNoTracking().SingleOrDefaultAsync(cancellationToken);
+            if (locked is null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return ResearchWorkspaceSaveResult.NotFound();
+            }
             // Archive generation may have taken time.
             // Check that our original project state
             // is still current before inserting anything.
@@ -496,7 +506,7 @@ public sealed class ResearchWorkspaceService
             var candidate =
                 submitted.GetNode(node.Id);
 
-            if (candidate.Kind != node.Kind ||
+            if (candidate.Kind != node.Kind || candidate.IsBinary != node.IsBinary ||
                 !string.Equals(
                     candidate.Name,
                     node.Name,

@@ -10,8 +10,12 @@ using QuantDesk.Modules.StrategyRegistry.Domain.Execution;
 namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchiveReader archives,
-    TimeProvider clock, IReadOnlyList<ApprovedExecutionEnvironment> environments) : IResearchExecutionService
+    TimeProvider clock, IReadOnlyList<ApprovedExecutionEnvironment> environments,
+    ResearchAssignmentAcceptanceOptions? assignment = null) : IResearchExecutionService
 {
+    internal const string PolicyVersion = "mvp-002";
+    internal const string NativeWorkspacePolicy = "mvp-003";
+
     // Single database-wide admission lock; all writes in this baseline share it.
     // Do not enable a second claiming writer without the same transactional invariant.
     private DateTime Now() => ResearchCoordinatorTransaction.Now(clock);
@@ -109,9 +113,33 @@ private async Task<object> StatusAsync(
 
     return result;
 }
-    private static object Limits() => new { cpuMillicores = 1000, memoryBytes = 1073741824, wallTimeMs = 60000,
-        maxProcesses = 32, writableBytes = 268435456, maxWritableFiles = 1024, maxOutputBytes = 1048576,
-        maxDatasetBytes = 0, maxDatasetCount = 0, maxArtifactBytes = 0, maxArtifactFileBytes = 0, maxArtifactCount = 0 };
+    private static object Limits() => new
+    {
+        cpuMillicores = 4000,
+        memoryBytes = 4294967296L,
+        wallTimeMs = 60000,
+        maxProcesses = 32,
+        writableBytes = 268435456,
+        maxWritableFiles = 1024,
+        maxOutputBytes = 1048576,
+        maxDatasetBytes = 0,
+        maxDatasetCount = 0,
+        maxArtifactBytes = 0,
+        maxArtifactFileBytes = 0,
+        maxArtifactCount = 0
+    };
+    internal static object Reproducibility(JsonElement spec, object source)
+    {
+        var result = new Dictionary<string, object> {
+            ["mode"] = "SCRIPT", ["source"] = source,
+            ["environment"] = spec.GetProperty("environment"), ["resources"] = spec.GetProperty("resources"),
+            ["parameters"] = new Dictionary<string, object>(), ["datasets"] = Array.Empty<object>()
+        };
+        if (spec.GetProperty("resources").GetProperty("policyVersion").GetString() == NativeWorkspacePolicy)
+            result["workingDirectory"] = spec.GetProperty("workingDirectory").GetString() ?? "";
+        return result;
+    }
+
     private static string Result(ResearchExecution e, Guid resultId, string state, DateTime completed)
     {
         using var doc = JsonDocument.Parse(e.SpecificationJson);
@@ -124,7 +152,7 @@ private async Task<object> StatusAsync(
             process = new { launched = false }, output = new { status = "NOT_APPLICABLE", stdout = stream, stderr = stream },
             diagnostics = Array.Empty<object>(), structuredResults = new { status = "DISABLED", metrics = Array.Empty<object>(), tables = Array.Empty<object>(), charts = Array.Empty<object>() },
             artifacts = new { status = "DISABLED", entries = Array.Empty<object>() }, resourceUsage = new Dictionary<string, object>(),
-            reproducibility = new { mode = "SCRIPT", source, environment = spec.GetProperty("environment"), resources = spec.GetProperty("resources"), parameters = new Dictionary<string, object>(), datasets = Array.Empty<object>() },
+            reproducibility = Reproducibility(spec, source),
             stopReason = state == "TIMED_OUT" ? "DEADLINE_EXCEEDED" : "USER_CANCELLED" }, ExecutionWire.Json);
     }
     private bool Settle(ResearchExecution e, DateTime now, bool cancel)
@@ -134,6 +162,21 @@ private async Task<object> StatusAsync(
         return true;
     }
 
+    public async Task<ExecutionReply> WorkspaceCandidateAsync(Guid owner, Guid id, CancellationToken ct)
+    {
+        var execution = await Owned(owner).AsNoTracking().SingleOrDefaultAsync(e => e.Id == id, ct);
+        if (execution is null) return Missing();
+        try
+        {
+            var candidate = await ResearchNativeWorkspacePublication.ConflictCandidateAsync(db, execution, Now(), ct);
+            return candidate is null
+                ? ExecutionWire.Error(404, "CONTENT_UNAVAILABLE", "No unexpired conflicting workspace candidate.")
+                : Ok(candidate);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or FormatException or JsonException)
+        { return ExecutionWire.Error(422, "SOURCE_INVALID", "The captured candidate cannot be exported."); }
+    }
+
     public async Task<ExecutionReply> SubmitAsync(Guid owner, ExecutionIntent intent, string idempotencyKey, CancellationToken ct)
     {
         if (owner == Guid.Empty || intent.ProjectId == Guid.Empty || intent.RevisionId == Guid.Empty ||
@@ -141,8 +184,11 @@ private async Task<object> StatusAsync(
             return ExecutionWire.Error(400, "INVALID_REQUEST", "Invalid execution intent or idempotency key.");
         // Empty parameters/datasets are the only supported form. Stable ordered tuple
         // preserves omitted vs explicit profile selections; no general JSON canonicalization claimed.
-        var fingerprint = Hash(JsonSerializer.Serialize(new object?[] { "1.0", intent.ProjectId, intent.RevisionId,
-            intent.EntryPointFileId, "SCRIPT", intent.EnvironmentProfileId, intent.ResourceProfileId }, ExecutionWire.Json));
+        var fingerprintFields = new List<object?> { "1.0", intent.ProjectId, intent.RevisionId,
+            intent.EntryPointFileId, "SCRIPT", intent.EnvironmentProfileId, intent.ResourceProfileId };
+        // Preserve the exact legacy fingerprint when the directory is omitted.
+        if (intent.WorkingDirectory is not null) fingerprintFields.Add(intent.WorkingDirectory);
+        var fingerprint = Hash(JsonSerializer.Serialize(fingerprintFields, ExecutionWire.Json));
         var keyHash = Hash(idempotencyKey);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockAsync(ct);
@@ -153,10 +199,17 @@ private async Task<object> StatusAsync(
         if (previous is not null)
             return previous.ProjectId == intent.ProjectId && previous.IntentHash == fingerprint ? Ok(Receipt(previous)) :
                 ExecutionWire.Error(409, "IDEMPOTENCY_CONFLICT", "The key belongs to a different execution intent.");
+        // Return an existing receipt before checking present dispatch authority:
+        // a scope change cannot invalidate or duplicate an admitted intent.
+        // Preserve admission-only contract tests when assignment is disabled.
+        if (assignment is { Enabled: true } && !assignment.AllowsProject(intent.ProjectId))
+            return ExecutionWire.Error(503, "CAPACITY_UNAVAILABLE", "This project is outside the configured execution scope.");
         if (project.CurrentRevisionId != intent.RevisionId) return ExecutionWire.Error(409, "REVISION_CONFLICT", "Save the current workspace before submitting.");
         if (intent.ResourceProfileId is not (null or "standard")) return ExecutionWire.Error(422, "RESOURCE_PROFILE_UNAVAILABLE", "Only standard is available.");
         var env = environments.SingleOrDefault(x => x.ProfileId == (intent.EnvironmentProfileId ?? "python-default"));
         if (env is null) return ExecutionWire.Error(422, "ENVIRONMENT_UNAVAILABLE", "No approved environment matches the request.");
+        if (assignment is { Enabled: true } && env.Digest != assignment.EnvironmentDigest)
+            return ExecutionWire.Error(422, "ENVIRONMENT_UNAVAILABLE", "The configured worker cannot execute the selected environment.");
         var now = Now();
         var expired = await db.ResearchExecutions.Where(e => e.State == "QUEUED" && e.QueueDeadlineUtc <= now).ToListAsync(ct);
         foreach (var e in expired) Settle(e, now, false);
@@ -170,16 +223,27 @@ private async Task<object> StatusAsync(
         if (revision is null) return ExecutionWire.Error(409, "REVISION_CONFLICT", "Revision unavailable.");
         var archive = await db.SourceArchives.AsNoTracking().SingleOrDefaultAsync(a => a.Id == revision.SourceArchiveId && a.ProjectId == project.Id, ct);
         if (archive is null || !archive.VerifyIntegrity()) return ExecutionWire.Error(422, "SOURCE_INVALID", "Saved source integrity verification failed.");
+        var native = assignment is { EnableNativeWorkspace: true };
+        var cwd = intent.WorkingDirectory ?? "";
+        if (cwd.Length != 0 && !native)
+            return ExecutionWire.Error(422, "CAPABILITY_UNAVAILABLE", "Custom working directories require the native workspace policy.");
         string path;
-        try { path = archives.Read(archive).ResolvePythonEntryPoint(intent.EntryPointFileId); }
+        try
+        {
+            var workspace = archives.Read(archive);
+            path = workspace.ResolvePythonEntryPoint(intent.EntryPointFileId);
+            if (cwd.Length != 0 && (Encoding.UTF8.GetByteCount(cwd) > 512 ||
+                !workspace.Nodes.Any(n => n.IsFolder && workspace.GetPath(n.Id) == cwd)))
+                return ExecutionWire.Error(422, "ENTRY_POINT_INVALID", "Working directory must be an existing project folder in the admitted revision.");
+        }
         catch (KeyNotFoundException) { return ExecutionWire.Error(422, "ENTRY_POINT_INVALID", "Selected Python file not found."); }
         catch (InvalidOperationException) { return ExecutionWire.Error(422, "ENTRY_POINT_INVALID", "Selected entry point is not a Python file."); }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return ExecutionWire.Error(422, "SOURCE_INVALID", "Saved source cannot be validated."); }
         var specification = JsonSerializer.Serialize(new { mode = "SCRIPT", source = new { projectId = project.Id,
             revisionId = revision.Id, snapshotId = revision.Id, archiveRef = archive.Id, entryPointFileId = intent.EntryPointFileId,
             archiveDigest = archive.Digest, archiveSizeBytes = archive.CompressedSizeBytes, entryPointPath = path },
-            environment = env, resources = new { profileId = "standard", policyVersion = "mvp-001", limits = Limits() },
-            parameters = new Dictionary<string, object>(), datasets = Array.Empty<object>(), requiredCapabilities = new[] { "python-entrypoint", "process-output", "cancellation" } }, ExecutionWire.Json);
+            environment = env, resources = new { profileId = "standard", policyVersion = native ? NativeWorkspacePolicy : PolicyVersion, limits = Limits() },
+            workingDirectory = cwd, parameters = new Dictionary<string, object>(), datasets = Array.Empty<object>(), requiredCapabilities = new[] { "python-entrypoint", "process-output", "cancellation" } }, ExecutionWire.Json);
         var execution = ResearchExecution.Admit(owner, project.Id, revision.Id, revision.RevisionNumber, archive.Id,
             intent.EntryPointFileId, path, keyHash, fingerprint, specification, now);
         db.ResearchExecutions.Add(execution);
@@ -246,6 +310,60 @@ return Ok(status);
         if (e.ResultJson is null) return ExecutionWire.Error(409, "RESULT_NOT_READY", "Result not available yet.", true);
         using var doc = JsonDocument.Parse(e.ResultJson); return Ok(doc.RootElement.Clone());
     }
+    public async Task<ExecutionReply> ActiveAsync(
+        Guid owner,
+        Guid project,
+        CancellationToken ct)
+    {
+        const int maxActiveExecutions = 200;
+
+        await using var tx = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.RepeatableRead, ct);
+
+        if (!await db.ResearchProjects.AnyAsync(
+                p => p.Id == project
+                    && p.OwnerUserId == owner
+                    && p.DeletedAtUtc == null,
+                ct))
+        {
+            return Missing();
+        }
+
+        var entries = await Owned(owner)
+            .AsNoTracking()
+            .Where(e => e.ProjectId == project && e.CompletedAtUtc == null)
+            .OrderByDescending(e => e.SubmittedAtUtc)
+            .ThenBy(e => e.Id)
+            .Take(maxActiveExecutions + 1)
+            .ToListAsync(ct);
+
+        if (entries.Count > maxActiveExecutions)
+        {
+            return ExecutionWire.Error(
+                503,
+                "CAPACITY_UNAVAILABLE",
+                "The complete active execution set exceeds the discovery limit.",
+                true);
+        }
+
+        var active = new List<object>(entries.Count);
+
+        foreach (var execution in entries)
+        {
+            active.Add(new
+            {
+                status = await StatusAsync(execution, ct),
+                revisionId = execution.RevisionId,
+                entryPointFileId = execution.EntryPointFileId,
+                entryPointPath = execution.EntryPointPath
+            });
+        }
+
+        await tx.CommitAsync(ct);
+
+        return Ok(active.ToArray());
+    }
+
     public async Task<ExecutionReply> HistoryAsync(Guid owner, Guid project, int limit, CancellationToken ct)
     {
         if (limit is < 1 or > 200) return ExecutionWire.Error(400, "INVALID_REQUEST", "Limit must be 1 to 200.");

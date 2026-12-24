@@ -55,6 +55,7 @@ export interface ServerRunConfiguration {
 
   environmentProfileId: string | null
   resourceProfileId: string | null
+  workingDirectory?: string
 
   parameters: ExecutionParameters
 
@@ -402,6 +403,13 @@ function decodeParameters(
 // 4. Decode one persisted configuration
 // ============================================================
 
+export function validWorkingDirectory(value: unknown): value is string {
+  return typeof value === 'string' && new TextEncoder().encode(value).length <= 512
+    && (value === '' || value.split('/').every(segment =>
+      segment !== '' && segment !== '.' && segment !== '..'
+      && !/[\u0000-\u001f\u007f\\:]/u.test(segment)))
+}
+
 export function decodeServerRunConfiguration(
   value: unknown,
   expectedProjectId: string,
@@ -429,6 +437,7 @@ export function decodeServerRunConfiguration(
     mode,
     environmentProfileId,
     resourceProfileId,
+    workingDirectory,
     parameters,
     version,
     createdAtUtc,
@@ -486,6 +495,10 @@ export function decodeServerRunConfiguration(
     )
   }
 
+  if (workingDirectory !== undefined && !validWorkingDirectory(workingDirectory)) {
+    return invalidResponse('Invalid working directory.')
+  }
+
   if (!isVersion(version)) {
     return invalidResponse(
       'Invalid run configuration version.',
@@ -517,6 +530,7 @@ export function decodeServerRunConfiguration(
     environmentProfileId,
 
     resourceProfileId,
+    ...(typeof workingDirectory === "string" ? { workingDirectory } : {}),
 
     parameters: decodeParameters(parameters),
 

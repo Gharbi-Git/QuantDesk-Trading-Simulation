@@ -1,3 +1,5 @@
+import { NativeFilePreview } from '../editor/NativeFilePreview'
+import { registerResearchMonacoTheme } from '../../../../app/styles/quantdeskIdentity'
 import {
   useContext,
   useEffect,
@@ -352,7 +354,7 @@ function HistoricalSnapshotViewer({
           </div>
 
           <div className="rh-editor-container">
-            {selectedFile ? (
+            {selectedFile?.binary ? (<NativeFilePreview file={selectedFile}/>) : selectedFile ? (
               <ThemedMonacoEditor
                 key={modelPath}
 
@@ -377,51 +379,7 @@ function HistoricalSnapshotViewer({
                 keepCurrentModel={false}
 
                 beforeMount={(monaco) => {
-                  monaco.editor.defineTheme(
-                    'quantdesk-research',
-                    {
-                      base: 'vs-dark',
-
-                      inherit: true,
-
-                      rules: [],
-
-                      colors: {
-                        'editor.background':
-                          '#191b1e',
-
-                        'editor.foreground':
-                          '#d4d7dd',
-
-                        'editorLineNumber.foreground':
-                          '#626872',
-
-                        'editorLineNumber.activeForeground':
-                          '#c8cdd5',
-
-                        'editorCursor.foreground':
-                          '#a6c4e8',
-
-                        'editor.lineHighlightBackground':
-                          '#ffffff07',
-
-                        'editor.selectionBackground':
-                          '#365778',
-
-                        'editorIndentGuide.background1':
-                          '#30343a',
-
-                        'editorIndentGuide.activeBackground1':
-                          '#505862',
-
-                        'editorWidget.background':
-                          '#24272b',
-
-                        'editorWidget.border':
-                          '#3b4149',
-                      },
-                    },
-                  )
+                  registerResearchMonacoTheme(monaco)
                 }}
 
                 options={{

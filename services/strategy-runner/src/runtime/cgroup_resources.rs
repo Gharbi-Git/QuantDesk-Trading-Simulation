@@ -341,17 +341,17 @@ mod native_limit_tests {
     #[test]
     fn compares_exact_standard_limits_without_overflow() {
         let limits = NativeResourceLimits {
-            cpu_quota_usec: 100000,
+            cpu_quota_usec: 400000,
             cpu_period_usec: 100000,
-            memory_bytes: 1073741824,
+            memory_bytes: 4294967296,
             swap_bytes: 0,
             max_tasks: 32,
         };
         assert!(limits.matches_standard());
         assert!(
             NativeResourceLimits {
-                cpu_quota_usec: u64::MAX,
-                cpu_period_usec: u64::MAX,
+                cpu_quota_usec: u64::MAX - 3,
+                cpu_period_usec: (u64::MAX - 3) / 4,
                 ..limits
             }
             .matches_standard()

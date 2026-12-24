@@ -1,3 +1,5 @@
+import { insertNativeFileAtPath } from '../types/nativeWorkspaceFiles'
+import { encodeServerWorkspaceNodes } from '../api/researchWorkspaceAdapter'
 import {
   canEditServerWorkspace,
 } from './useServerResearchWorkspace'
@@ -90,7 +92,7 @@ export function getServerWorkspaceDirtyIds(
     if (
       isFile(node)
       && isFile(saved)
-      && node.content !== saved.content
+      && (node.binary !== saved.binary || node.content !== saved.content)
     ) {
       result.add(node.id)
     }
@@ -328,7 +330,7 @@ export function createServerWorkbenchWorkspace(
       if (
         !file
         || !isFile(file)
-        || file.content === content
+        || file.binary || file.content === content
       ) {
         return previous
       }
@@ -448,6 +450,50 @@ export function createServerWorkbenchWorkspace(
   // 13. Public workbench interface
   // ==========================================================
 
+  function importFile(parentId: string | null, name: string, content: string, binary?: true): string {
+    requireEditable()
+    const id = crypto.randomUUID()
+    const changed = source.updateNodes(previous => {
+      const error = validateName(previous, parentId, name)
+      if (error) throw new Error(error)
+      const next: WorkspaceNode[] = [...previous, { id, parentId, name, kind: 'file', content, ...(binary ? { binary } : {}) }]
+      // Apply the same wire/byte/hierarchy checks before altering the working copy.
+      encodeServerWorkspaceNodes(next)
+      return next
+    })
+    if (!changed) throw new Error('Workspace changed; retry the import.')
+    return id
+  }
+
+  function importRelativeFile(path: string, content: string, binary?: true): string {
+    requireEditable()
+    let id = ''
+    const changed = source.updateNodes(previous => {
+      const inserted = insertNativeFileAtPath(previous, path, {content, ...(binary ? {binary} : {})}, () => crypto.randomUUID())
+      encodeServerWorkspaceNodes(inserted.nodes)
+      id = inserted.id
+      return inserted.nodes
+    })
+    if (!changed || !id) throw new Error('Workspace changed; retry the import.')
+    return id
+  }
+
+  function importTree(parentId: string | null, incoming: WorkspaceNode[]): void {
+    requireEditable()
+    const ids = new Map(incoming.map(node => [node.id, crypto.randomUUID()]))
+    const changed = source.updateNodes(previous => {
+      if (parentId !== null && !previous.some(n => n.id === parentId && n.kind === 'folder'))
+        throw new Error('Selected destination folder no longer exists.')
+      const next: WorkspaceNode[] = [...previous, ...incoming.map(node => ({
+        ...node, id: ids.get(node.id)!,
+        parentId: node.parentId === null ? parentId : ids.get(node.parentId)!,
+      }))]
+      encodeServerWorkspaceNodes(next)
+      return next
+    })
+    if (!changed) throw new Error('Workspace changed; retry the import.')
+  }
+
   return {
     nodes: state.nodes,
 
@@ -473,6 +519,9 @@ export function createServerWorkbenchWorkspace(
       ),
 
     create,
+    importFile,
+    importRelativeFile,
+    importTree,
     rename,
     updateFile,
     remove,

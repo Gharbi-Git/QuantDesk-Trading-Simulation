@@ -723,7 +723,7 @@ describe('Server workspace revision validation', () => {
     expect(() =>
       validateWorkspaceRevision(
         revision({
-          formatVersion: '2.0',
+          formatVersion: '3.0',
         }),
       ),
     ).toThrow(ResearchApiError)

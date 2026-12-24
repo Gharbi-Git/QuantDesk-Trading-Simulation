@@ -432,7 +432,7 @@ fn verify_process(document: &Value, expected: &InspectionExpectation<'_>) -> Ins
 
     exact(document, "/Config/User", json!("65532:65532"))?;
 
-    exact(document, "/Config/WorkingDir", json!(WORKSPACE_PATH))?;
+    exact(document, "/Config/WorkingDir", json!(expected.plan.working_directory()))?;
 
     exact(document, "/Config/Hostname", json!("quantdesk-sandbox"))?;
 
@@ -681,7 +681,7 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
 
     exact(mount, "/Target", json!(WORKSPACE_PATH))?;
 
-    exact(mount, "/ReadOnly", json!(true))?;
+    if expected.plan.native_workspace() { optional_default(mount, "/ReadOnly", &json!(false))?; } else { exact(mount, "/ReadOnly", json!(true))?; }
 
     exact(mount, "/VolumeOptions/NoCopy", json!(true))?;
 
@@ -777,7 +777,7 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
 
                 exact(mount, "/Driver", json!("local"))?;
 
-                exact(mount, "/RW", json!(false))?;
+                exact(mount, "/RW", json!(expected.plan.native_workspace()))?;
             }
 
             DEPENDENCY_PATH if dependencies.is_some() => {

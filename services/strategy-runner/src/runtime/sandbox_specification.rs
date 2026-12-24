@@ -19,7 +19,8 @@ use super::dependency_environment::DependencyBinding;
 use super::sandbox_lifecycle::AttemptIdentity;
 use super::validated_workspace::ValidatedWorkspace;
 
-pub const POLICY_VERSION: &str = "mvp-001";
+pub const POLICY_VERSION: &str = "mvp-002";
+pub const NATIVE_WORKSPACE_POLICY: &str = "mvp-003";
 pub const RESOURCE_PROFILE_ID: &str = "standard";
 
 pub const ENVIRONMENT_PROFILE_ID: &str = "python-default";
@@ -76,8 +77,8 @@ pub struct ResourceLimits {
 }
 
 pub const STANDARD_SCRIPT_LIMITS: ResourceLimits = ResourceLimits {
-    cpu_millicores: 1000,
-    memory_bytes: 1_073_741_824,
+    cpu_millicores: 4000,
+    memory_bytes: 4_294_967_296,
     wall_time_ms: 60_000,
     max_processes: 32,
     writable_bytes: 268_435_456,
@@ -365,6 +366,8 @@ pub struct SandboxSpecification {
     entry_point_file_id: String,
     entry_point_path: String,
     absolute_entry_point: String,
+    native_workspace: bool,
+    working_directory: String,
 
     environment: ApprovedEnvironment,
 
@@ -390,7 +393,7 @@ impl SandboxSpecification {
             return Err(SpecificationError::UnsupportedResourceProfile);
         }
 
-        if request.policy_version != POLICY_VERSION {
+        if !matches!(request.policy_version, POLICY_VERSION | NATIVE_WORKSPACE_POLICY) {
             return Err(SpecificationError::UnsupportedPolicyVersion);
         }
 
@@ -449,12 +452,14 @@ impl SandboxSpecification {
             entry_point_path: entry_point.to_owned(),
 
             absolute_entry_point,
+            native_workspace: request.policy_version == NATIVE_WORKSPACE_POLICY,
+            working_directory: WORKSPACE_PATH.to_owned(),
 
             environment: approved_environment.clone(),
 
             limits: STANDARD_SCRIPT_LIMITS,
 
-            isolation: REQUIRED_ISOLATION,
+            isolation: IsolationPolicy { read_only_workspace: request.policy_version != NATIVE_WORKSPACE_POLICY, ..REQUIRED_ISOLATION },
         })
     }
 
@@ -503,7 +508,7 @@ impl SandboxSpecification {
     }
 
     pub fn policy_version(&self) -> &'static str {
-        POLICY_VERSION
+        if self.native_workspace { NATIVE_WORKSPACE_POLICY } else { POLICY_VERSION }
     }
 
     pub fn limits(&self) -> ResourceLimits {
@@ -514,8 +519,21 @@ impl SandboxSpecification {
         self.isolation
     }
 
-    pub fn working_directory(&self) -> &'static str {
-        WORKSPACE_PATH
+    pub fn working_directory(&self) -> &str {
+        &self.working_directory
+    }
+
+    pub fn native_workspace(&self) -> bool { self.native_workspace }
+
+    pub fn bind_working_directory(&mut self, workspace: &ValidatedWorkspace<'_>, relative: &str) -> SpecificationResult<()> {
+        if workspace.digest() != self.source_digest ||
+            (!relative.is_empty() && (!self.native_workspace ||
+             !workspace.entries().any(|entry| entry.is_folder() && entry.relative_path() == relative))) {
+            return Err(SpecificationError::EntryPointMismatch);
+        }
+        self.working_directory = if relative.is_empty() { WORKSPACE_PATH.to_owned() }
+            else { format!("{WORKSPACE_PATH}/{relative}") };
+        Ok(())
     }
 
     pub fn capabilities(&self) -> &'static [&'static str] {
@@ -544,12 +562,12 @@ impl SandboxSpecification {
         FIXED_ENVIRONMENT
     }
 
-    pub fn read_only_paths(&self) -> [&'static str; 3] {
-        [WORKSPACE_PATH, INPUTS_PATH, DATASETS_PATH]
+    pub fn read_only_paths(&self) -> Vec<&'static str> {
+        if self.native_workspace { vec![INPUTS_PATH, DATASETS_PATH] } else { vec![WORKSPACE_PATH, INPUTS_PATH, DATASETS_PATH] }
     }
 
-    pub fn writable_paths(&self) -> [&'static str; 2] {
-        [OUTPUTS_PATH, SCRATCH_PATH]
+    pub fn writable_paths(&self) -> Vec<&'static str> {
+        if self.native_workspace { vec![WORKSPACE_PATH, OUTPUTS_PATH, SCRATCH_PATH] } else { vec![OUTPUTS_PATH, SCRATCH_PATH] }
     }
 }
 

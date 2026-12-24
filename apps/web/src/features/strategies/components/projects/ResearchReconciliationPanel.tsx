@@ -1,3 +1,4 @@
+import { registerResearchMonacoTheme } from '../../../../app/styles/quantdeskIdentity'
 import {
   useContext,
   useId,
@@ -116,7 +117,7 @@ function NodePreview({
               readOnly
               spellCheck={false}
               aria-label={`${label}: ${node.name}`}
-              value={node.content}
+              value={node.binary ? 'Native binary file (content hidden)' : node.content}
               style={{
                 display: 'block',
                 boxSizing: 'border-box',
@@ -160,8 +161,8 @@ function SourceDiffPreview({
     `inmemory://quantdesk-reconciliation/${encodeURIComponent(instanceId)}`
 
   if (
-    local.kind !== 'file'
-    || server.kind !== 'file'
+    local.kind !== 'file' || local.binary
+    || server.kind !== 'file' || server.binary
   ) {
     return null
   }
@@ -257,51 +258,7 @@ function SourceDiffPreview({
               // before the main editor has been mounted.
 
               beforeMount={(monaco) => {
-                monaco.editor.defineTheme(
-                  'quantdesk-research',
-                  {
-                    base: 'vs-dark',
-
-                    inherit: true,
-
-                    rules: [],
-
-                    colors: {
-                      'editor.background':
-                        '#191b1e',
-
-                      'editor.foreground':
-                        '#d4d7dd',
-
-                      'editorLineNumber.foreground':
-                        '#626872',
-
-                      'editorLineNumber.activeForeground':
-                        '#c8cdd5',
-
-                      'editorCursor.foreground':
-                        '#a6c4e8',
-
-                      'editor.lineHighlightBackground':
-                        '#ffffff07',
-
-                      'editor.selectionBackground':
-                        '#365778',
-
-                      'editorIndentGuide.background1':
-                        '#30343a',
-
-                      'editorIndentGuide.activeBackground1':
-                        '#505862',
-
-                      'editorWidget.background':
-                        '#24272b',
-
-                      'editorWidget.border':
-                        '#3b4149',
-                    },
-                  },
-                )
+                registerResearchMonacoTheme(monaco)
               }}
 
               options={{
@@ -741,7 +698,7 @@ export function ResearchReconciliationPanel({
                 {/* Independent Monaco diff preview */}
 
                 {local?.kind === 'file'
-                  && server?.kind === 'file' && (
+                  && server?.kind === 'file' && !local.binary && !server.binary && (
                     <SourceDiffPreview
                       local={local}
                       server={server}

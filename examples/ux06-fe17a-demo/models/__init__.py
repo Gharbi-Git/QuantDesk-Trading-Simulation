@@ -1,0 +1,1 @@
+"""Synthetic quantitative research model."""

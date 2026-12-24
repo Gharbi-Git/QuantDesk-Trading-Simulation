@@ -18,7 +18,8 @@ public sealed record CreateResearchRunConfigurationBody(
     Guid? ExpectedRevisionId,
     string? EnvironmentProfileId = null,
     string? ResourceProfileId = null,
-    JsonElement? Parameters = null);
+    JsonElement? Parameters = null,
+    string? WorkingDirectory = null);
 
 public sealed record UpdateResearchRunConfigurationBody(
     string? Name,
@@ -28,7 +29,8 @@ public sealed record UpdateResearchRunConfigurationBody(
     long? ExpectedVersion,
     string? EnvironmentProfileId = null,
     string? ResourceProfileId = null,
-    JsonElement? Parameters = null);
+    JsonElement? Parameters = null,
+    string? WorkingDirectory = null);
 
 // -------------------------------------------------------
 // Outgoing HTTP response contracts
@@ -45,7 +47,8 @@ public sealed record ResearchRunConfigurationResponse(
     JsonElement Parameters,
     long Version,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc)
+    DateTime UpdatedAtUtc,
+    string WorkingDirectory = "")
 {
     public static ResearchRunConfigurationResponse FromSnapshot(
         ResearchRunConfigurationSnapshot snapshot)
@@ -81,7 +84,8 @@ public sealed record ResearchRunConfigurationResponse(
 
             snapshot.Version,
             snapshot.CreatedAtUtc,
-            snapshot.UpdatedAtUtc);
+            snapshot.UpdatedAtUtc,
+            snapshot.WorkingDirectory);
     }
 }
 
@@ -305,7 +309,8 @@ public static class ResearchRunConfigurationRequestMapper
                 revisionId,
                 body.EnvironmentProfileId,
                 body.ResourceProfileId,
-                parametersJson);
+                parametersJson,
+                body.WorkingDirectory);
 
         if (!candidate.IsValid)
         {
@@ -347,7 +352,8 @@ public static class ResearchRunConfigurationRequestMapper
                 expectedVersion,
                 body.EnvironmentProfileId,
                 body.ResourceProfileId,
-                parametersJson);
+                parametersJson,
+                body.WorkingDirectory);
 
         if (!candidate.IsValid)
         {

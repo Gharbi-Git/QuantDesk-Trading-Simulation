@@ -112,7 +112,7 @@ mod tests {
         let mut r = Reservations::new(Budget {
             slots: 8,
             per_researcher: 1,
-            cpu_millicores: 3000,
+            cpu_millicores: 3 * LIMIT.cpu_millicores,
             memory_bytes: 2 * LIMIT.memory_bytes,
             writable_bytes: 8 * LIMIT.writable_bytes,
             processes: 256,

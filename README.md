@@ -1,41 +1,34 @@
-# QuantDesk — Trading Simulation
+# QuantDesk M05 FE18–FE24 native workspace foundation
 
-A virtual-funds equities and listed equity-options trading simulator with:
-manual trading, financial accounting, historical backtesting, approved OCI
-strategies, paper trading, simulated market sessions, risk analytics and 1v1 Arena.
+**Development/reference checkpoint — not a full live deployment.**
 
-## Architecture
+The user-facing target is ordinary project-directory file generation: create
+CSV, Parquet and PNG in a specified working directory, automatically preserve
+that tree after verified success, reuse in the next run, and include exact bytes
+in the project ZIP. Remove the FE17 manual Copy to project workflow only when
+the production contract is complete.
 
-- One GitHub monorepo; no separate repositories per module.
-- ASP.NET Core 10 modular monolith with Onion layers per business module.
-- One React/TypeScript frontend with feature-owned screens.
-- C++20 quant-core library and standalone historical/matching engines.
-- Rust Tokio strategy runner and Python strategy SDK.
-- PostgreSQL + Keycloak managed by Docker Compose.
-- REST/SignalR to the web; versioned protobuf/gRPC and framed JSON at process boundaries.
+This ZIP includes:
+- Additive C# native snapshot model with existing path validation, raw byte
+  immutability and server-side identity planning, plus eight xUnit tests.
+- Python native ZIP v2 reference, bounded descriptor scanner, immutable
+  snapshot and compare-and-swap publication model, and 22 runnable tests.
+- The exact repository Unicode case-folding table and full per-phase
+  integration contract in `docs/m05/FE18-FE24-native-workspace-integration.md`.
 
-## Ownership
+**Verified here:** all 22 Python tests passed, including real pandas CSV,
+PyArrow Parquet and Matplotlib PNG generated in a nested working directory,
+archived as raw bytes, and reread in another materialized workspace. Tested
+case collisions, invalid paths, links/FIFOs, quotas, stale revisions,
+idempotency and concurrent publication.
 
-Developer 1: M01/M02/M03/M04/M05/M08/M09/M11.
-Developer 2: P00/M06/M07/M12/M13/M14.
-Shared: F00 planning/UML and Q15 integration/testing.
+**Not verified/implemented here:** live .NET/Rust/Docker/PostgreSQL/frontend
+integration, C# compilation, database v2 migration, trusted worker transfer,
+production settlement and publication, normal Explorer refresh/download and
+project ZIP endpoints. Do not deploy this ZIP as if those were implemented.
+It contains no replacement of the currently working FE17 deployment.
 
-See `docs/architecture/module-ownership.md` for the full mapping.
-
-## Development baseline
-
-Native Windows + Docker Desktop, VS 2026/MSVC x64, CMake, .NET 10,
-Rust 1.100.0, Node.js 26.13.1 and Git. Toolchain versions are declared
-in `global.json`, `.node-version`, and `rust-toolchain.toml`.
-
-## Important
-
-The buildable project skeleton is initialized; no trading or financial functionality is implemented.
-It does not yet contain functional engines, API endpoints, React pages,
-Cargo crates, a runnable Compose stack, or completed QD tasks.
-Build and application projects should be initialized next, in reviewed PRs.
-
-## Repository hygiene
-
-Do not commit `.env`, local secrets, build output, runtime volumes, or API keys.
-There must be only one `.git` directory, at this repository root.
+The production integration instructions give the exact existing boundary
+files and acceptance gates. The reference test can be run without installing
+anything in the deployed worker. Reviewed libraries are required in the test
+environment. See the integration document for commands and limitations.

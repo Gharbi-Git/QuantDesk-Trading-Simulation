@@ -88,7 +88,7 @@ export function FilesPreferencesPanel({
 
             <p>
               Automatically saves modified research
-              files to browser storage.
+              files to the server for online projects (as committed revisions).
             </p>
           </div>
 

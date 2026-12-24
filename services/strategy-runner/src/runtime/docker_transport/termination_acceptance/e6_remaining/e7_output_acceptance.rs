@@ -24,6 +24,17 @@ fn collect(supervisor: &OwnedReferenceSupervisor<'_>) -> CapturedCase {
         Some(QuiescenceEvidence::AllProcessesStopped)
     );
     assert!(!result.watchdog_failed);
+    if result.gate_release_acknowledged {
+        let start = result
+            .process_start_observation
+            .expect("missing bootstrap start observation");
+        let exit = result
+            .process_exit_observation
+            .expect("missing verified process exit");
+        assert_eq!(start.runtime_id, exit.runtime_id);
+        assert_eq!(start.pid, exit.pid);
+        assert!((start.unix_seconds, start.nanoseconds) <= (exit.unix_seconds, exit.nanoseconds));
+    }
     let output = result.output.expect("missing output evidence");
     assert!(output.captured_bytes() <= MAX_OUTPUT_BYTES);
     CapturedCase {
@@ -87,11 +98,7 @@ fn normal(e: &CapturedCase, exit: i32) {
 #[ignore = "requires trusted native Docker and cgroup access"]
 async fn observes_pinned_python_launch_and_initial_exit() {
     let (environment, directory, transport) = setup().await;
-    let fixture = Fixture::new(
-        &environment,
-        "observed-python",
-        "import time\nprint('observed')\ntime.sleep(3)\n",
-    );
+    let fixture = Fixture::new(&environment, "observed-python", "print('observed')\n");
     let source = fixture.prepare(&transport, &environment).await;
     let mut supervisor = fixture.supervisor(&environment, &source);
     let cancellation = AtomicBool::new(false);

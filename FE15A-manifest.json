@@ -1,0 +1,25 @@
+{
+  "checkpoint": "M05-FE15A",
+  "files": [
+    {
+      "path": "FE15A_README.md",
+      "sha256": "f0d2f8ffda890ccb63da5cd94aa31f0a942dfa3dc1311a17b80af8186cc0d992"
+    },
+    {
+      "path": "examples/fe15a_matplotlib_ml.py",
+      "sha256": "baa9e87ae5bb5687f7b6f5ab175aabd7260ad8a57eda56d81e8396fbf2c25dad"
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/Start-I7FPilot.ps1",
+      "sha256": "c42ebbd5f674c875674ba3ce9a7c326140d470e6a1a7c26e508f5fb8c96b99ef"
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/research_environment.py",
+      "sha256": "16fec69dac7ac37618299a538306feee2b05aa7fe945867e998b667417a01791"
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/test_research_environment.py",
+      "sha256": "f928b06315eedf6b602d9d255ead7f561f8e7026c60f30fe7a2f920dec81ed5d"
+    }
+  ]
+}

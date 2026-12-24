@@ -1,5 +1,7 @@
 
 using Microsoft.AspNetCore.Antiforgery;
+using QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
+using QuantDesk.Modules.StrategyRegistry.Domain.Rules;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Contracts;
 
@@ -27,8 +29,55 @@ public static class ResearchWorkspaceEndpoints
         group.MapGet("", LoadAsync);
 
         group.MapPut("", SaveAsync);
+        group.MapGet("/zip", ExportZipAsync);
+        group.MapPost("/zip/parse", ParseZipAsync);
 
         return app;
+    }
+
+    private static async Task<IResult> ExportZipAsync(Guid projectId, HttpContext context,
+        IResearchWorkspaceService service, CancellationToken ct)
+    {
+        if (!TryGetOwner(context, out var owner)) return Results.Unauthorized();
+        var snapshot = await service.LoadOwnedAsync(owner, projectId, ct);
+        if (snapshot is null) return ProjectNotFound();
+        try
+        {
+            return Results.File(ResearchProjectZipCodec.Export(snapshot.Workspace), "application/zip", "project.zip");
+        }
+        catch (InvalidDataException) { return RequestTooLarge(); }
+    }
+
+    private static async Task<IResult> ParseZipAsync(Guid projectId, HttpContext context,
+        IAntiforgery antiforgery, IResearchWorkspaceService service, CancellationToken ct)
+    {
+        if (!TryGetOwner(context, out var owner)) return Results.Unauthorized();
+        if (!await ResearchRequestSecurity.HasValidCsrfTokenAsync(context, antiforgery))
+            return Error(400, "INVALID_CSRF_TOKEN", "Invalid or missing CSRF token.");
+        if (!string.Equals(context.Request.ContentType, "application/zip", StringComparison.OrdinalIgnoreCase))
+            return Error(415, "UNSUPPORTED_CONTENT_TYPE", "A ZIP request is required.");
+        if (await service.LoadOwnedAsync(owner, projectId, ct) is null) return ProjectNotFound();
+        if (context.Request.ContentLength > WorkspaceLimits.MaxCompressedArchiveBytes) return RequestTooLarge();
+        try
+        {
+            using var buffer = new MemoryStream();
+            var chunk = new byte[65536];
+            while (true)
+            {
+                var count = await context.Request.Body.ReadAsync(chunk.AsMemory(), ct);
+                if (count == 0) break;
+                if (buffer.Length + count > WorkspaceLimits.MaxCompressedArchiveBytes) return RequestTooLarge();
+                buffer.Write(chunk, 0, count);
+            }
+            var parsed = ResearchProjectZipCodec.Import(buffer.ToArray());
+            // Parse-only endpoint: no durable mutation. The existing full-workspace
+            // CAS save commits the combined tree when the editor autosaves.
+            return Results.Ok(ResearchWorkspaceContentResponse.FromSnapshot(parsed).Nodes);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or NotSupportedException)
+        {
+            return Error(400, "INVALID_PROJECT_ZIP", "Invalid, unsupported or oversized project ZIP.");
+        }
     }
 
     // ---------------------------------------------------

@@ -273,7 +273,7 @@ function decodeRevision(
   // Source archive metadata
   // ----------------------------------------------------------
 
-  if (formatVersion !== '1.0') {
+  if (formatVersion !== '1.0' && formatVersion !== '2.0') {
     return invalidResponse(
       'Unsupported workspace archive format.',
     )

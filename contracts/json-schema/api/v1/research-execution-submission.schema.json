@@ -35,6 +35,10 @@
       "maxItems": 32,
       "minItems": 0,
       "uniqueItems": true
+    },
+    "workingDirectory": {
+      "type": "string",
+      "maxLength": 512
     }
   },
   "required": [

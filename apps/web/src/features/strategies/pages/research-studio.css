@@ -7,15 +7,15 @@
 /* 01 — Workspace foundation */
 
 .research-studio {
-  --rs-background: #191b1e;
-  --rs-panel: #202226;
-  --rs-toolbar: #24262a;
-  --rs-border: #35393f;
-  --rs-text: #d4d7dd;
-  --rs-muted: #9299a3;
-  --rs-accent: #86a9d2;
-  --rs-hover: #2c3036;
-  --rs-selection: #343d49;
+  --rs-background: var(--bg, #09080d);
+  --rs-panel: var(--surface, #19141c);
+  --rs-toolbar: var(--bg-raised, #100d14);
+  --rs-border: var(--border, #3d303b);
+  --rs-text: var(--text, #f5efe9);
+  --rs-muted: var(--text-muted, #bcb1ba);
+  --rs-accent: var(--accent, #dec18b);
+  --rs-hover: var(--surface-hover, #261b25);
+  --rs-selection: #402733;
   --rs-danger: #ef8585;
   --rs-success: #81c99b;
 

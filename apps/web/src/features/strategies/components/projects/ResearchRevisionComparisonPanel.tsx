@@ -1,3 +1,4 @@
+import { registerResearchMonacoTheme } from '../../../../app/styles/quantdeskIdentity'
 import {
   useContext,
   useEffect,
@@ -184,8 +185,8 @@ function RevisionSourceDiff({
             height="100%"
             width="100%"
 
-            original={beforeFile?.content ?? ''}
-            modified={afterFile?.content ?? ''}
+            original={beforeFile?.binary ? '[Native binary file]' : beforeFile?.content ?? ''}
+            modified={afterFile?.binary ? '[Native binary file]' : afterFile?.content ?? ''}
 
             originalLanguage={resolveEditorLanguage(
               beforeFile?.name
@@ -208,28 +209,7 @@ function RevisionSourceDiff({
             theme={theme}
 
             beforeMount={(monaco) => {
-              monaco.editor.defineTheme(
-                'quantdesk-research',
-                {
-                  base: 'vs-dark',
-                  inherit: true,
-                  rules: [],
-
-                  colors: {
-                    'editor.background': '#191b1e',
-                    'editor.foreground': '#d4d7dd',
-                    'editorLineNumber.foreground': '#626872',
-                    'editorLineNumber.activeForeground': '#c8cdd5',
-                    'editorCursor.foreground': '#a6c4e8',
-                    'editor.lineHighlightBackground': '#ffffff07',
-                    'editor.selectionBackground': '#365778',
-                    'editorIndentGuide.background1': '#30343a',
-                    'editorIndentGuide.activeBackground1': '#505862',
-                    'editorWidget.background': '#24272b',
-                    'editorWidget.border': '#3b4149',
-                  },
-                },
-              )
+              registerResearchMonacoTheme(monaco)
             }}
 
             options={{

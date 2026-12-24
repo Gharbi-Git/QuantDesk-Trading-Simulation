@@ -69,11 +69,12 @@ public sealed class ZipSourceArchiveWriter
                     item.Node.Name,
                     item.Node.IsFolder
                         ? SourceArchiveFormat.FolderKind
-                        : SourceArchiveFormat.FileKind))
+                        : item.Node.IsBinary ? SourceArchiveFormat.BinaryKind : SourceArchiveFormat.FileKind))
             .ToArray();
 
+        var version = workspace.Nodes.Any(node => node.IsBinary) ? SourceArchive.NativeFormatVersion : SourceArchiveFormat.Version;
         var manifest = new SourceArchiveManifest(
-            SourceArchiveFormat.Version,
+            version,
             manifestNodes);
 
         var manifestBytes =
@@ -118,10 +119,7 @@ public sealed class ZipSourceArchiveWriter
             }
 
             var content =
-                SourceArchiveFormat.StrictUtf8.GetBytes(
-                    item.Node.Content
-                    ?? throw new InvalidOperationException(
-                        "A workspace file must contain text."));
+                item.Node.GetFileBytes();
 
             if (content.LongLength >
                 WorkspaceLimits.MaxFileBytes)
@@ -205,7 +203,7 @@ public sealed class ZipSourceArchiveWriter
             archiveBytes,
             expandedSize,
             items.Count,
-            utcNow);
+            utcNow, version);
     }
 
     private static byte[] BuildZip(

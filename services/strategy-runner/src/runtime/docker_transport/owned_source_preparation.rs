@@ -149,6 +149,7 @@ pub(super) enum HelperMode {
     Stage,
 
     Verify,
+    Keeper,
 }
 
 impl HelperMode {
@@ -157,6 +158,7 @@ impl HelperMode {
             Self::Stage => "stage",
 
             Self::Verify => "verify",
+            Self::Keeper => "keeper",
         }
     }
 
@@ -165,8 +167,11 @@ impl HelperMode {
             Self::Stage => "M05_SOURCE_VOLUME_POPULATED_OK",
 
             Self::Verify => "M05_SOURCE_VOLUME_VERIFIED_OK",
+            Self::Keeper => "M05_NATIVE_WORKSPACE_KEEPER",
         }
     }
+
+    fn executable(self) -> &'static str { if self == Self::Keeper { "/bin/sleep" } else { HELPER_EXECUTABLE } }
 
     fn read_only(self) -> bool {
         self == Self::Verify
@@ -208,6 +213,7 @@ pub(super) fn helper_labels(
 }
 
 fn helper_arguments(plan: &SourceVolumePlan, mode: HelperMode) -> Vec<String> {
+    if mode == HelperMode::Keeper { return vec!["infinity".to_owned()]; }
     vec![
         mode.argument().to_owned(),
         plan.engine_id().to_owned(),
@@ -273,6 +279,8 @@ pub(super) fn create_helper_arguments(
     // Docker's fresh-volume initialization.
     if mode.read_only() {
         mount.push_str(",readonly,volume-nocopy");
+    } else if mode == HelperMode::Keeper {
+        mount.push_str(",volume-nocopy");
     }
 
     arguments.push("--mount".to_owned());
@@ -287,7 +295,7 @@ pub(super) fn create_helper_arguments(
 
     arguments.push("--entrypoint".to_owned());
 
-    arguments.push(HELPER_EXECUTABLE.to_owned());
+    arguments.push(mode.executable().to_owned());
 
     arguments.push(image_id.to_owned());
 
@@ -345,6 +353,16 @@ pub(super) async fn call(
     Ok(output)
 }
 
+async fn keeper_exec(transport: &DockerTransport, id: &str, args: &[&str], limit: usize, computation: bool, deadline: Instant) -> PreparationResult<CapturedOutput> {
+    require(valid_hex_id(id), "Invalid native keeper identity.")?;
+    transport.validate_configuration()?;
+    let mut command = transport.base_command();
+    command.args(["container", "exec", id]).args(args);
+    let output = transport.run_scoped(command, None, deadline, limit, MAX_DOCKER_STDERR_BYTES, computation).await?;
+    require(output.stderr().is_empty(), "Native workspace capture/helper failed.")?;
+    Ok(output)
+}
+
 fn text(output: &CapturedOutput) -> PreparationResult<&str> {
     std::str::from_utf8(output.stdout())
         .map_err(|_| SourcePreparationError::InvalidEvidence("Invalid UTF-8 Docker response."))
@@ -394,6 +412,11 @@ pub(super) async fn create_volume(
     deadline: Instant,
 ) -> PreparationResult<()> {
     let mut arguments = strings(&["volume", "create", "--driver", "local"]);
+
+    for (key, value) in plan.volume_options() {
+        arguments.push("--opt".to_owned());
+        arguments.push(format!("{key}={}", value.as_str().ok_or(SourcePreparationError::InvalidInput)?));
+    }
 
     for (key, value) in source_labels(plan)? {
         arguments.push("--label".to_owned());
@@ -612,9 +635,9 @@ pub(super) fn verify_helper_static_configuration(
         ("/Name", json!(format!("/{}", helper_name(plan, mode),))),
         ("/Image", json!(image.id)),
         ("/Config/Image", json!(image.id)),
-        ("/Path", json!(HELPER_EXECUTABLE)),
+        ("/Path", json!(mode.executable())),
         ("/Args", json!(arguments)),
-        ("/Config/Entrypoint", json!([HELPER_EXECUTABLE])),
+        ("/Config/Entrypoint", json!([mode.executable()])),
         ("/Config/Cmd", json!(arguments)),
         ("/Config/User", json!("65532:65532")),
         ("/Config/WorkingDir", json!("/input")),
@@ -787,7 +810,7 @@ fn verify_helper_mount(
     } else {
         optional_default(mount, "/ReadOnly", &json!(false))?;
 
-        optional_default(mount, "/VolumeOptions/NoCopy", &json!(false))?;
+        if mode == HelperMode::Keeper { exact(mount, "/VolumeOptions/NoCopy", json!(true))?; } else { optional_default(mount, "/VolumeOptions/NoCopy", &json!(false))?; }
     }
 
     optional_default(mount, "/VolumeOptions/Subpath", &json!(""))?;
@@ -916,6 +939,7 @@ pub struct OwnedSourcePreparation {
     last_operation: &'static str,
 
     staging_helper_id: Option<String>,
+    keeper_id: Option<String>,
 
     verification_helper_id: Option<String>,
 
@@ -942,6 +966,7 @@ impl OwnedSourcePreparation {
             last_operation: "reserved",
 
             staging_helper_id: None,
+            keeper_id: None,
 
             verification_helper_id: None,
 
@@ -1067,6 +1092,7 @@ impl OwnedSourcePreparation {
         }
 
         require_volume_consumers(transport, &self.plan, None, deadline).await?;
+        if self.plan.native_workspace() { require_helper_listings(transport, &self.plan, HelperMode::Keeper, None, deadline).await?; }
 
         verify_engine(transport, self.plan.engine_id(), deadline).await?;
 
@@ -1082,19 +1108,26 @@ impl OwnedSourcePreparation {
         create_volume(transport, &self.plan, deadline).await?;
 
         verify_volume(transport, &self.plan, deadline).await?;
+        if self.plan.native_workspace() { self.start_keeper(transport, &image, deadline).await?; }
 
         for mode in [HelperMode::Stage, HelperMode::Verify] {
             self.run_owned_helper(transport, &image, &frame, mode, deadline)
                 .await?;
         }
 
+        if let Some(id) = &self.keeper_id {
+            self.verify_keeper(transport, &image, deadline).await?;
+            let path = format!("/staging/{}", self.plan.subpath());
+            let output = keeper_exec(transport, id, &["/bin/chmod", "-R", "u+rwX", &path], 16384, true, deadline).await?;
+            require(output.stdout().is_empty(), "Unexpected permission output.")?;
+        }
         self.last_operation = "verify-final-source-binding";
 
         verify_engine(transport, self.plan.engine_id(), deadline).await?;
 
         verify_volume(transport, &self.plan, deadline).await?;
 
-        require_volume_consumers(transport, &self.plan, None, deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
 
         for mode in [HelperMode::Stage, HelperMode::Verify] {
             require_helper_listings(transport, &self.plan, mode, None, deadline).await?;
@@ -1134,6 +1167,97 @@ impl OwnedSourcePreparation {
         Ok(())
     }
 
+
+    async fn require_consumers(&self, transport: &DockerTransport, helper: Option<&str>, deadline: Instant) -> PreparationResult<()> {
+        let Some(keeper) = &self.keeper_id else {
+            return require_volume_consumers(transport, &self.plan, helper, deadline).await;
+        };
+        let filter = format!("volume={}", self.plan.name());
+        let output = call(transport, &strings(&["container","ls","--all","--no-trunc","--quiet","--filter",&filter]), None, deadline).await?;
+        let mut expected = vec![keeper.as_str()];
+        if let Some(id) = helper { expected.push(id); }
+        expected.sort_unstable();
+        let mut actual: Vec<_> = text(&output)?.lines().collect();
+        actual.sort_unstable();
+        require(actual == expected, "Unexpected native workspace consumer.")
+    }
+
+    async fn start_keeper(&mut self, transport: &DockerTransport, image: &ApprovedHelperImage, deadline: Instant) -> PreparationResult<()> {
+        self.last_operation = "create-native-workspace-keeper";
+        let mode = HelperMode::Keeper;
+        let args = create_helper_arguments(&self.plan, &image.id, mode)?;
+        let created = call(transport, &args, None, deadline).await?;
+        let id = text(&created)?.strip_suffix('\n').ok_or(SourcePreparationError::InvalidInput)?.to_owned();
+        require(valid_hex_id(&id), "Invalid keeper ID.")?;
+        self.keeper_id = Some(id.clone());
+        let document = inspect_helper(transport, &id, deadline).await?;
+        verify_helper_configuration(&document, &self.plan, image, mode, &id, false)?;
+        require_helper_listings(transport, &self.plan, mode, Some(&id), deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
+        let output = call(transport, &strings(&["container","start",&id]), None, deadline).await?;
+        require(text(&output)? == format!("{id}\n"), "Keeper start acknowledgement differs.")?;
+        self.verify_keeper(transport, image, deadline).await?;
+        // Local-driver tmpfs may be freshly mounted when the first consumer starts.
+        // Initialize only its expected seed, before the normal independent stage/verify.
+        let seed = r#"set -eu; test "$(/usr/bin/stat -f -c %T /staging)" = tmpfs; umask 077; if [ ! -e /staging/.quantdesk-source-volume-v1 ]; then printf 'quantdesk-source-volume-v1\n' > /staging/.quantdesk-source-volume-v1; /bin/chmod 0444 /staging/.quantdesk-source-volume-v1; fi"#;
+        let output = keeper_exec(transport, &id, &["/bin/sh","-c",seed], 16384, true, deadline).await?;
+        require(output.stdout().is_empty(), "Unexpected native seed output.")
+    }
+
+    async fn verify_keeper(&self, transport: &DockerTransport, image: &ApprovedHelperImage, deadline: Instant) -> PreparationResult<()> {
+        let id = self.keeper_id.as_deref().ok_or(SourcePreparationError::InvalidInput)?;
+        verify_engine(transport, self.plan.engine_id(), deadline).await?;
+        verify_volume(transport, &self.plan, deadline).await?;
+        require_helper_listings(transport, &self.plan, HelperMode::Keeper, Some(id), deadline).await?;
+        let document = inspect_helper(transport, id, deadline).await?;
+        verify_helper_static_configuration(&document, &self.plan, image, HelperMode::Keeper, id)?;
+        exact(&document, "/State/Status", json!("running"))?;
+        exact(&document, "/State/Running", json!(true))?;
+        for path in ["/State/Paused", "/State/Restarting", "/State/OOMKilled", "/State/Dead"] {
+            exact(&document, path, json!(false))?;
+        }
+        require(document.pointer("/State/Pid").and_then(Value::as_u64).is_some_and(|v| v > 0), "Keeper process absent.")
+    }
+
+    /// Call only after the execution supervisor has verified removal and cgroup closure.
+    pub(in crate::runtime) async fn collect_workspace(&self, transport: &DockerTransport, deadline: Instant) -> PreparationResult<Vec<u8>> {
+        let image = verify_helper_image(transport, &self.plan, &self.approved_image_id, deadline).await?;
+        self.verify_keeper(transport, &image, deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
+        let id = self.keeper_id.as_deref().ok_or(SourcePreparationError::InvalidInput)?;
+        let path = format!("/staging/{}", self.plan.subpath());
+        // Trusted GNU tar, no dereference, one filesystem, no shell/user command.
+        // API rejects links/special entries, invalid paths and excessive expansion.
+        let capture = keeper_exec(transport, id, &["/bin/tar","--format=gnu","--sort=name","--one-file-system","--numeric-owner","-czf","-","-C",&path,"."], 8 * 1024 * 1024, false, deadline).await?;
+        self.verify_keeper(transport, &image, deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
+        require(!capture.stdout().is_empty(), "Empty workspace capture.")?;
+        Ok(capture.stdout().to_vec())
+    }
+
+    pub(in crate::runtime) async fn stop_keeper(&self, transport: &DockerTransport, deadline: Instant) -> PreparationResult<()> {
+        let Some(id) = &self.keeper_id else { return Ok(()); };
+        let image = verify_helper_image(transport, &self.plan, &self.approved_image_id, deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
+        let document = inspect_helper(transport, id, deadline).await?;
+        verify_helper_static_configuration(&document, &self.plan, &image, HelperMode::Keeper, id)?;
+        require_helper_listings(transport, &self.plan, HelperMode::Keeper, Some(id), deadline).await?;
+        if document.pointer("/State/Running").and_then(Value::as_bool) == Some(true) {
+            let stopped = call(transport, &strings(&["container","stop","--signal=SIGTERM","--timeout=2",id]), None, deadline).await?;
+            require(text(&stopped)? == format!("{id}\n"), "Keeper stop acknowledgement differs.")?;
+        }
+        let document = inspect_helper(transport, id, deadline).await?;
+        verify_helper_static_configuration(&document, &self.plan, &image, HelperMode::Keeper, id)?;
+        exact(&document, "/State/Running", json!(false))?;
+        exact(&document, "/State/Pid", json!(0))?;
+        exact(&document, "/State/Status", json!("exited"))?;
+        let deleted = call(transport, &strings(&["container","rm",id]), None, deadline).await?;
+        require(text(&deleted)? == format!("{id}\n"), "Keeper removal acknowledgement differs.")?;
+        require_helper_listings(transport, &self.plan, HelperMode::Keeper, None, deadline).await?;
+        require_volume_consumers(transport, &self.plan, None, deadline).await?;
+        Ok(())
+    }
+
     async fn run_owned_helper(
         &mut self,
         transport: &DockerTransport,
@@ -1146,13 +1270,14 @@ impl OwnedSourcePreparation {
             HelperMode::Stage => "create-staging-helper",
 
             HelperMode::Verify => "create-verification-helper",
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         };
 
         verify_engine(transport, self.plan.engine_id(), deadline).await?;
 
         verify_volume(transport, &self.plan, deadline).await?;
 
-        require_volume_consumers(transport, &self.plan, None, deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
 
         require_helper_listings(transport, &self.plan, mode, None, deadline).await?;
 
@@ -1179,12 +1304,14 @@ impl OwnedSourcePreparation {
             HelperMode::Verify => {
                 self.verification_helper_id = Some(id.clone());
             }
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         }
 
         self.last_operation = match mode {
             HelperMode::Stage => "inspect-staging-helper",
 
             HelperMode::Verify => "inspect-verification-helper",
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         };
 
         let document = inspect_helper(transport, &id, deadline).await?;
@@ -1193,7 +1320,7 @@ impl OwnedSourcePreparation {
 
         require_helper_listings(transport, &self.plan, mode, Some(&id), deadline).await?;
 
-        require_volume_consumers(transport, &self.plan, Some(&id), deadline).await?;
+        self.require_consumers(transport, Some(&id), deadline).await?;
 
         verify_engine(transport, self.plan.engine_id(), deadline).await?;
 
@@ -1201,6 +1328,7 @@ impl OwnedSourcePreparation {
             HelperMode::Stage => "start-staging-helper",
 
             HelperMode::Verify => "start-verification-helper",
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         };
 
         // Start only the previously inspected exact
@@ -1217,6 +1345,7 @@ impl OwnedSourcePreparation {
             HelperMode::Stage => "verify-staging-completion",
 
             HelperMode::Verify => "verify-verification-completion",
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         };
 
         verify_completion(&output, &self.plan, mode)?;
@@ -1230,7 +1359,7 @@ impl OwnedSourcePreparation {
 
         require_helper_listings(transport, &self.plan, mode, Some(&id), deadline).await?;
 
-        require_volume_consumers(transport, &self.plan, Some(&id), deadline).await?;
+        self.require_consumers(transport, Some(&id), deadline).await?;
 
         verify_engine(transport, self.plan.engine_id(), deadline).await?;
 
@@ -1238,6 +1367,7 @@ impl OwnedSourcePreparation {
             HelperMode::Stage => "remove-staging-helper",
 
             HelperMode::Verify => "remove-verification-helper",
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         };
 
         // No --force.
@@ -1260,13 +1390,14 @@ impl OwnedSourcePreparation {
             HelperMode::Stage => "verify-staging-removal",
 
             HelperMode::Verify => "verify-verification-removal",
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         };
 
         require_container_listing(transport, &[format!("id={id}")], None, deadline).await?;
 
         require_helper_listings(transport, &self.plan, mode, None, deadline).await?;
 
-        require_volume_consumers(transport, &self.plan, None, deadline).await?;
+        self.require_consumers(transport, None, deadline).await?;
 
         verify_engine(transport, self.plan.engine_id(), deadline).await?;
 
@@ -1280,6 +1411,7 @@ impl OwnedSourcePreparation {
             HelperMode::Verify => {
                 self.verification_helper_removed = true;
             }
+            HelperMode::Keeper => return Err(SourcePreparationError::InvalidInput),
         }
 
         Ok(())
@@ -1318,6 +1450,7 @@ pub(in crate::runtime) async fn dispose_verified_prepared_volume(
         require_helper_listings(transport, plan, mode, None, deadline).await?;
     }
 
+    if plan.native_workspace() { require_helper_listings(transport, plan, HelperMode::Keeper, None, deadline).await?; }
     verify_engine(transport, plan.engine_id(), deadline).await?;
 
     // Remove only the exact dedicated volume.

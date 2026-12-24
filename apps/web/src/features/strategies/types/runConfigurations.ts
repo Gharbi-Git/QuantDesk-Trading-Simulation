@@ -21,7 +21,7 @@ export const MAX_RUN_CONFIGURATIONS = 50
 export function isRunnablePythonFile(
   node: WorkspaceNode | null | undefined,
 ): node is WorkspaceFile {
-  return node?.kind === 'file' &&
+  return node?.kind === 'file' && !node.binary &&
     resolveEditorLanguage(node.name) === 'python'
 }
 

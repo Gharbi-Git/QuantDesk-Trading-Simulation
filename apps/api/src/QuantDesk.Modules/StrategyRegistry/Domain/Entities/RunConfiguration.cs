@@ -28,6 +28,8 @@ public sealed class RunConfiguration
     public string ParametersJson { get; private set; } =
         ExecutionParameterRules.EmptyParameters;
 
+    public string WorkingDirectory { get; private set; } = string.Empty;
+
     public long Version { get; private set; }
 
     public DateTime CreatedAtUtc { get; private set; }
@@ -46,7 +48,8 @@ public sealed class RunConfiguration
             ResearchExecutionMode.Script,
         string? environmentProfileId = null,
         string? resourceProfileId = null,
-        string? parametersJson = null)
+        string? parametersJson = null,
+        string? workingDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(project);
 
@@ -107,6 +110,8 @@ public sealed class RunConfiguration
 
             ParametersJson = validatedParameters,
 
+            WorkingDirectory = ValidateDirectory(workspace, workingDirectory ?? ""),
+
             Version = 0,
 
             CreatedAtUtc = utcNow,
@@ -124,7 +129,8 @@ public sealed class RunConfiguration
         string? environmentProfileId,
         string? resourceProfileId,
         DateTime utcNow,
-        string? parametersJson = null)
+        string? parametersJson = null,
+        string? workingDirectory = null)
     {
         EnsureOwningProject(project);
 
@@ -178,6 +184,10 @@ public sealed class RunConfiguration
             ? ParametersJson
             : ExecutionParameterRules.Validate(parametersJson);
 
+        var validatedDirectory = workingDirectory is null || workingDirectory == WorkingDirectory
+            ? WorkingDirectory
+            : ValidateDirectory(workspace, workingDirectory);
+
         // Identical updates do not advance the
         // optimistic concurrency version.
 
@@ -186,7 +196,8 @@ public sealed class RunConfiguration
             Mode == validatedMode &&
             EnvironmentProfileId == validatedEnvironment &&
             ResourceProfileId == validatedResources &&
-            ParametersJson == validatedParameters)
+            ParametersJson == validatedParameters &&
+            WorkingDirectory == validatedDirectory)
         {
             return;
         }
@@ -210,9 +221,20 @@ public sealed class RunConfiguration
 
         ParametersJson = validatedParameters;
 
+        WorkingDirectory = validatedDirectory;
+
         UpdatedAtUtc = utcNow;
 
         Version = nextVersion;
+    }
+
+    private static string ValidateDirectory(WorkspaceSnapshot workspace, string value)
+    {
+        if (value.Length == 0) return value;
+        WorkspacePathRules.ValidateRelativePath(value);
+        if (!workspace.Nodes.Any(node => node.IsFolder && workspace.GetPath(node.Id) == value))
+            throw new ArgumentException("Working directory must be an existing project folder.", nameof(value));
+        return value;
     }
 
     public bool HasValidEntryPoint(

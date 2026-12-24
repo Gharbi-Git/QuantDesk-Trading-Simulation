@@ -142,11 +142,12 @@ pub struct SourceVolumePlan {
     name: String,
     subpath: String,
     labels: SourceVolumeLabels,
+    native_workspace: bool,
 }
 
 impl SourceVolumePlan {
     pub fn new(specification: &SandboxSpecification, engine_id: &str) -> SourceBindingResult<Self> {
-        Self::from_validated_selection(
+        let mut plan = Self::from_validated_selection(
             specification.attempt().clone(),
             engine_id,
             SourceSelection {
@@ -156,7 +157,9 @@ impl SourceVolumePlan {
 
                 entry_point_path: specification.entry_point_path(),
             },
-        )
+        )?;
+        plan.native_workspace = specification.native_workspace();
+        Ok(plan)
     }
 
     /// Constructs the expected source volume plan from
@@ -229,7 +232,19 @@ impl SourceVolumePlan {
             name,
             subpath,
             labels,
+            native_workspace: false,
         })
+    }
+
+    pub fn native_workspace(&self) -> bool { self.native_workspace }
+
+    pub(super) fn volume_options(&self) -> BTreeMap<String, Value> {
+        if !self.native_workspace { return BTreeMap::new(); }
+        BTreeMap::from([
+            ("type".into(), Value::String("tmpfs".into())),
+            ("device".into(), Value::String("tmpfs".into())),
+            ("o".into(), Value::String("size=64m,nr_inodes=576,uid=65532,gid=65532,mode=0700,nosuid,nodev,noexec".into())),
+        ])
     }
 
     pub fn attempt(&self) -> &AttemptIdentity {
@@ -267,15 +282,17 @@ impl SourceVolumePlan {
     /// Deterministic mount expectation; not evidence of a prepared volume.
     pub(super) fn expected_mount_argument(&self) -> String {
         format!(
-            "type=volume,source={},target={},volume-subpath={},readonly,volume-nocopy",
+            "type=volume,source={},target={},volume-subpath={},{}volume-nocopy",
             self.name(),
             WORKSPACE_PATH,
-            self.subpath()
+            self.subpath(),
+            if self.native_workspace { "" } else { "readonly," }
         )
     }
 
     pub fn matches_specification(&self, specification: &SandboxSpecification) -> bool {
-        self.attempt() == specification.attempt()
+        self.native_workspace == specification.native_workspace()
+            && self.attempt() == specification.attempt()
             && self.archive_digest() == specification.source_digest()
             && self.entry_point_file_id() == specification.entry_point_file_id()
             && self.entry_point_path() == specification.entry_point_path()
@@ -458,8 +475,8 @@ pub(super) fn verify_source_volume_metadata(
     // directories, remote filesystems or devices.
     // None are permitted for this initial policy.
     require(
-        document.options.as_ref().is_none_or(BTreeMap::is_empty),
-        "Custom volume driver options are prohibited.",
+        document.options.unwrap_or_default() == plan.volume_options(),
+        "Source volume options differ from the admitted policy.",
     )?;
 
     require(

@@ -1094,3 +1094,25 @@ describe('Unavailable server workbench', () => {
       .toEqual([])
   })
 })
+describe('atomic project file import', () => {
+  it('adds the entire text file without an intermediate empty node', async () => {
+    const { bridge, controller } = await readyWorkspace()
+    const workspace = bridge()
+    const content = 'day,value\n1,100\n'
+    const id = workspace.importFile!(null, 'imported.csv', content)
+    expect(controller.getSnapshot().nodes.find(node=>node.id===id)).toMatchObject({
+      name:'imported.csv', parentId:null, content, kind:'file'
+    })
+    expect(controller.getSnapshot().dirty).toBe(true)
+  })
+  it('rejects duplicates, invalid parent and oversized text without changing the workspace', async () => {
+    const { bridge, controller } = await readyWorkspace()
+    const workspace=bridge()
+    workspace.importFile!(null,'unique.csv','x\n1\n')
+    const before=controller.getSnapshot().nodes
+    expect(()=>workspace.importFile!(null,'UNIQUE.csv','different')).toThrow()
+    expect(()=>workspace.importFile!('missing-folder','new.csv','data')).toThrow()
+    expect(()=>workspace.importFile!(null,'huge.csv','x'.repeat(2*1024*1024+1))).toThrow()
+    expect(controller.getSnapshot().nodes).toEqual(before)
+  })
+})

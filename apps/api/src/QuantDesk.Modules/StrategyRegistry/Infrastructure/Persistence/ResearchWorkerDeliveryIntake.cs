@@ -55,6 +55,19 @@ public sealed class ResearchWorkerDeliveryIntake(QuantDeskDbContext db, TimeProv
         if (a.Quarantined || a.ReleasedAtUtc is not null || a.FenceGeneration != key.FenceGeneration) return Reject(409);
         var e = await db.ResearchExecutions.SingleAsync(x => x.Id == executionId,ct);
         if (e.IsTerminal || e.State is not ("PREPARING" or "RUNNING" or "STOPPING")) return Reject(409);
+        if (a.OwnerUserId != e.OwnerUserId) return Reject(409);
+        // In a configured dispatch mode, every new delivery (including
+        // prelaunch results, output and stop acknowledgements) is tied to
+        // the original scoped claim. Exact historical receipt replay above
+        // stays read-only. Direct coordinator acceptance tests without a
+        // configured assignment mode retain their original path.
+        if (options is { Enabled: true })
+        {
+            if (!options.AllowsProject(e.ProjectId) || options.WorkerId != a.WorkerId) return Reject(409);
+            var claim = await db.ResearchWorkerClaimReceipts.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.AttemptId == a.Id && x.WorkerId == a.WorkerId, ct);
+            if (claim is null || !ResearchAssignmentAcceptance.MatchesReceipt(options, claim)) return Reject(409);
+        }
         var now = ResearchCoordinatorTransaction.Now(clock);
         ResearchCoordinatorTransaction.Advance(db,e,a,now,true);
         if (a.Quarantined)

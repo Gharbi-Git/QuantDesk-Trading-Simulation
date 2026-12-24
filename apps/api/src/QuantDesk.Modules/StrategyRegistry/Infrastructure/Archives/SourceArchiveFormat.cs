@@ -5,14 +5,15 @@ namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
 
 internal static class SourceArchiveFormat
 {
-   public const string Version =
-    SourceArchive.CurrentFormatVersion;
+    public const string Version =
+        SourceArchive.CurrentFormatVersion;
 
     public const string ManifestPath = "manifest.json";
 
     public const string SourcePrefix = "source/";
 
     public const string FileKind = "file";
+    public const string BinaryKind = "binary";
 
     public const string FolderKind = "folder";
 

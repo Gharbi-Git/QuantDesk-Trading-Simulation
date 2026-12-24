@@ -111,6 +111,10 @@ internal static class ResearchWorkspaceSaveRequestMapper
 
                         break;
 
+                    case "binary" when node.Content is not null:
+                        mappedNode = WorkspaceNode.CreateEncodedBinaryFile(node.Id, node.ParentId, node.Name, node.Content);
+                        break;
+
                     case "folder" when node.Content is null:
 
                         mappedNode =

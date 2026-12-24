@@ -96,6 +96,8 @@ pub struct Job {
     pub resource_profile_id: String,
     pub metadata: String,
     pub archive_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
 }
 
 impl Job {
@@ -110,7 +112,8 @@ impl Job {
             || !digest(&self.environment_digest)
             || self.entry_path.len() > 512
             || self.mode != "SCRIPT"
-            || self.policy_version != "mvp-001"
+            || !matches!(self.policy_version.as_str(), crate::runtime::sandbox_specification::POLICY_VERSION | crate::runtime::sandbox_specification::NATIVE_WORKSPACE_POLICY)
+            || self.working_directory.as_ref().is_some_and(|p| p.len() > 512)
             || self.resource_profile_id != "standard"
             || self.metadata.len() > 64 * 1024
             || self.archive_hex.is_empty()
@@ -413,6 +416,9 @@ pub struct Evidence {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process_exit_observation: Option<NativeProcessObservation>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_tar_hex: Option<String>,
 }
 
 impl Evidence {
@@ -468,6 +474,7 @@ impl Evidence {
             cleanup_observation: None,
             process_start_observation: None,
             process_exit_observation: None,
+            workspace_tar_hex: None,
         }
     }
 }

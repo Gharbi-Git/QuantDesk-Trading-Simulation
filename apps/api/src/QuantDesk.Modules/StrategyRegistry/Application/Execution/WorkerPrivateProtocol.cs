@@ -163,12 +163,13 @@ public sealed record WorkerNativeEvidence(WorkerSourceRecord Record, string Outc
     string Stdout, string Stderr, long ObservedBytes, long CapturedBytes, long? CpuUsageUsec, long? MemoryLastBytes,
     long StdoutObservedBytes, long StderrObservedBytes, long StdoutCapturedBytes, long StderrCapturedBytes,
     string? CaptureIssue, string? RuntimeImageId, WorkerCleanupObservation? CleanupObservation = null,
-    WorkerProcessObservation? ProcessStartObservation = null, WorkerProcessObservation? ProcessExitObservation = null)
+    WorkerProcessObservation? ProcessStartObservation = null, WorkerProcessObservation? ProcessExitObservation = null,
+    string? WorkspaceTarHex = null)
 {
     public static WorkerNativeEvidence Parse(JsonElement p)
     {
         Shape(p, "record outcome gateReleased sandboxRemoved sourceDisposed requiresReconciliation captureStatus stdout stderr observedBytes capturedBytes stdoutObservedBytes stderrObservedBytes stdoutCapturedBytes stderrCapturedBytes",
-            "stopReason controlSignal stopDirective processExitCode oomKilled neverAllocated cpuUsageUsec memoryLastBytes captureIssue runtimeImageId cleanupObservation processStartObservation processExitObservation");
+            "stopReason controlSignal stopDirective processExitCode oomKilled neverAllocated cpuUsageUsec memoryLastBytes captureIssue runtimeImageId cleanupObservation processStartObservation processExitObservation workspaceTarHex");
         JsonElement? directive = null;
         if (p.TryGetProperty("stopDirective", out var d) && d.ValueKind != JsonValueKind.Null) { WorkerPrivateProtocol.StopDirective(d); directive = d.Clone(); }
         WorkerCleanupObservation? cleanup = null;
@@ -189,12 +190,15 @@ public sealed record WorkerNativeEvidence(WorkerSourceRecord Record, string Outc
             Bool(Get(p,"sandboxRemoved")), Bool(Get(p,"sourceDisposed")), Bool(Get(p,"requiresReconciliation")), Text(Get(p,"captureStatus"),32),
             Text(Get(p,"stdout"),3*MaxRawOutput), Text(Get(p,"stderr"),3*MaxRawOutput), Number(Get(p,"observedBytes")), Number(Get(p,"capturedBytes"),0,MaxRawOutput),
             OptionalNumber(p,"cpuUsageUsec"), OptionalNumber(p,"memoryLastBytes"), Number(Get(p,"stdoutObservedBytes")), Number(Get(p,"stderrObservedBytes")),
-            Number(Get(p,"stdoutCapturedBytes"),0,MaxRawOutput), Number(Get(p,"stderrCapturedBytes"),0,MaxRawOutput), OptionalText(p,"captureIssue",128), OptionalText(p,"runtimeImageId",128), cleanup, started, exited);
+            Number(Get(p,"stdoutCapturedBytes"),0,MaxRawOutput), Number(Get(p,"stderrCapturedBytes"),0,MaxRawOutput), OptionalText(p,"captureIssue",128), OptionalText(p,"runtimeImageId",128), cleanup, started, exited, OptionalText(p,"workspaceTarHex",16*1024*1024));
         Require(e.Outcome.Length > 0 && e.CaptureStatus is ("Complete" or "Partial" or "Unavailable" or "NotApplicable"));
         Require(e.StdoutCapturedBytes <= e.StdoutObservedBytes && e.StderrCapturedBytes <= e.StderrObservedBytes &&
             e.StdoutCapturedBytes + e.StderrCapturedBytes == e.CapturedBytes && e.StdoutObservedBytes + e.StderrObservedBytes == e.ObservedBytes);
         Require(Bytes(e.Stdout) <= 3*e.StdoutCapturedBytes && Bytes(e.Stderr) <= 3*e.StderrCapturedBytes &&
             (e.StdoutCapturedBytes == 0 || e.Stdout.Length > 0) && (e.StderrCapturedBytes == 0 || e.Stderr.Length > 0));
+        if (e.WorkspaceTarHex is { } tar)
+            Require(tar.Length is >= 2 and <= 16*1024*1024 && tar.Length % 2 == 0 &&
+                tar.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'));
         if (e.RuntimeImageId is not null) Require(ExecutionWire.Digest(e.RuntimeImageId));
         if (started is not null) Require(e.NeverAllocated != true && (e.GateReleased || e.RequiresReconciliation) && e.RuntimeImageId is not null);
         if (exited is not null) Require(started is not null && e.GateReleased && e.ProcessExitCode is not null &&

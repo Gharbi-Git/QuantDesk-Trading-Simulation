@@ -531,14 +531,14 @@ async fn recovers_abandoned_preparation_and_parent() {
 const CPU_SCRIPT: &str = r#"
 import subprocess, sys, time
 code = 'import time; end=time.monotonic()+5; x=0\nwhile time.monotonic()<end: x+=1'
-children = [subprocess.Popen([sys.executable, '-c', code]) for _ in range(2)]
+children = [subprocess.Popen([sys.executable, '-c', code]) for _ in range(6)]
 assert all(child.wait(timeout=15) == 0 for child in children)
 time.sleep(1.5)
 "#;
 const OOM_SCRIPT: &str = r#"
 import time
 blocks = []
-for _ in range(18):
+for _ in range(70):
     block = bytearray(64 * 1024 * 1024)
     for i in range(0, len(block), 4096):
         block[i] = 1

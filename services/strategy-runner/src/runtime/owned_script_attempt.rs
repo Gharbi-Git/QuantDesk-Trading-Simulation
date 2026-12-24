@@ -409,6 +409,12 @@ impl OwnedScriptExecution<'_> {
             })
     }
 
+    /// Collect the native bytes only once verified execution resources are gone.
+    pub async fn collect_workspace(&self, transport: &DockerTransport, deadline: Instant) -> ScriptAttemptResult<Vec<u8>> {
+        if !self.can_dispose_source() || !self.source.plan().native_workspace() { return Err(ScriptAttemptError::SourceDisposalNotPermitted); }
+        Ok(self.source.collect_workspace(transport, deadline).await?)
+    }
+
     /// Explicitly disposes of the source volume after
     /// verified sandbox closure.
     ///
@@ -433,6 +439,7 @@ impl OwnedScriptExecution<'_> {
         // the separate source disposal operation.
         self.source_disposition = SourceDisposition::ReconciliationRequired;
 
+        self.source.stop_keeper(transport, deadline).await?;
         dispose_verified_prepared_volume(transport, self.source.plan(), deadline).await?;
 
         self.source_disposition = SourceDisposition::Removed;

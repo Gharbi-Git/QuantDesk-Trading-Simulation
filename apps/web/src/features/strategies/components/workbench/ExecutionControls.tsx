@@ -12,60 +12,93 @@ import type {
   ProjectExecutionSettings,
 } from '../../types/runConfigurations'
 
-import {
-  unavailableEnvironment,
-} from '../../types/libraryManager'
-
 import './execution-controls.css'
 import './run-configurations.css'
 
 type Props = {
   activePythonFileId: string | null
+
   settings: ProjectExecutionSettings
 
   configurationSelectionDisabled?: boolean
 
   configurationEditorDisabled?: boolean
 
-  configuredExecutionError?: string | null
+  executionBlockedReason: string | null
+
+  serverExecution: boolean
 
   unavailableConfigurationIds?: ReadonlySet<string>
 
+  cancellationBlockedReason: string | null
+
+  retryCancellation?: boolean
+
   onSelectConfiguration: (id: string | null) => void
+
   onEditConfigurations: () => void
+
   onAction: (action: ExecutionAction) => void
 }
 
 export function ExecutionControls({
   activePythonFileId,
+
   settings,
 
   configurationSelectionDisabled = false,
+
   configurationEditorDisabled = false,
-  configuredExecutionError = null,
+
+  executionBlockedReason,
+
+  serverExecution,
+
   unavailableConfigurationIds,
 
+  cancellationBlockedReason,
+
+  retryCancellation = false,
+
   onSelectConfiguration,
+
   onEditConfigurations,
+
   onAction,
 }: Props) {
   const currentFileMode =
     settings.activeConfigurationId === null
 
   const disabledReason =
-    currentFileMode
-      ? (
-          activePythonFileId
-            ? null
-            : 'Open a Python file first'
+    !serverExecution
+      ? 'Execution requires a server-backed project'
+      : (
+          executionBlockedReason ??
+          (
+            currentFileMode && !activePythonFileId
+              ? 'Open a Python file first'
+              : null
+          )
         )
-      : configuredExecutionError
 
-  const disabled =
+  const runDisabled =
     disabledReason !== null
 
+  const stopDisabledReason =
+    !serverExecution
+      ? 'Execution requires a server-backed project'
+      : cancellationBlockedReason
+
+  const stopDisabled =
+    stopDisabledReason !== null
+
+  const stopLabel =
+    retryCancellation
+      ? 'Retry execution cancellation'
+      : 'Stop execution'
+
   function run() {
-    if (disabled) {
+    if (runDisabled) {
       return
     }
 
@@ -79,6 +112,16 @@ export function ExecutionControls({
             kind: 'run-project',
           },
     )
+  }
+
+  function stop() {
+    if (stopDisabled) {
+      return
+    }
+
+    onAction({
+      kind: 'stop',
+    })
   }
 
   return (
@@ -105,7 +148,10 @@ export function ExecutionControls({
             value={config.id}
           >
             {config.name}
-            {unavailableConfigurationIds?.has(config.id)
+
+            {unavailableConfigurationIds?.has(
+              config.id,
+            )
               ? ' (Unavailable)'
               : ''}
           </option>
@@ -116,24 +162,32 @@ export function ExecutionControls({
         type="button"
         className="rs-icon-button rs-configuration-run"
         title={
-          disabledReason
-          ?? 'Run selected target - runtime unavailable'
+          disabledReason ??
+          'Run selected committed Python target'
         }
         aria-label="Run selected target"
-        disabled={disabled}
+        disabled={runDisabled}
         onClick={run}
       >
-        <Play size={16} />
+        <Play size={16} /> <span>Run</span>
       </button>
 
       <button
         type="button"
         className="rs-icon-button"
-        title="Stop - no active execution"
-        aria-label="Stop execution"
-        disabled
+        title={
+          stopDisabledReason ??
+          (
+            retryCancellation
+              ? 'Retry cancellation for the same execution'
+              : 'Request cancellation of the active execution'
+          )
+        }
+        aria-label={stopLabel}
+        disabled={stopDisabled}
+        onClick={stop}
       >
-        <Square size={14} />
+        <Square size={14} /> <span>Stop</span>
       </button>
 
       <button
@@ -148,7 +202,9 @@ export function ExecutionControls({
       </button>
 
       <span className="rs-execution-unavailable">
-        {unavailableEnvironment.label}
+        {serverExecution
+          ? 'SCRIPT execution'
+          : 'Server project required'}
       </span>
     </div>
   )

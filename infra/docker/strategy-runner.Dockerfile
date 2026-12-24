@@ -56,6 +56,8 @@ RUN rustup component add clippy --toolchain 1.100.0
 
 COPY tests/contracts/fixtures/source-archives/v1/ \
      ./tests/contracts/fixtures/source-archives/v1/
+COPY tests/contracts/fixtures/source-archives/v2/ \
+     ./tests/contracts/fixtures/source-archives/v2/
 
 # Authoritative shared C#/Rust worker protocol fixtures.
 # Required by Phase 9B compatibility tests.

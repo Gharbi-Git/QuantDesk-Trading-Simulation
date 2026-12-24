@@ -133,7 +133,7 @@ fn creates_valid_script_specification() {
 
     assert_eq!(specification.resource_profile_id(), "standard");
 
-    assert_eq!(specification.policy_version(), "mvp-001");
+    assert_eq!(specification.policy_version(), "mvp-002");
 }
 
 #[test]
@@ -181,8 +181,8 @@ fn preserves_exact_standard_resource_limits() {
     let specification = valid_specification();
 
     let expected = ResourceLimits {
-        cpu_millicores: 1000,
-        memory_bytes: 1_073_741_824,
+        cpu_millicores: 4000,
+        memory_bytes: 4_294_967_296,
         wall_time_ms: 60_000,
         max_processes: 32,
         writable_bytes: 268_435_456,
@@ -473,7 +473,7 @@ fn rejects_unavailable_policy_versions() {
     let approved = approved_environment();
     let parameters = json!({});
 
-    for version in ["", "mvp-000", "mvp-002", "latest"] {
+    for version in ["", "mvp-000", "mvp-001", "latest"] {
         let mut launch = request(approved.identity(), &parameters);
 
         launch.policy_version = version;
@@ -498,7 +498,7 @@ fn rejects_changes_to_every_resolved_resource_limit() {
             ..standard
         },
         ResourceLimits {
-            memory_bytes: 4_294_967_296,
+            memory_bytes: 2_147_483_648,
             ..standard
         },
         ResourceLimits {
@@ -710,4 +710,26 @@ fn specification_owns_its_validated_configuration() {
     assert_eq!(specification.image_id(), IMAGE_ID);
 
     assert_eq!(specification.argv()[3], "/workspace/main.py");
+}
+
+#[test]
+fn native_workspace_binds_only_a_saved_directory() {
+    use quantdesk_strategy_runner::runtime::sandbox_specification::NATIVE_WORKSPACE_POLICY;
+    let approved = approved_environment();
+    let parameters = json!({});
+    let mut launch = request(approved.identity(), &parameters);
+    launch.policy_version = NATIVE_WORKSPACE_POLICY;
+    let metadata = ArchiveMetadata::from_json(PORTABLE_METADATA).unwrap();
+    let archive = validate_source_archive(PORTABLE_ARCHIVE, &metadata).unwrap();
+    let hierarchy = validate_workspace_hierarchy(&archive).unwrap();
+    let workspace = validate_workspace_paths(&hierarchy).unwrap();
+    let mut specification = SandboxSpecification::new(launch, &approved, &workspace).unwrap();
+    assert_eq!(specification.policy_version(), NATIVE_WORKSPACE_POLICY);
+    assert!(specification.native_workspace());
+    specification.bind_working_directory(&workspace, "models").unwrap();
+    assert_eq!(specification.working_directory(), "/workspace/models");
+    assert!(specification.bind_working_directory(&workspace, "../models").is_err());
+    assert!(specification.bind_working_directory(&workspace, "main.py").is_err());
+    let mut legacy = valid_specification();
+    assert!(legacy.bind_working_directory(&workspace, "models").is_err());
 }

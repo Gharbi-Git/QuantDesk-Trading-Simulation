@@ -135,23 +135,23 @@ export const workbenchCommands:
     {
       id: 'run-file',
       label: 'Execution: Run File',
-      detail: 'Target the active Python file (runtime unavailable)',
+      detail: 'Submit the active committed Python file',
     },
     {
       id: 'run-project',
       label: 'Execution: Run Configuration',
-      detail: 'Target the selected named configuration (runtime unavailable)',
+      detail: 'Submit the selected committed SCRIPT configuration',
     },
     {
       id: 'edit-run-configurations',
       label: 'Execution: Edit Run Configurations',
       detail: 'Create and manage named Python execution configurations',
     },
-    {
-      id: 'stop-execution',
-      label: 'Execution: Stop',
-      detail: 'No active execution while runtime is unavailable',
-    },
+ {
+  id: 'stop-execution',
+  label: 'Execution: Stop',
+  detail: 'Request cancellation of the active admitted execution',
+},
     {
       id: 'focus',
       label: 'View: Toggle Focus Mode',

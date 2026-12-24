@@ -29,7 +29,7 @@ internal static class ZipSourceArchiveStructure
 
     public static IReadOnlyDictionary<string, uint> Validate(
         byte[] bytes,
-        int expectedEntryCount)
+        int expectedEntryCount, bool portableProjectZip = false)
     {
         ArgumentNullException.ThrowIfNull(bytes);
 
@@ -184,7 +184,9 @@ internal static class ZipSourceArchiveStructure
                 "ZIP extra fields and comments are unsupported.");
 
             Require(
-                externalAttributes == 0,
+                externalAttributes == 0 || (portableProjectZip &&
+                    (((externalAttributes >> 16) & 0xF000) is 0 or 0x4000 or 0x8000) &&
+                    (externalAttributes & 0x0000FF00) == 0),
                 "Unsupported ZIP external attributes.");
 
             Require(

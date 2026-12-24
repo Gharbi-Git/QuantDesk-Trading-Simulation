@@ -15,7 +15,7 @@ public static class ResearchExecutionEndpoints
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in root.EnumerateObject())
         {
-            if (!names.Add(p.Name) || p.Name is not ("contractVersion" or "projectId" or "expectedRevision" or "entryPointFileId" or "mode" or "environmentProfileId" or "resourceProfileId" or "parameters" or "datasets")) throw new JsonException();
+            if (!names.Add(p.Name) || p.Name is not ("contractVersion" or "projectId" or "expectedRevision" or "entryPointFileId" or "mode" or "environmentProfileId" or "resourceProfileId" or "parameters" or "datasets" or "workingDirectory")) throw new JsonException();
         }
         CheckDuplicates(root);
         string Get(string name)
@@ -32,7 +32,7 @@ public static class ResearchExecutionEndpoints
         var hasParams = root.TryGetProperty("parameters", out var parameters);
         var hasDatasets = root.TryGetProperty("datasets", out var datasets);
         if ((hasParams && parameters.ValueKind != JsonValueKind.Object) || (hasDatasets && datasets.ValueKind != JsonValueKind.Array)) throw new JsonException();
-        return new(new(project, revision, file, env, resource), mode,
+        return new(new(project, revision, file, env, resource, Optional("workingDirectory")), mode,
             hasParams && parameters.EnumerateObject().Any(), hasDatasets && datasets.GetArrayLength() != 0, Get("contractVersion"));
     }
     private static void CheckDuplicates(JsonElement element)
@@ -62,6 +62,17 @@ public static class ResearchExecutionEndpoints
         group.MapPost("/projects/{projectId:guid}/executions", SubmitAsync);
         group.MapGet("/projects/{projectId:guid}/executions", async (Guid projectId, int? limit, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
             Reply(await service.HistoryAsync(Owner(ctx), projectId, limit ?? 100, ct)));
+                group.MapGet(
+            "/projects/{projectId:guid}/executions/active",
+            async (
+                Guid projectId,
+                HttpContext ctx,
+                IResearchExecutionService service,
+                CancellationToken ct) =>
+                Reply(await service.ActiveAsync(
+                    Owner(ctx),
+                    projectId,
+                    ct)));
         group.MapGet("/executions/{executionId:guid}", async (Guid executionId, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
             Reply(await service.GetAsync(Owner(ctx), executionId, ct)));
         group.MapPost("/executions/{executionId:guid}/cancel", async (Guid executionId, HttpContext ctx, IAntiforgery csrf, IResearchExecutionService service, CancellationToken ct) =>
@@ -71,6 +82,14 @@ public static class ResearchExecutionEndpoints
         });
         group.MapGet("/executions/{executionId:guid}/result", async (Guid executionId, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
             Reply(await service.ResultAsync(Owner(ctx), executionId, ct)));
+        group.MapGet("/executions/{executionId:guid}/workspace-candidate", async (Guid executionId, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
+        {
+            var reply = await service.WorkspaceCandidateAsync(Owner(ctx), executionId, ct);
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+            return reply.Status == 200 && reply.Body is byte[] bytes
+                ? Results.File(bytes, "application/zip", $"workspace-{executionId:D}.zip") : Reply(reply);
+        });
         group.MapGet("/executions/{executionId:guid}/events", async (Guid executionId, long? afterSequence, int? limit, HttpContext ctx, IResearchExecutionService service, CancellationToken ct) =>
             Reply(await service.EventsAsync(Owner(ctx), executionId, afterSequence ?? 0, limit ?? 100, ct)));
         return app;

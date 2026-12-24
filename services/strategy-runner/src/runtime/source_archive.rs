@@ -19,6 +19,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub const FORMAT_VERSION: &str = "1.0";
+pub const NATIVE_FORMAT_VERSION: &str = "2.0";
 
 pub const MANIFEST_PATH: &str = "manifest.json";
 pub const SOURCE_PREFIX: &str = "source/";
@@ -103,9 +104,14 @@ pub struct BinaryValidatedArchive {
     entries: BTreeMap<String, Vec<u8>>,
     digest: String,
     expanded_size_bytes: usize,
+    format_version: String,
 }
 
 impl BinaryValidatedArchive {
+    pub fn format_version(&self) -> &str {
+        &self.format_version
+    }
+
     pub fn digest(&self) -> &str {
         &self.digest
     }
@@ -170,7 +176,8 @@ pub fn validate_source_archive(
         let content = decode_entry(bytes, &descriptor)?;
 
         require(
-            std::str::from_utf8(&content).is_ok(),
+            (metadata.format_version == NATIVE_FORMAT_VERSION && descriptor.name != MANIFEST_PATH)
+                || std::str::from_utf8(&content).is_ok(),
             "Archive entry contains invalid UTF-8.",
         )?;
 
@@ -195,12 +202,16 @@ pub fn validate_source_archive(
         entries,
         digest: metadata.digest.clone(),
         expanded_size_bytes,
+        format_version: metadata.format_version.clone(),
     })
 }
 
 fn validate_metadata(bytes: &[u8], metadata: &ArchiveMetadata) -> ArchiveResult<()> {
     require(
-        metadata.format_version == FORMAT_VERSION,
+        matches!(
+            metadata.format_version.as_str(),
+            FORMAT_VERSION | NATIVE_FORMAT_VERSION
+        ),
         "Unsupported source archive format version.",
     )?;
 

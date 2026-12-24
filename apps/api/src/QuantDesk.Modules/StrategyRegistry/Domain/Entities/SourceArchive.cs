@@ -6,6 +6,9 @@ namespace QuantDesk.Modules.StrategyRegistry.Domain.Entities;
 public sealed class SourceArchive
 {
     public const string CurrentFormatVersion = "1.0";
+    public const string NativeFormatVersion = "2.0";
+    public static bool IsSupportedFormat(string version) =>
+        version is CurrentFormatVersion or NativeFormatVersion;
 
     private byte[] _content = Array.Empty<byte>();
 
@@ -45,8 +48,9 @@ public sealed class SourceArchive
         byte[] content,
         long uncompressedSizeBytes,
         int entryCount,
-        DateTime utcNow)
+        DateTime utcNow, string formatVersion = CurrentFormatVersion)
     {
+        if (!IsSupportedFormat(formatVersion)) throw new ArgumentException("Unsupported archive format.", nameof(formatVersion));
         if (projectId == Guid.Empty)
         {
             throw new ArgumentException(
@@ -76,7 +80,7 @@ public sealed class SourceArchive
         {
             Id = Guid.NewGuid(),
             ProjectId = projectId,
-            FormatVersion = CurrentFormatVersion,
+            FormatVersion = formatVersion,
             Digest = CalculateDigest(ownedContent),
             CompressedSizeBytes = ownedContent.LongLength,
             UncompressedSizeBytes = uncompressedSizeBytes,
@@ -97,7 +101,7 @@ public sealed class SourceArchive
         if (Id == Guid.Empty ||
             ProjectId == Guid.Empty ||
             CreatedAtUtc.Kind != DateTimeKind.Utc ||
-            FormatVersion != CurrentFormatVersion ||
+            !IsSupportedFormat(FormatVersion) ||
             _content is null ||
             _content.LongLength != CompressedSizeBytes)
         {

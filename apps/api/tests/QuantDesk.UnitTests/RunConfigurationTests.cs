@@ -68,6 +68,24 @@ public sealed class RunConfigurationTests
     }
 
     [Fact]
+    public void NativeWorkingDirectoryIsPersistableAndValidated()
+    {
+        var project = CreateProject();
+        var workspace = CreateWorkspace();
+        var configuration = RunConfiguration.Create(project, workspace, "Native run",
+            "main", Now, workingDirectory: "models");
+        Assert.Equal("models", configuration.WorkingDirectory);
+        Assert.Throws<ArgumentException>(() => RunConfiguration.Create(project, workspace,
+            "Invalid run", "main", Now, workingDirectory: "../models"));
+        Assert.Throws<ArgumentException>(() => RunConfiguration.Create(project, workspace,
+            "Invalid run", "main", Now, workingDirectory: "main.py"));
+        configuration.Update(project, workspace, configuration.Name, configuration.EntryPointFileId,
+            configuration.Mode, null, null, Now, workingDirectory: "");
+        Assert.Equal("", configuration.WorkingDirectory);
+        Assert.Equal(1, configuration.Version);
+    }
+
+    [Fact]
     public void CreateInitializesConfiguration()
     {
         var project = CreateProject();

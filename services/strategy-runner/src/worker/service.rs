@@ -742,15 +742,26 @@ async fn run_attempt_with_journal(
         )
         .await;
 
-        if !matches!(reply, Ok(Ok(()))) {
+        if matches!(reply, Ok(Ok(()))) {
+            start_acked = true;
+        } else {
             guard.stop();
             authority_fault = true;
         }
     }
 
     if settings.observed_run_acceptance
-        && result.gate_released
-        && (result.process_start_observation.is_none() || result.process_exit_observation.is_none())
+        && ((result.gate_released
+            && (!start_acked
+                || result.process_start_observation.is_none()
+                || result.process_exit_observation.is_none()))
+            // The two-stage launcher can be cancelled after resource allocation
+            // but before source authorization. Observed settlement requires an
+            // accepted start; only fenced recovery can settle this case.
+            || (!result.gate_released
+                && result.sandbox_removed
+                && result.source_disposed
+                && result.never_allocated != Some(true)))
     {
         result.requires_reconciliation = true;
         result.outcome = "ReconciliationRequired".into();
@@ -802,6 +813,12 @@ async fn run_attempt_with_journal(
         }
     }
 
+    // Never retain or send workspace bytes for unsuccessful, stopped or
+    // uncertain runs. A late coordinator stop still wins on server settlement.
+    if result.outcome != "Succeeded" || result.requires_reconciliation ||
+        result.stop_directive.is_some() || result.control_signal.is_some() || !result.source_disposed {
+        result.workspace_tar_hex = None;
+    }
     result
 }
 
@@ -836,6 +853,128 @@ async fn send_delivery(coordinator: &dyn Coordinator, d: &Delivery) -> Result<()
         }
     }
     deliver(coordinator, &d.operation, &d.request_id, &d.evidence).await
+}
+
+// Restricted local single-slot pilot: only exact acknowledged uncertain
+// deliveries with the supported preparation-cancellation or cleaned-attempt
+// evidence may enter fenced in-process recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AttemptCompletion {
+    Verified,
+    FencedPreparationCancellation,
+    FencedCleanedReconciliation,
+    Unresolved,
+}
+
+fn is_preparation_cancellation(evidence: &Evidence) -> bool {
+    evidence.record.key.fence_generation == 1
+        && evidence.requires_reconciliation
+        && evidence.outcome == "PreparationFailed"
+        && evidence.control_signal.as_deref() == Some("CoordinatorStopOrFinalize")
+        && evidence
+            .stop_directive
+            .as_ref()
+            .is_some_and(|d| d.valid() && d.reason == "USER_CANCELLED")
+        && !evidence.gate_released
+        && evidence.never_allocated.is_none()
+        && !evidence.sandbox_removed
+        && !evidence.source_disposed
+        && evidence.process_start_observation.is_none()
+        && evidence.process_exit_observation.is_none()
+        && evidence.process_exit_code.is_none()
+        && evidence.cleanup_observation.is_none()
+        && evidence.capture_status == "Unavailable"
+        && evidence.observed_bytes == 0
+        && evidence.captured_bytes == 0
+        && evidence.stdout.is_empty()
+        && evidence.stderr.is_empty()
+}
+
+// A cleaned attempt may still lack authoritative historical process evidence.
+// Only a durable, acknowledged reconciliation delivery is eligible; neither
+// these booleans nor the local journal can release capacity. Startup recovery
+// must obtain the exact fenced grant and independently verify host inventory.
+fn is_cleaned_reconciliation(evidence: &Evidence) -> bool {
+    evidence.record.key.fence_generation == 1
+        && evidence.requires_reconciliation
+        && evidence.outcome == "ReconciliationRequired"
+        && evidence.sandbox_removed
+        && evidence.source_disposed
+        && evidence.never_allocated != Some(true)
+        && match evidence.control_signal.as_deref() {
+            None => evidence.stop_directive.is_none(),
+            Some("CoordinatorStopOrFinalize") => evidence
+                .stop_directive
+                .as_ref()
+                .is_some_and(|directive| directive.valid()),
+            _ => false,
+        }
+}
+
+fn classify_completion(
+    evidence: &Evidence,
+    accepted: bool,
+    journal_completed: bool,
+) -> AttemptCompletion {
+    if accepted && !evidence.requires_reconciliation && journal_completed {
+        AttemptCompletion::Verified
+    } else if accepted && !journal_completed && is_preparation_cancellation(evidence) {
+        AttemptCompletion::FencedPreparationCancellation
+    } else if accepted && !journal_completed && is_cleaned_reconciliation(evidence) {
+        AttemptCompletion::FencedCleanedReconciliation
+    } else {
+        AttemptCompletion::Unresolved
+    }
+}
+
+// The M05 coordinator ownership lease is bounded to 15 seconds. Wait
+// beyond that bound, but never treat elapsed local time as recovery
+// authority: recovery() still requires the coordinator's exact grant.
+const EARLY_CANCEL_RECOVERY_WAIT: Duration = Duration::from_secs(16);
+
+// Retrying an idle environment observation is safe only before a claim intent
+// exists. A fresh request ID supersedes any unconsumed preflight; no attempt,
+// reservation, or maintenance grant is used until a new reply validates.
+// Never use this retry policy for claim, renewal, stop, result, or recovery.
+#[derive(Default)]
+struct IdleSyncRetry {
+    consecutive_failures: u32,
+    retry_at: Option<Instant>,
+}
+
+impl IdleSyncRetry {
+    fn retryable(error: &str) -> bool {
+        matches!(
+            error,
+            "bridge_http_429"
+                | "bridge_http_503"
+                | "bridge_http_other"
+                | "bridge_socket_timeout"
+                | "bridge_io_error"
+                | "coordinator RPC timed out"
+        )
+    }
+
+    fn waiting(&self, now: Instant) -> bool {
+        self.retry_at.is_some_and(|deadline| now < deadline)
+    }
+
+    fn failed(&mut self, error: &str, now: Instant) -> Option<Duration> {
+        if !Self::retryable(error) {
+            return None;
+        }
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        let seconds = (1u64 << (self.consecutive_failures - 1).min(4)).min(10);
+        let delay = Duration::from_secs(seconds);
+        self.retry_at = Some(now + delay);
+        Some(delay)
+    }
+
+    fn recovered(&mut self) -> bool {
+        let was_waiting = self.consecutive_failures != 0;
+        *self = Self::default();
+        was_waiting
+    }
 }
 
 struct CacheMaintenance {
@@ -979,6 +1118,79 @@ impl Worker {
         }
         Ok(())
     }
+    async fn recover_acknowledged_reconciliation(
+        &self,
+        key: &Key,
+        shutdown: &AtomicBool,
+    ) -> Result<(), String> {
+        if shutdown.load(Ordering::Acquire) {
+            return Err("shutdown requested before early cancellation recovery".into());
+        }
+
+        // The service holds the exclusive journal lock. All local attempt
+        // tasks are joined and the sole reservation is still occupied.
+        let pending = self.journal.pending()?;
+        let [record] = pending.as_slice() else {
+            return Err("early cancellation requires exactly one pending attempt".into());
+        };
+
+        if &record.key != key
+            || self.journal.pending_claim()?.is_some()
+        {
+            return Err("early cancellation journal binding mismatch".into());
+        }
+
+        let delivery = self.journal.delivery(record)?
+            .ok_or("missing durable reconciliation delivery")?;
+
+        let launch_stage = self.journal.launch_stage(key)?;
+        let early = is_preparation_cancellation(&delivery.evidence) && launch_stage == "unknown";
+        let cleaned = is_cleaned_reconciliation(&delivery.evidence);
+        if delivery.operation != "reconciliationRequired" || (!early && !cleaned) {
+            return Err("reconciliation evidence not eligible".into());
+        }
+
+        if early {
+            eprintln!("worker state=RecoveringEarlyCancellation execution={}", key.execution_id);
+        } else {
+            eprintln!("worker state=RecoveringCleanedAttempt execution={}", key.execution_id);
+        }
+
+        let deadline = Instant::now() + EARLY_CANCEL_RECOVERY_WAIT;
+        while Instant::now() < deadline {
+            if shutdown.load(Ordering::Acquire) {
+                return Err("shutdown requested before recovery grant".into());
+            }
+
+            tokio::time::sleep(
+                Duration::from_millis(250).min(deadline.saturating_duration_since(Instant::now())),
+            ).await;
+        }
+
+        if shutdown.load(Ordering::Acquire) {
+            return Err("shutdown requested before recovery grant".into());
+        }
+
+        // Same authenticated fenced recovery used at worker startup.
+        // One fresh session, no new claim, no Python rerun, no manual cleanup.
+        self.recovery(&session()?).await?;
+
+        if !self.journal.pending()?.is_empty()
+            || self.journal.pending_claim()?.is_some()
+        {
+            return Err("early cancellation recovery journal not settled".into());
+        }
+
+        self.runtime.verify_idle_inventory().await?;
+
+        if early {
+            eprintln!("worker early cancellation recovered execution={}", key.execution_id);
+        } else {
+            eprintln!("worker cleaned attempt recovered execution={}", key.execution_id);
+        }
+        Ok(())
+    }
+
     /// Must run inside a Tokio LocalSet. Independent local tasks are never
     /// abandoned on ordinary cancellation or shutdown.
     pub async fn run(&self, shutdown: Rc<AtomicBool>) -> Result<(), String> {
@@ -1016,11 +1228,12 @@ impl Worker {
             return Ok(());
         }
         let mut reservations = Reservations::new(self.settings.budget.clone())?;
-        let mut tasks = JoinSet::<(Key, bool)>::new();
+        let mut tasks = JoinSet::<(Key, AttemptCompletion)>::new();
         let mut sequence = 0u64;
         let mut drain = None;
         let mut fault = false;
         let mut wanted: Option<String> = None;
+        let mut idle_sync_retry = IdleSyncRetry::default();
         let mut tick = tokio::time::interval(Duration::from_millis(self.settings.poll_ms));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         eprintln!("worker state=Ready capacity={}", reservations.free());
@@ -1042,7 +1255,48 @@ impl Worker {
             }
             tokio::select! {
                 completion=tasks.join_next(),if !tasks.is_empty()=>{
-                    match completion {Some(Ok((key,verified)))=>{reservations.finish(&key,verified);if !verified{fault=true;}},Some(Err(_))=>{fault=true;},None=>{}}
+                    match completion {
+                        Some(Ok((key, outcome))) => {
+                            let verified = match outcome {
+                                AttemptCompletion::Verified => true,
+                                AttemptCompletion::FencedPreparationCancellation
+                                | AttemptCompletion::FencedCleanedReconciliation
+                                    if self.settings.observed_run_acceptance
+                                        && self.settings.environment_coordination_digest.is_some()
+                                        && self.settings.budget.slots == 1
+                                        && tasks.is_empty()
+                                        && reservations.active() == 1
+                                        && !reservations.uncertain()
+                                        && drain.is_none()
+                                        && !fault
+                                        && !shutdown.load(Ordering::Acquire) =>
+                                {
+                                    match self.recover_acknowledged_reconciliation(&key, &shutdown).await {
+                                        Ok(()) => true,
+                                        Err(_) => {
+                                            eprintln!("worker fault operation=fenced_recovery category=unresolved; preserve journal");
+                                            false
+                                        }
+                                    }
+                                }
+                                _ => false,
+                            };
+
+                            reservations.finish(&key, verified);
+
+                            if !verified {
+                                eprintln!("worker fault operation=attempt_completion category=unverified; preserve journal");
+                                fault = true;
+                            } else if matches!(outcome, AttemptCompletion::FencedPreparationCancellation | AttemptCompletion::FencedCleanedReconciliation) {
+                                eprintln!("worker state=Ready capacity={}", reservations.free());
+                            }
+                        }
+                        Some(Err(_)) => {
+                            eprintln!("worker fault operation=attempt_task category=join_failed; preserve journal");
+                            fault = true;
+                        }
+                        None => {}
+                    }
                 },
                 _=tick.tick()=>{
                     if drain.is_some()||shutdown.load(Ordering::Acquire)||reservations.free()==0{continue;}
@@ -1050,8 +1304,16 @@ impl Worker {
                     // No cache mutation overlaps a source reservation, sandbox or uncertain claim.
                     if let Some(digest)=wanted.as_ref(){
                         if !tasks.is_empty() || reservations.active()!=0 || reservations.environment_users(digest)!=0{continue;}
-                        let Some(m)=self.maintenance.as_ref() else{fault=true;continue;};
-                        if !self.journal.pending()?.is_empty() || self.journal.pending_claim()?.is_some(){fault=true;continue;}
+                        let Some(m) = self.maintenance.as_ref() else {
+                            eprintln!("worker fault operation=cache_prepare category=maintenance_missing");
+                            fault = true;
+                            continue;
+                        };
+                        if !self.journal.pending()?.is_empty() || self.journal.pending_claim()?.is_some() {
+                            eprintln!("worker fault operation=cache_prepare category=journal_unresolved");
+                            fault = true;
+                            continue;
+                        }
                         self.runtime.verify_idle_inventory().await?;
                         m.plan.run_selected(&m.engine,&m.docker_config,&m.registered,Some(digest)).await?;
                         self.runtime.verify_environment(digest).await?;
@@ -1063,18 +1325,52 @@ impl Worker {
                         // Pilot grants only one physical attempt. Never perform a cache
                         // mutation while a reservation, journal entry or claim is unresolved.
                         if !tasks.is_empty() || reservations.active() != 0 { continue; }
-                        if !self.journal.pending()?.is_empty() || self.journal.pending_claim()?.is_some() { fault=true; continue; }
+                        if !self.journal.pending()?.is_empty() || self.journal.pending_claim()?.is_some() || reservations.uncertain() {
+                            eprintln!("worker fault operation=environmentSync category=unresolved_local_authority");
+                            fault = true;
+                            continue;
+                        }
+                        if idle_sync_retry.waiting(Instant::now()) {
+                            continue;
+                        }
                         self.runtime.verify_idle_inventory().await?;
                         let inventory = self.runtime.environment_inventory(&self.settings.worker_id,digest,self.maintenance.is_some()).await?;
                         let sync_id = format!("{id}-environment");
                         let sync_request = message("environmentSync",&sync_id,json!(inventory));
-                        let mut sync = self.coordinator.call(sync_request.clone()).await.and_then(decode::<EnvironmentSyncReply>);
-                        if sync.is_err() { sync = self.coordinator.call(sync_request).await.and_then(decode::<EnvironmentSyncReply>); }
-                        let Ok(reply) = sync else { fault=true; continue; };
-                        if reply.validate(&sync_id,&inventory).is_err() { fault=true; continue; }
+                        let reply = match self.coordinator.call(sync_request).await.and_then(decode::<EnvironmentSyncReply>) {
+                            Ok(reply) => reply,
+                            Err(error) => {
+                                let category = renewal_category(&error);
+                                // No claim intent has been written and no local
+                                // work exists. Back off, then observe a fresh
+                                // inventory under a fresh preflight request ID.
+                                if let Some(delay) = idle_sync_retry.failed(&error, Instant::now()) {
+                                    eprintln!(
+                                        "worker state=WaitingForCoordinator operation=environmentSync category={category} retry_ms={}",
+                                        delay.as_millis()
+                                    );
+                                } else {
+                                    eprintln!("worker fault operation=environmentSync category={category}");
+                                    fault = true;
+                                }
+                                continue;
+                            }
+                        };
+                        if reply.validate(&sync_id,&inventory).is_err() {
+                            eprintln!("worker fault operation=environmentSync category=invalid_reply_binding");
+                            fault = true;
+                            continue;
+                        }
+                        if idle_sync_retry.recovered() {
+                            eprintln!("worker state=Ready capacity={} coordinator_recovered=true", reservations.free());
+                        }
                         if shutdown.load(Ordering::Acquire) { continue; }
                         if let Some(selected) = reply.prepare_digest {
-                            let Some(m) = self.maintenance.as_ref() else { fault=true; continue; };
+                            let Some(m) = self.maintenance.as_ref() else {
+                                eprintln!("worker fault operation=environmentSync category=maintenance_missing");
+                                fault = true;
+                                continue;
+                            };
                             // Selected digest is locally registered, verified and missing.
                             // Existing maintenance validates locks and exclusive cache ownership.
                             self.runtime.verify_idle_inventory().await?;
@@ -1089,22 +1385,81 @@ impl Worker {
                     let mut capabilities=vec!["python-entrypoint","process-output","cancellation"];
                     if self.settings.observed_run_acceptance { capabilities.push("observed-process-v1"); }
                     let request=message("claim",&id,json!({"workerId":self.settings.worker_id,"freeSlots":reservations.free(),"capabilities":capabilities}));
-                    if self.journal.begin_claim(&request).is_err(){fault=true;continue;}
-                    let mut response=self.coordinator.call(request.clone()).await.and_then(decode::<Claim>);
-                    if response.is_err(){response=self.coordinator.call(request).await.and_then(decode::<Claim>);}
-                    let Ok(claim)=response else{fault=true;continue;};if claim.request_id!=id{fault=true;continue;}let Some(job)=claim.job else{if self.journal.clear_claim().is_err(){fault=true;}continue;};
-                    if self.settings.environment_coordination_digest.as_ref().is_some_and(|d| d != &job.environment_digest) { fault=true; continue; }
+                    if self.journal.begin_claim(&request).is_err() {
+                        eprintln!("worker fault operation=claim category=journal_begin_failed");
+                        fault = true;
+                        continue;
+                    }
+                    let mut response = self.coordinator.call(request.clone()).await.and_then(decode::<Claim>);
+                    if let Err(error) = &response {
+                        eprintln!("worker claim retry category={}", renewal_category(error));
+                        response = self.coordinator.call(request).await.and_then(decode::<Claim>);
+                    }
+                    let claim = match response {
+                        Ok(claim) => claim,
+                        Err(error) => {
+                            eprintln!("worker fault operation=claim category={}; preserve claim journal", renewal_category(&error));
+                            fault = true;
+                            continue;
+                        }
+                    };
+                    if claim.request_id != id {
+                        eprintln!("worker fault operation=claim category=invalid_reply_binding; preserve claim journal");
+                        fault = true;
+                        continue;
+                    }
+                    let Some(job) = claim.job else {
+                        if self.journal.clear_claim().is_err() {
+                            eprintln!("worker fault operation=claim category=journal_clear_failed");
+                            fault = true;
+                        }
+                        continue;
+                    };
+                    if self.settings.environment_coordination_digest.as_ref().is_some_and(|d| d != &job.environment_digest) {
+                        eprintln!("worker fault operation=claim category=environment_mismatch; preserve claim journal");
+                        fault = true;
+                        continue;
+                    }
                     let key=job.key.clone();
                     // Do not acknowledge a malformed or foreign identity as our attempt.
-                    if key.identity().is_err()||key.worker_id!=self.settings.worker_id{fault=true;continue;}
-                    let seen=match self.journal.seen(&key){Ok(v)=>v,Err(_)=>{fault=true;continue;}};
-                    if seen{fault=true;continue;}
+                    if key.identity().is_err() || key.worker_id != self.settings.worker_id {
+                        eprintln!("worker fault operation=claim category=foreign_or_invalid_identity; preserve claim journal");
+                        fault = true;
+                        continue;
+                    }
+                    let seen = match self.journal.seen(&key) {
+                        Ok(v) => v,
+                        Err(_) => {
+                            eprintln!("worker fault operation=claim category=journal_read_failed");
+                            fault = true;
+                            continue;
+                        }
+                    };
+                    if seen {
+                        eprintln!("worker fault operation=claim category=duplicate_attempt; preserve claim journal");
+                        fault = true;
+                        continue;
+                    }
                     let reason=if shutdown.load(Ordering::Acquire){Some("WorkerDraining")}else if job.validate(&self.settings.worker_id).is_err(){Some("InvalidAssignment")}else if !self.runtime.has_environment(&job.environment_digest){
                         if self.settings.environment_coordination_digest.is_none()&&self.maintenance.is_some()&&self.runtime.registered(&job.environment_digest){wanted=Some(job.environment_digest.clone());}
                         Some("EnvironmentNotReady")
                     }else if !reservations.reserve_environment(&key,&job.researcher_id,&job.environment_digest){Some("CapacityUnavailable")}else{None};
-                    if let Some(reason)=reason{if ack(self.coordinator.as_ref(),"decline",&format!("{id}-decline"),&key,json!({"key":key,"reason":reason})).await.is_err() || self.journal.clear_claim().is_err(){fault=true;}continue;}
-                    if self.journal.begin(&job.record()).is_err()||self.journal.clear_claim().is_err(){reservations.finish(&key,false);fault=true;continue;}
+                    if let Some(reason) = reason {
+                        if let Err(error) = ack(self.coordinator.as_ref(),"decline",&format!("{id}-decline"),&key,json!({"key":key,"reason":reason})).await {
+                            eprintln!("worker fault operation=decline category={}; preserve claim journal", renewal_category(&error));
+                            fault = true;
+                        } else if self.journal.clear_claim().is_err() {
+                            eprintln!("worker fault operation=decline category=journal_clear_failed");
+                            fault = true;
+                        }
+                        continue;
+                    }
+                    if self.journal.begin(&job.record()).is_err() || self.journal.clear_claim().is_err() {
+                        eprintln!("worker fault operation=claim category=attempt_journal_unresolved");
+                        reservations.finish(&key,false);
+                        fault = true;
+                        continue;
+                    }
                     eprintln!("worker admitted execution={} attempt={} fence={}",key.execution_id,key.attempt_id,key.fence_generation);
                     let runtime=self.runtime.clone();let coordinator=self.coordinator.clone();let journal=self.journal.clone();let shutdown=shutdown.clone();let settings=self.settings.clone();
                     tasks.spawn_local(async move{
@@ -1121,7 +1476,12 @@ impl Worker {
                         let completed_key=key.clone();
                         let verified=accepted&&!reconciliation&&matches!(tokio::task::spawn_blocking(move||journal.complete(&completed_key)).await,Ok(Ok(())));
                         eprintln!("worker attempt_elapsed_ms={} verified={verified}",admitted_at.elapsed().as_millis());
-                        (key,verified)
+                        let completion = classify_completion(
+                            &delivery.evidence,
+                            accepted,
+                            verified,
+                        );
+                        (key, completion)
                     });
                 }
             }
@@ -1144,6 +1504,57 @@ mod tests {
     use super::*;
     use crate::worker::contracts::Record;
     use std::{cell::RefCell, future::Future, pin::Pin};
+
+    #[test]
+    fn idle_sync_retry_backs_off_and_recovers() {
+        let mut retry = IdleSyncRetry::default();
+        let now = Instant::now();
+        assert!(!retry.waiting(now));
+        for expected_seconds in [1, 2, 4, 8, 10, 10] {
+            let delay = retry.failed("bridge_io_error", now).unwrap();
+            assert_eq!(delay, Duration::from_secs(expected_seconds));
+            assert!(retry.waiting(now));
+            assert!(!retry.waiting(now + delay));
+        }
+        assert!(retry.recovered());
+        assert!(!retry.waiting(now));
+        assert!(!retry.recovered());
+        assert_eq!(
+            retry.failed("coordinator RPC timed out", now),
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn idle_sync_retry_only_allows_known_unavailability() {
+        for error in [
+            "bridge_http_429",
+            "bridge_http_503",
+            "bridge_http_other",
+            "bridge_socket_timeout",
+            "bridge_io_error",
+            "coordinator RPC timed out",
+        ] {
+            assert!(IdleSyncRetry::retryable(error), "{error}");
+        }
+        let mut retry = IdleSyncRetry::default();
+        let now = Instant::now();
+        for error in [
+            "bridge_http_400",
+            "bridge_http_401",
+            "bridge_http_403",
+            "bridge_http_409",
+            "bridge_tls_error",
+            "bridge_invalid_data",
+            "invalid coordinator reply",
+            "invalid coordinator response",
+            "unknown error",
+        ] {
+            assert_eq!(retry.failed(error, now), None, "{error}");
+        }
+        assert!(!retry.waiting(now));
+        assert!(!retry.recovered());
+    }
 
     struct RetryCoordinator {
         requests: RefCell<Vec<Value>>,
@@ -1212,6 +1623,149 @@ mod tests {
             worker_id: "worker".into(),
             fence_generation: 1,
         }
+    }
+
+    fn interrupted_preparation() -> Evidence {
+        let record = Record {
+            key: lease_key(),
+            researcher_id: "researcher".into(),
+            revision_id: "revision".into(),
+            source_digest: "digest".into(),
+            environment_digest: "environment".into(),
+            entry_id: "main".into(),
+            entry_path: "main.py".into(),
+        };
+
+        let mut evidence = Evidence::unlaunched(record, "PreparationFailed", true);
+
+        evidence.control_signal = Some("CoordinatorStopOrFinalize".into());
+        evidence.stop_directive = Some(StopDirective {
+            reason: "USER_CANCELLED".into(),
+            requested_at: "2026-12-22T20:19:58Z".into(),
+            state_revision: 3,
+        });
+
+        evidence
+    }
+
+    #[test]
+    fn early_cancel_recovers_only_after_acknowledged_uncertain_delivery() {
+        let evidence = interrupted_preparation();
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::FencedPreparationCancellation
+        );
+
+        assert_eq!(
+            classify_completion(&evidence, false, false),
+            AttemptCompletion::Unresolved
+        );
+
+        assert_eq!(
+            classify_completion(&evidence, true, true),
+            AttemptCompletion::Unresolved
+        );
+    }
+
+    #[test]
+    fn early_cancel_rejects_missing_or_different_stop_authority() {
+        let mut evidence = interrupted_preparation();
+        evidence.stop_directive = None;
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
+
+        let mut evidence = interrupted_preparation();
+        evidence.stop_directive.as_mut().unwrap().reason = "DEADLINE_EXCEEDED".into();
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
+
+        let mut evidence = interrupted_preparation();
+        evidence.control_signal = Some("OwnershipAuthorityLost".into());
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
+    }
+
+    #[test]
+    fn early_cancel_rejects_launch_or_non_preparation_evidence() {
+        let mut evidence = interrupted_preparation();
+        evidence.gate_released = true;
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
+
+        let mut evidence = interrupted_preparation();
+        evidence.outcome = "ReconciliationRequired".into();
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
+
+        let mut evidence = interrupted_preparation();
+        evidence.record.key.fence_generation = 2;
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
+    }
+
+    #[test]
+    fn cleaned_reconciliation_requires_ack_and_both_cleanup_observations() {
+        let mut evidence = interrupted_preparation();
+        evidence.outcome = "ReconciliationRequired".into();
+        evidence.sandbox_removed = true;
+        evidence.source_disposed = true;
+        assert_eq!(classify_completion(&evidence, true, false), AttemptCompletion::FencedCleanedReconciliation);
+        assert_eq!(classify_completion(&evidence, false, false), AttemptCompletion::Unresolved);
+        assert_eq!(classify_completion(&evidence, true, true), AttemptCompletion::Unresolved);
+        evidence.source_disposed = false;
+        assert_eq!(classify_completion(&evidence, true, false), AttemptCompletion::Unresolved);
+        evidence.source_disposed = true;
+        evidence.control_signal = Some("OwnershipAuthorityLost".into());
+        assert_eq!(classify_completion(&evidence, true, false), AttemptCompletion::Unresolved);
+    }
+
+    #[test]
+    fn cleaned_unobserved_launch_can_recover_without_inventing_history() {
+        let mut evidence = interrupted_preparation();
+        evidence.outcome = "ReconciliationRequired".into();
+        evidence.gate_released = true;
+        evidence.sandbox_removed = true;
+        evidence.source_disposed = true;
+        evidence.control_signal = None;
+        evidence.stop_directive = None;
+        assert_eq!(classify_completion(&evidence, true, false), AttemptCompletion::FencedCleanedReconciliation);
+        evidence.record.key.fence_generation = 2;
+        assert_eq!(classify_completion(&evidence, true, false), AttemptCompletion::Unresolved);
+    }
+
+    #[test]
+    fn ordinary_verified_completion_is_unchanged() {
+        let record = interrupted_preparation().record;
+        let evidence = Evidence::unlaunched(record, "StoppedBeforePreparation", false);
+
+        assert_eq!(
+            classify_completion(&evidence, true, true),
+            AttemptCompletion::Verified
+        );
+
+        assert_eq!(
+            classify_completion(&evidence, true, false),
+            AttemptCompletion::Unresolved
+        );
     }
 
     #[tokio::test]

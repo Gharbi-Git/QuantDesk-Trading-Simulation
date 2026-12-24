@@ -1,3 +1,5 @@
+import { NativeFilePreview } from '../editor/NativeFilePreview'
+
 
 import { useState } from 'react'
 
@@ -582,7 +584,7 @@ export function EditorGroupPane({
             <button
               type="button"
               className="rs-icon-button rs-editor-run"
-              title="Runtime not connected ? show request target"
+              title="Run committed Python file"
               aria-label={'Run ' + currentFile.name}
               onClick={() => onRunFile(currentFile.id)}
             >
@@ -602,7 +604,7 @@ export function EditorGroupPane({
         data-gramm_editor="false"
         data-enable-grammarly="false"
       >
-        {currentFile ? (
+        {currentFile?.binary ? (<NativeFilePreview file={currentFile}/>) : currentFile ? (
           <SessionPythonEditor
             key={currentFile.id}
             ownerId={ownerId}
