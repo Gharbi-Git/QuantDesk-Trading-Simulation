@@ -10,6 +10,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Routing;
 using QuantDesk.Api.Research;
+using QuantDesk.Api.MarketData;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
 using QuantDesk.Modules.StrategyRegistry.Application.Blueprints;
 using QuantDesk.Modules.StrategyRegistry.Infrastructure.Archives;
@@ -94,6 +95,8 @@ builder.Services.AddHttpClient<KeycloakAdminRoleService>();
 
 builder.Services.TryAddSingleton<TimeProvider>(
     TimeProvider.System);
+
+builder.Services.AddMarketDataPhase1(builder.Configuration, connectionString);
 
 // Research project metadata management.
 
@@ -1211,6 +1214,7 @@ app.MapResearchDatasetAttachmentEndpoints();
 app.MapResearchExecutionEndpoints();
 app.MapResearchWorkerAdmissionGate();
 app.MapResearchLibraryEndpoints();
+app.MapMarketDataPhase1();
 
 // -------------------------------------------------------
 // Start application
