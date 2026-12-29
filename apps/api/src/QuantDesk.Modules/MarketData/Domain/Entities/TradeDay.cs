@@ -35,11 +35,13 @@ public sealed record MarketTrade(
 [JsonConverter(typeof(JsonStringEnumConverter<DayCoverage>))]
 public enum DayCoverage { Snapshot, InProgress, Partial }
 public sealed record ProviderDay(string Provider, TradeDay Day, DayCoverage Coverage, DateTimeOffset AcquiredAtUtc,
-    IReadOnlyList<MarketTrade> Trades, string Attribution, int? ExcludedZeroQuantityRecordCount = null);
+    IReadOnlyList<MarketTrade> Trades, string Attribution, int? ExcludedZeroQuantityRecordCount = null,
+    int? ExcludedSourcePretradeRecordCount = null);
 
 public sealed record TradeArchiveManifest(int SchemaVersion, TradeDay Day, string Provider, DayCoverage Coverage,
     DateTimeOffset AcquiredAtUtc, int TradeCount, string TradesSha256, string Attribution,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExcludedZeroQuantityRecordCount = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExcludedZeroQuantityRecordCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExcludedSourcePretradeRecordCount = null);
 
 public sealed record ArchiveIndex(string RelativePath, string ZipSha256, TradeArchiveManifest Manifest);
 public sealed record TradeArchive(ArchiveIndex Index, byte[] Bytes);

@@ -1215,6 +1215,7 @@ app.MapResearchExecutionEndpoints();
 app.MapResearchWorkerAdmissionGate();
 app.MapResearchLibraryEndpoints();
 app.MapMarketDataPhase1();
+app.MapMarketCatalog();
 
 // -------------------------------------------------------
 // Start application

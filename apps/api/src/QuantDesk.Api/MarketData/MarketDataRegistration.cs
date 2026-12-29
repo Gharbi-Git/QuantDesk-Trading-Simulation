@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.Logging;
 using QuantDesk.Modules.MarketData.Application.Abstractions;
+using QuantDesk.Modules.MarketData.Application.Catalog;
 using QuantDesk.Modules.MarketData.Application.UseCases;
 using QuantDesk.Modules.MarketData.Infrastructure.Adapters;
 using QuantDesk.Modules.MarketData.Infrastructure.Persistence;
@@ -30,6 +31,19 @@ internal static class MarketDataRegistration
         services.AddSingleton<ITradeDayProvider>(sp => new DeutscheBoerseTradeProvider(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient("market-deutsche-boerse"), settings,
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<DeutscheBoerseTradeProvider>>()));
-        services.AddSingleton<IMarketTradeReader, MarketTradeReader>();
+        var catalog = new MarketCatalogSettings();
+        config.GetSection("MarketCatalog").Bind(catalog);
+        catalog.Validate();
+        services.AddSingleton(catalog);
+        services.AddSingleton<CatalogImportGate>();
+        services.AddSingleton<IMarketCatalogStore>(_ => new PostgresMarketCatalogStore(connectionString));
+        services.AddSingleton<MarketTradeReader>();
+        services.AddSingleton<IMarketTradeReader>(sp =>
+        {
+            var reader = sp.GetRequiredService<MarketTradeReader>();
+            if (!settings.Enabled || !catalog.Enabled) return reader;
+            return new CatalogObservingTradeReader(reader, sp.GetRequiredService<IMarketCatalogStore>(),
+                sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<CatalogObservingTradeReader>>());
+        });
     }
 }

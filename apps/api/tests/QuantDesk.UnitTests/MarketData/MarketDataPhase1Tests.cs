@@ -312,6 +312,72 @@ public sealed class MarketDataPhase1Tests : IDisposable
     }
 
     [Fact]
+    public async Task DirectEurexDailyExcludesExplicitPretradeMessagesAndArchivesPosttrades()
+    {
+        var day = TradeDay.Create("XEUR", "DE000F4EV1X9", new(2026, 12, 23));
+        const string daily = "DEUR-posttrade-daily-2026-12-23.json.gz";
+        const string minute = "DEUR-posttrade-2026-12-23T09_00.json.gz";
+        var posttrades = Enumerable.Range(1, 5).Select(i =>
+            DirectRecord(day, $"trade-{i}", 1).Replace("XETA", "XEUR")
+                .Insert(1, "\"messageId\":\"posttrade\",")).ToArray();
+        var raw = string.Join("\n", new[]
+        {
+            """{"messageId":"pretrade","sourceName":"EUR"}""",
+            posttrades[0],
+            """{"messageId":"pretrade","quantity":1,"transactionIdentificationCode":"unrelated"}""",
+            posttrades[1], posttrades[2], posttrades[3], posttrades[4],
+            // Even a pretrade carrying the requested ISIN is not an executed trade.
+            posttrades[0].Replace("posttrade", "pretrade")
+        });
+        var downloads = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/DEUR-posttrade")
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { CurrentFiles = new[] { daily, minute } }))
+                };
+            var name = request.RequestUri.AbsolutePath.Split('/').Last();
+            downloads.Add(name);
+            Assert.Equal(daily, name);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = Gzip(raw) };
+        });
+        using var client = new HttpClient(handler);
+        var provider = new DeutscheBoerseTradeProvider(client, Settings, _clock);
+        var result = await provider.FetchAsync(day, default);
+
+        Assert.Equal(daily, Assert.Single(downloads));
+        Assert.Equal(DayCoverage.Snapshot, result.Coverage);
+        Assert.Equal(5, result.Trades.Count);
+        Assert.Equal<int?>(0, result.ExcludedZeroQuantityRecordCount);
+        Assert.Equal<int?>(3, result.ExcludedSourcePretradeRecordCount);
+        var archive = await Store.PublishAsync(result, default);
+        Assert.Equal<int?>(3, archive.Index.Manifest.ExcludedSourcePretradeRecordCount);
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<ArchiveIndex>(
+            System.Text.Json.JsonSerializer.Serialize(archive.Index));
+        Assert.Equal(archive.Index, persisted);
+        var reread = await Store.ReadAsync(day, default);
+        Assert.NotNull(reread);
+        Assert.Equal(archive.Index, reread.Index);
+        using var zip = new ZipArchive(new MemoryStream(reread.Bytes), ZipArchiveMode.Read);
+        using var stream = zip.GetEntry("manifest.json")!.Open();
+        using var manifest = System.Text.Json.JsonDocument.Parse(stream);
+        Assert.Equal(3, manifest.RootElement.GetProperty("excludedSourcePretradeRecordCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("""{"messageId":"posttrade","sourceName":"EUR"}""")]
+    [InlineData("""{"messageId":"unknown","sourceName":"EUR"}""")]
+    [InlineData("""{"sourceName":"EUR"}""")]
+    [InlineData("""{"messageId":"PRETRADE","sourceName":"EUR"}""")]
+    public void DirectParserStillRejectsUnidentifiedNonPretradeRecords(string raw)
+    {
+        var failure = Assert.Throws<ProviderFailure>(() => DeutscheBoerseTradeProvider.Parse(
+            Encoding.UTF8.GetBytes(raw), Day, _clock.GetUtcNow(), 10));
+        Assert.Equal("SCHEMA", failure.Code);
+    }
+
+    [Fact]
     public async Task ZeroOnlyDailyFallsBackAndDoesNotCarryDiscardedCounters()
     {
         var day = TradeDay.Create("XETR", Day.Isin, new(2026, 12, 23));
@@ -325,8 +391,9 @@ public sealed class MarketDataPhase1Tests : IDisposable
             : new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = Gzip(request.RequestUri!.AbsolutePath.EndsWith(daily, StringComparison.Ordinal)
-                    ? DirectRecord(day, "zero", 0)
-                    : DirectRecord(day, "positive-minute", 1))
+                    ? """{"messageId":"pretrade","sourceName":"EUR"}""" + "\n" + DirectRecord(day, "zero", 0)
+                    : """{"messageId":"pretrade","sourceName":"EUR"}""" + "\n" +
+                      """{"messageId":"pretrade","sourceName":"EUR"}""" + "\n" + DirectRecord(day, "positive-minute", 1))
             });
         using var client = new HttpClient(handler);
         var provider = new DeutscheBoerseTradeProvider(client, Settings, _clock);
@@ -336,6 +403,7 @@ public sealed class MarketDataPhase1Tests : IDisposable
         Assert.Equal(DayCoverage.Partial, result.Coverage);
         Assert.Equal("positive-minute", Assert.Single(result.Trades).TradeId);
         Assert.Equal<int?>(0, result.ExcludedZeroQuantityRecordCount);
+        Assert.Equal<int?>(2, result.ExcludedSourcePretradeRecordCount);
     }
 
     [Theory]
@@ -374,6 +442,8 @@ public sealed class MarketDataPhase1Tests : IDisposable
     {
         await Assert.ThrowsAsync<InvalidDataException>(() => Store.PublishAsync(
             Data(Day, provider) with { ExcludedZeroQuantityRecordCount = count }, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Store.PublishAsync(
+            Data(Day, provider) with { ExcludedSourcePretradeRecordCount = count }, default));
     }
 
     private static string DirectRecord(TradeDay day, string id, int quantity, string currency = "EUR")
@@ -397,10 +467,14 @@ public sealed class MarketDataPhase1Tests : IDisposable
     {
         var archive = await Store.PublishAsync(Data(Day), default);
         Assert.Null(archive.Index.Manifest.ExcludedZeroQuantityRecordCount);
+        Assert.Null(archive.Index.Manifest.ExcludedSourcePretradeRecordCount);
         using (var zip = new ZipArchive(new MemoryStream(archive.Bytes), ZipArchiveMode.Read))
         using (var stream = zip.GetEntry("manifest.json")!.Open())
         using (var manifest = System.Text.Json.JsonDocument.Parse(stream))
+        {
             Assert.False(manifest.RootElement.TryGetProperty("excludedZeroQuantityRecordCount", out _));
+            Assert.False(manifest.RootElement.TryGetProperty("excludedSourcePretradeRecordCount", out _));
+        }
         var reread = await Store.ReadAsync(Day, default);
         Assert.NotNull(reread);
         Assert.Equal(archive.Index, reread.Index);
