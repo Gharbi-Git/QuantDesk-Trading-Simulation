@@ -58,3 +58,5 @@ infra/compose/compose.override.yaml
 # Include Rust executable source files.
 !services/strategy-runner/src/bin/
 !services/strategy-runner/src/bin/**
+# M01 private market data archives (never commit provider data)
+**/market-data-cache/
