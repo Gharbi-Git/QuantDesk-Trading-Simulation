@@ -11,6 +11,7 @@ import { PlayerProfileEditor } from './PlayerProfileEditor'
 import { roleLabel } from './roleLabels'
 import type { PortfolioValuation, BalanceHistory, SettledTrade } from './PortfolioInsights'
 
+const MarketDataPage = lazy(() => import('../features/market-data/MarketDataPage'))
 const ResearchStudioPage = lazy(
   () => import('../features/strategies/pages/ResearchStudioPage'),
 )
@@ -53,12 +54,13 @@ type CashJournalRow = {
 
 type SessionStatus = 'loading' | 'authenticated' | 'anonymous' | 'error'
 type AccountStatus = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden'
-type View = 'overview' | 'portfolio' | 'research' | 'profile' | 'modules' | 'administration'
+type View = 'market-data' | 'overview' | 'portfolio' | 'research' | 'profile' | 'modules' | 'administration'
 type LiveStatus = 'Offline' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Connection failed' | 'Access limited' | 'Administration mode'
 
 const navigation: { id: View; label: string; symbol: string }[] = [
   { id: 'overview', label: 'Overview', symbol: '◫' },
   { id: 'portfolio', label: 'My portfolio', symbol: '▤' },
+  { id: 'market-data', label: 'Market Data', symbol: '↗' },
   { id: 'research', label: 'Research Studio', symbol: '</>' },
   { id: 'profile', label: 'My profile', symbol: '◉' },
   { id: 'modules', label: 'Modules', symbol: '▦' },
@@ -108,6 +110,7 @@ function NavigationIcon({ view }: { view: View }) {
     </svg>
   )
   if (view === 'overview') return <svg {...common}><rect x="3" y="3" width="7" height="8" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="15" width="7" height="6" rx="1.5" /></svg>
+  if (view === 'market-data') return <svg {...common}><path d="M3 19h18M5 14l4-5 4 3 6-7M15 5h4v4" /></svg>
   if (view === 'portfolio') return <svg {...common}><path d="M3 18V5m0 13h18M6.5 14l4-4 3 2.5 5-7" /><path d="M15.5 5.5h3v3" /></svg>
   if (view === 'profile') return <svg {...common}><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.2-4.2 3-6 7-6s6.8 1.8 7 6" /></svg>
   if (view === 'modules') return <svg {...common}><rect x="3" y="3" width="7" height="7" rx="1.3" /><rect x="14" y="3" width="7" height="7" rx="1.3" /><rect x="3" y="14" width="7" height="7" rx="1.3" /><rect x="14" y="14" width="7" height="7" rx="1.3" /></svg>
@@ -584,7 +587,7 @@ export function App() {
         <nav className="navigation" aria-label="Main navigation">
           {navigation.filter(item => {
             if (item.id === 'administration') return user?.isAdmin
-            if (item.id === 'research') return isAuthenticated && user?.isPlayer
+            if (item.id === 'research' || item.id === 'market-data') return isAuthenticated && user?.isPlayer
             return true
           }).map((item) => (
             <button key={item.id} type="button"
@@ -839,6 +842,10 @@ export function App() {
               : <div className="alert alert-error">You need Admin or Session Organizer permissions to access administration.</div>
           )}
 
+          {view === 'market-data' && (isAuthenticated && user?.isPlayer ?
+            <Suspense fallback={<div role="status">Loading Market Data...</div>}>
+              <MarketDataPage key={user.quantDeskUserId ?? 'market-data'} ownerId={user.quantDeskUserId} />
+            </Suspense> : <p role="status">Market Data is available to authenticated players.</p>)}
           {view === 'modules' && (
             <section className="modules-panel">
               <div className="section-heading">

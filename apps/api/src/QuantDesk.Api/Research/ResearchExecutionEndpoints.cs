@@ -6,7 +6,7 @@ namespace QuantDesk.Api.Research;
 
 public static class ResearchExecutionEndpoints
 {
-    private sealed record Submission(ExecutionIntent Intent, string Mode, bool HasParameters, bool HasDatasets, string Version);
+    private sealed record Submission(ExecutionIntent Intent, string Mode, bool HasParameters, JsonElement? Datasets, string Version);
     private static Submission Parse(ReadOnlySpan<byte> bytes)
     {
         using var doc = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
@@ -33,7 +33,7 @@ public static class ResearchExecutionEndpoints
         var hasDatasets = root.TryGetProperty("datasets", out var datasets);
         if ((hasParams && parameters.ValueKind != JsonValueKind.Object) || (hasDatasets && datasets.ValueKind != JsonValueKind.Array)) throw new JsonException();
         return new(new(project, revision, file, env, resource, Optional("workingDirectory")), mode,
-            hasParams && parameters.EnumerateObject().Any(), hasDatasets && datasets.GetArrayLength() != 0, Get("contractVersion"));
+            hasParams && parameters.EnumerateObject().Any(), hasDatasets && datasets.GetArrayLength() != 0 ? datasets.Clone() : null, Get("contractVersion"));
     }
     private static void CheckDuplicates(JsonElement element)
     {
@@ -110,7 +110,28 @@ public static class ResearchExecutionEndpoints
         if (body is null || body.Intent.ProjectId != projectId) return Error(400, "INVALID_REQUEST", "Project identity mismatch.");
         if (body.Version != "1.0") return Error(400, "CONTRACT_VERSION_UNSUPPORTED", "Only QEC 1.0 is supported.");
         if (body.Mode != "SCRIPT") return Error(422, "MODE_UNAVAILABLE", "Only SCRIPT mode is supported.");
-        if (body.HasParameters || body.HasDatasets) return Error(422, "CAPABILITY_UNAVAILABLE", "Parameter and dataset binding are disabled.");
-        return Reply(await service.SubmitAsync(Owner(ctx), body.Intent, keys[0]!, ct));
+        if (body.HasParameters) return Error(422, "CAPABILITY_UNAVAILABLE", "Parameter binding is disabled.");
+        var intent=body.Intent;
+        if(body.Datasets is { } selected)
+        {
+            if(!configuration.GetValue<bool>("ResearchExecution:AssignmentAcceptance:EnableMarketDatasets"))
+                return Error(422,"CAPABILITY_UNAVAILABLE","Dataset binding is disabled.");
+            if(selected.GetArrayLength()>MarketExecutionDatasetRules.MaxCount)
+                return Error(422,"DATASET_LIMIT","Too many datasets.");
+            var rows=new List<MarketDatasetSelection>();
+            foreach(var item in selected.EnumerateArray())
+            {
+                if(item.ValueKind!=JsonValueKind.Object||item.EnumerateObject().Count()!=4||
+                   new[]{"datasetId","version","alias","format"}.Any(n=>!item.TryGetProperty(n,out var v)||v.ValueKind!=JsonValueKind.String))
+                    return Error(400,"INVALID_REQUEST","Invalid dataset selection.");
+                var row=new MarketDatasetSelection(item.GetProperty("datasetId").GetString()!,item.GetProperty("version").GetString()!,
+                    item.GetProperty("alias").GetString()!,item.GetProperty("format").GetString()!);
+                if(!MarketExecutionDatasetRules.Valid(row)||rows.Any(r=>r.Alias==row.Alias))
+                    return Error(400,"INVALID_REQUEST","Invalid dataset selection.");
+                rows.Add(row);
+            }
+            intent=intent with {MarketDatasets=rows.OrderBy(r=>r.Alias,StringComparer.Ordinal).ToArray()};
+        }
+        return Reply(await service.SubmitAsync(Owner(ctx), intent, keys[0]!, ct));
     }
 }

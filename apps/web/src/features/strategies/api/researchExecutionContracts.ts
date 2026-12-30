@@ -55,8 +55,13 @@ export interface ExecutionErrorResponse {
   error: ExecutionError
 }
 
-// Restricted M05 admission:
-// only SCRIPT execution with no bound inputs.
+// SCRIPT remains the only enabled mode. Exact market bindings require the opt-in mvp-004 policy.
+export interface MarketRunDataset {
+  datasetId: string
+  version: string
+  alias: string
+  format: 'csv'
+}
 
 export interface ScriptExecutionSubmission {
   contractVersion: typeof QEC_VERSION
@@ -68,7 +73,7 @@ export interface ScriptExecutionSubmission {
   resourceProfileId?: 'standard'
   workingDirectory?: string
   parameters?: Record<string, never>
-  datasets?: []
+  datasets?: MarketRunDataset[]
 }
 
 // The receipt acknowledges admission.

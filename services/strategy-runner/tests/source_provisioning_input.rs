@@ -46,13 +46,26 @@ fn preserves_exact_protocol_header() {
 
 #[test]
 fn rejects_unsupported_protocol_versions() {
+    for version in *b"039X" {
+        let mut frame = encode(b"metadata", b"archive");
+
+        frame[7] = version;
+
+        let error = read_source_input(frame.as_slice()).unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
+}
+
+#[test]
+fn rejects_incomplete_market_protocol_frame() {
     let mut frame = encode(b"metadata", b"archive");
 
     frame[7] = b'2';
 
     let error = read_source_input(frame.as_slice()).unwrap_err();
 
-    assert_eq!(error.kind(), ErrorKind::InvalidInput,);
+    assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
 }
 
 #[test]

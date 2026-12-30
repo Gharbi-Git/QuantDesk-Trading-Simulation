@@ -35,7 +35,7 @@ mod linux {
     use quantdesk_strategy_runner::runtime::workspace_manifest::validate_workspace_hierarchy;
 
     use quantdesk_strategy_runner::runtime::workspace_materialization::{
-        StagingRoot, stage_verified_source, verify_existing_source,
+        StagingRoot, stage_verified_source, verify_existing_source_layout,
     };
 
     use serde_json::json;
@@ -219,16 +219,16 @@ mod linux {
 
         let file_archive;
 
-        let (metadata_bytes, archive_bytes) = if stdin_input {
+        let (metadata_bytes, archive_bytes,market) = if stdin_input {
             stdin_document = read_source_input(io::stdin().lock())?;
 
-            (stdin_document.metadata(), stdin_document.archive())
+            (stdin_document.metadata(), stdin_document.archive(),stdin_document.market())
         } else {
             file_metadata = read_bounded(Path::new(METADATA_PATH), MAX_METADATA_BYTES)?;
 
             file_archive = read_bounded(Path::new(ARCHIVE_PATH), MAX_COMPRESSED_BYTES)?;
 
-            (file_metadata.as_slice(), file_archive.as_slice())
+            (file_metadata.as_slice(), file_archive.as_slice(), &[][..])
         };
 
         // Revalidate the source independently,
@@ -278,6 +278,7 @@ mod linux {
                 let verified = stage_verified_source(&root, plan, &workspace)?;
 
                 verified.verify_contents(&workspace)?;
+                if !market.is_empty(){quantdesk_strategy_runner::runtime::market_datasets::materialize::stage(verified.attempt_path(),market)?;}
 
                 verify_volume_root(&root, Some(expected_attempt.as_str()))?;
 
@@ -291,7 +292,8 @@ mod linux {
                 // in this independent verification path.
                 verify_volume_root(&root, Some(expected_attempt.as_str()))?;
 
-                verify_existing_source(&root, &plan, &workspace)?;
+                verify_existing_source_layout(&root,&plan,&workspace,!market.is_empty())?;
+                if !market.is_empty(){quantdesk_strategy_runner::runtime::market_datasets::materialize::verify(&root.path().join(&expected_attempt),market)?;}
 
                 verify_volume_root(&root, Some(expected_attempt.as_str()))?;
 

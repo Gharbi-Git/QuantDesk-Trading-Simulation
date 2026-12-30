@@ -210,6 +210,11 @@ impl<'a> OwnedScriptAttempt<'a> {
         cancellation: &AtomicBool,
         deadline: Instant,
     ) -> ScriptAttemptResult<()> {
+        self.prepare_market(transport,metadata_bytes,archive_bytes,&[],cancellation,deadline).await
+    }
+
+    pub async fn prepare_market(&mut self,transport:&DockerTransport,metadata_bytes:&[u8],archive_bytes:&[u8],
+        datasets:&[crate::runtime::market_datasets::Input],cancellation:&AtomicBool,deadline:Instant)->ScriptAttemptResult<()>{
         if self.preparation_requested {
             return Err(ScriptAttemptError::PreparationAlreadyRequested);
         }
@@ -234,7 +239,7 @@ impl<'a> OwnedScriptAttempt<'a> {
         }
 
         self.source
-            .prepare(transport, metadata_bytes, archive_bytes, deadline)
+            .prepare_market(transport, metadata_bytes, archive_bytes,datasets, deadline)
             .await?;
 
         if self.source.phase() != SourcePreparationPhase::Prepared

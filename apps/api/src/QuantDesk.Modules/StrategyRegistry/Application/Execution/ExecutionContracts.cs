@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace QuantDesk.Modules.StrategyRegistry.Application.Execution;
 
 public sealed record ExecutionIntent(Guid ProjectId, Guid RevisionId, string EntryPointFileId,
-    string? EnvironmentProfileId, string? ResourceProfileId, string? WorkingDirectory = null);
+    string? EnvironmentProfileId, string? ResourceProfileId, string? WorkingDirectory = null, IReadOnlyList<MarketDatasetSelection>? MarketDatasets = null);
 
 public sealed record ApprovedExecutionEnvironment(string ProfileId, string EnvironmentId,
     string Version, string Digest, string PythonVersion);

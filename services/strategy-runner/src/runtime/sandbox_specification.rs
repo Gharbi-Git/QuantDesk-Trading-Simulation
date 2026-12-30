@@ -21,6 +21,7 @@ use super::validated_workspace::ValidatedWorkspace;
 
 pub const POLICY_VERSION: &str = "mvp-002";
 pub const NATIVE_WORKSPACE_POLICY: &str = "mvp-003";
+pub const MARKET_DATASET_POLICY: &str = "mvp-004";
 pub const RESOURCE_PROFILE_ID: &str = "standard";
 
 pub const ENVIRONMENT_PROFILE_ID: &str = "python-default";
@@ -90,6 +91,8 @@ pub const STANDARD_SCRIPT_LIMITS: ResourceLimits = ResourceLimits {
     max_artifact_file_bytes: 0,
     max_artifact_count: 0,
 };
+
+pub const MARKET_SCRIPT_LIMITS: ResourceLimits = ResourceLimits { max_dataset_bytes: super::market_datasets::MAX_BYTES as u64, max_dataset_count: super::market_datasets::MAX_COUNT as u32, ..STANDARD_SCRIPT_LIMITS };
 
 /// Required isolation controls.
 ///
@@ -367,6 +370,7 @@ pub struct SandboxSpecification {
     entry_point_path: String,
     absolute_entry_point: String,
     native_workspace: bool,
+    dataset_digest: Option<String>,
     working_directory: String,
 
     environment: ApprovedEnvironment,
@@ -393,7 +397,7 @@ impl SandboxSpecification {
             return Err(SpecificationError::UnsupportedResourceProfile);
         }
 
-        if !matches!(request.policy_version, POLICY_VERSION | NATIVE_WORKSPACE_POLICY) {
+        if !matches!(request.policy_version, POLICY_VERSION | NATIVE_WORKSPACE_POLICY | MARKET_DATASET_POLICY) {
             return Err(SpecificationError::UnsupportedPolicyVersion);
         }
 
@@ -402,7 +406,9 @@ impl SandboxSpecification {
         //
         // Neither elevated limits nor incomplete
         // policies are accepted.
-        if request.limits != STANDARD_SCRIPT_LIMITS {
+        let dataset_policy=request.policy_version==MARKET_DATASET_POLICY;
+        let expected_limits=if dataset_policy {MARKET_SCRIPT_LIMITS}else{STANDARD_SCRIPT_LIMITS};
+        if request.limits != expected_limits {
             return Err(SpecificationError::ResourceLimitsMismatch);
         }
 
@@ -417,9 +423,15 @@ impl SandboxSpecification {
             return Err(SpecificationError::ParametersDisabled);
         }
 
-        if !request.datasets.is_empty() {
-            return Err(SpecificationError::DatasetsDisabled);
-        }
+        let dataset_digest=if dataset_policy {
+            let bindings:Vec<super::market_datasets::Binding>=request.datasets.iter().map(|v|serde_json::from_value(v.clone()))
+                .collect::<Result<_,_>>().map_err(|_|SpecificationError::DatasetsDisabled)?;
+            Some(super::market_datasets::identity(&bindings).map_err(|_|SpecificationError::DatasetsDisabled)?)
+        }else{
+            if !request.datasets.is_empty(){return Err(SpecificationError::DatasetsDisabled);}
+            None
+        };
+        let native=matches!(request.policy_version,NATIVE_WORKSPACE_POLICY|MARKET_DATASET_POLICY);
 
         verify_capabilities(request.required_capabilities)?;
 
@@ -452,14 +464,15 @@ impl SandboxSpecification {
             entry_point_path: entry_point.to_owned(),
 
             absolute_entry_point,
-            native_workspace: request.policy_version == NATIVE_WORKSPACE_POLICY,
+            native_workspace: native,
+            dataset_digest,
             working_directory: WORKSPACE_PATH.to_owned(),
 
             environment: approved_environment.clone(),
 
-            limits: STANDARD_SCRIPT_LIMITS,
+            limits: expected_limits,
 
-            isolation: IsolationPolicy { read_only_workspace: request.policy_version != NATIVE_WORKSPACE_POLICY, ..REQUIRED_ISOLATION },
+            isolation: IsolationPolicy { read_only_workspace: !native, ..REQUIRED_ISOLATION },
         })
     }
 
@@ -508,7 +521,7 @@ impl SandboxSpecification {
     }
 
     pub fn policy_version(&self) -> &'static str {
-        if self.native_workspace { NATIVE_WORKSPACE_POLICY } else { POLICY_VERSION }
+        if self.dataset_digest.is_some(){MARKET_DATASET_POLICY}else if self.native_workspace { NATIVE_WORKSPACE_POLICY } else { POLICY_VERSION }
     }
 
     pub fn limits(&self) -> ResourceLimits {
@@ -524,6 +537,7 @@ impl SandboxSpecification {
     }
 
     pub fn native_workspace(&self) -> bool { self.native_workspace }
+    pub fn dataset_digest(&self)->Option<&str>{self.dataset_digest.as_deref()}
 
     pub fn bind_working_directory(&mut self, workspace: &ValidatedWorkspace<'_>, relative: &str) -> SpecificationResult<()> {
         if workspace.digest() != self.source_digest ||

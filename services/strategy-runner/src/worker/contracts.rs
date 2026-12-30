@@ -98,6 +98,8 @@ pub struct Job {
     pub archive_hex: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub market_datasets:Option<Vec<crate::runtime::market_datasets::Input>>,
 }
 
 impl Job {
@@ -112,7 +114,7 @@ impl Job {
             || !digest(&self.environment_digest)
             || self.entry_path.len() > 512
             || self.mode != "SCRIPT"
-            || !matches!(self.policy_version.as_str(), crate::runtime::sandbox_specification::POLICY_VERSION | crate::runtime::sandbox_specification::NATIVE_WORKSPACE_POLICY)
+            || !matches!(self.policy_version.as_str(), crate::runtime::sandbox_specification::POLICY_VERSION | crate::runtime::sandbox_specification::NATIVE_WORKSPACE_POLICY | crate::runtime::sandbox_specification::MARKET_DATASET_POLICY)
             || self.working_directory.as_ref().is_some_and(|p| p.len() > 512)
             || self.resource_profile_id != "standard"
             || self.metadata.len() > 64 * 1024
@@ -123,6 +125,12 @@ impl Job {
             return Err("invalid or unsupported assignment".into());
         }
 
+        let is_market=self.policy_version==crate::runtime::sandbox_specification::MARKET_DATASET_POLICY;
+        match &self.market_datasets{
+            Some(inputs) if is_market=>crate::runtime::market_datasets::validate_inputs(inputs,false)?,
+            None if !is_market=>{},
+            _=>return Err("market dataset policy mismatch".into())
+        }
         Ok(())
     }
 

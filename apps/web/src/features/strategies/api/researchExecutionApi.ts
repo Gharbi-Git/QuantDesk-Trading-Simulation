@@ -834,11 +834,16 @@ function serializeSubmission(
     submission.datasets !== undefined
     && (
       !Array.isArray(submission.datasets)
-      || submission.datasets.length !== 0
+      || submission.datasets.length > 4
+      || submission.datasets.some(d => !isRecord(d) || Object.keys(d).length !== 4 ||
+        typeof d.datasetId !== 'string' || !/^md-(xetr|xeur)-[a-z0-9]{12}$/.test(d.datasetId) ||
+        typeof d.version !== 'string' || !/^[a-f0-9]{64}$/.test(d.version) ||
+        typeof d.alias !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(d.alias) || d.format !== 'csv')
+      || new Set(submission.datasets.map(d=>d.alias)).size !== submission.datasets.length
     )
   ) {
     throw invalidArgument(
-      'Dataset binding is not supported.',
+      'Invalid market dataset binding.',
     )
   }
 
@@ -889,6 +894,7 @@ function serializeSubmission(
     }
     body.workingDirectory = cwd
   }
+  if(submission.datasets?.length) body.datasets=submission.datasets.map(d=>({datasetId:d.datasetId,version:d.version,alias:d.alias,format:d.format}))
   return JSON.stringify(body)
 }
 

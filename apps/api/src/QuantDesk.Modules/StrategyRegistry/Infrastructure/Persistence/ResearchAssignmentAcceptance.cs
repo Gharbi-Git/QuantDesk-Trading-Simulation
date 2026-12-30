@@ -16,7 +16,7 @@ namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 // nominated project or explicit all-project Development authority.
 public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceArchiveReader archives,
     TimeProvider clock, ResearchAssignmentAcceptanceOptions options,
-    IReadOnlyList<ApprovedExecutionEnvironment> environments) : IResearchAssignmentAcceptance
+    IReadOnlyList<ApprovedExecutionEnvironment> environments, IMarketExecutionDatasetResolver? marketDatasets = null) : IResearchAssignmentAcceptance
 {
     private static readonly string[] Capabilities = ["cancellation", "process-output", "python-entrypoint"];
     private static readonly string[] ObservedCapabilities = ["cancellation", "observed-process-v1", "process-output", "python-entrypoint"];
@@ -155,24 +155,39 @@ public sealed class ResearchAssignmentAcceptance(QuantDeskDbContext db, ISourceA
                     x.EnvironmentId == environment.GetProperty("environmentId").GetString() && x.Version == environment.GetProperty("version").GetString() &&
                     x.PythonVersion == environment.GetProperty("pythonVersion").GetString()) ||
                 spec.GetProperty("mode").GetString() != "SCRIPT" || resources.GetProperty("profileId").GetString() != "standard" ||
-                (resources.GetProperty("policyVersion").GetString() is not (ResearchExecutionService.PolicyVersion or ResearchExecutionService.NativeWorkspacePolicy)) || spec.GetProperty("parameters").EnumerateObject().Any() ||
-                spec.GetProperty("datasets").GetArrayLength() != 0 ||
+                (resources.GetProperty("policyVersion").GetString() is not (ResearchExecutionService.PolicyVersion or ResearchExecutionService.NativeWorkspacePolicy or ResearchExecutionService.MarketDatasetPolicy)) || spec.GetProperty("parameters").EnumerateObject().Any() ||
                 !spec.GetProperty("requiredCapabilities").EnumerateArray().Select(x => x.GetString()!).Order(StringComparer.Ordinal).SequenceEqual(Capabilities)) return null;
             var policy = resources.GetProperty("policyVersion").GetString()!;
             // Recovery of an already-admitted native attempt remains possible when
             // the operator disables new native admission.
-            if (policy == ResearchExecutionService.NativeWorkspacePolicy && !options.EnableNativeWorkspace && !recovery) return null;
+            if ((policy is ResearchExecutionService.NativeWorkspacePolicy or ResearchExecutionService.MarketDatasetPolicy) && !options.EnableNativeWorkspace && !recovery) return null;
+            var isDatasetPolicy=policy==ResearchExecutionService.MarketDatasetPolicy;
+            IReadOnlyList<WorkerMarketDataset>? payloads=null;
+            if(isDatasetPolicy)
+            {
+                if(!recovery&&(!options.EnableMarketDatasets||marketDatasets is null))return null;
+                var bindings=MarketExecutionDatasetRules.Read(spec);var items=new List<WorkerMarketDataset>();
+                foreach(var binding in bindings)
+                {
+                    // Recovery uses only immutable binding metadata. Never re-disclose data on an abandonment grant.
+                    var item=recovery?new WorkerMarketDataset(binding,null,null):await marketDatasets!.ReadAsync(e.OwnerUserId,binding,ct);
+                    if(item is null)return null;
+                    items.Add(item);
+                }
+                payloads=items;
+            }
+            else if(spec.GetProperty("datasets").GetArrayLength()!=0)return null;
             var workspace = archives.Read(archive);
             if (workspace.ResolvePythonEntryPoint(e.EntryPointFileId) != e.EntryPointPath || WorkerPrivateProtocol.Bytes(e.EntryPointPath) > 512) return null;
             var cwd = spec.TryGetProperty("workingDirectory", out var directory) ? directory.GetString() : "";
             if (cwd is null || WorkerPrivateProtocol.Bytes(cwd) > 512 ||
-                (cwd.Length != 0 && (policy != ResearchExecutionService.NativeWorkspacePolicy ||
+                (cwd.Length != 0 && (policy is not (ResearchExecutionService.NativeWorkspacePolicy or ResearchExecutionService.MarketDatasetPolicy) ||
                 !workspace.Nodes.Any(n => n.IsFolder && workspace.GetPath(n.Id) == cwd)))) return null;
             var bytes = archive.GetVerifiedContent();
             var metadata = JsonSerializer.Serialize(new { archive.FormatVersion, archive.Digest, archive.CompressedSizeBytes,
                 archive.UncompressedSizeBytes, archive.EntryCount }, ExecutionWire.Json);
             return new(new(e.Id.ToString("D"), a.Id.ToString("D"), a.WorkerId, recovery ? 1 : a.FenceGeneration), e.OwnerUserId.ToString("D"),
-                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", policy, "standard", metadata, Convert.ToHexStringLower(bytes), policy == ResearchExecutionService.NativeWorkspacePolicy ? cwd : null);
+                e.RevisionId.ToString("D"), archive.Digest, options.EnvironmentDigest, e.EntryPointFileId, e.EntryPointPath, "SCRIPT", policy, "standard", metadata, Convert.ToHexStringLower(bytes), policy is ResearchExecutionService.NativeWorkspacePolicy or ResearchExecutionService.MarketDatasetPolicy ? cwd : null,payloads);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return null; }
     }

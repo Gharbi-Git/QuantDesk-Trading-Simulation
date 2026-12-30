@@ -288,6 +288,7 @@ mod worker_acceptance {
             resource_profile_id: RESOURCE_PROFILE_ID.into(),
             metadata: String::from_utf8(f.metadata.clone()).unwrap(),
             working_directory: None,
+            market_datasets: None,
             archive_hex: hex,
         }
     }

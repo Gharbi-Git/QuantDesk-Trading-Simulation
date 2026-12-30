@@ -197,6 +197,7 @@ pub struct DockerContainerPlan {
     tmpfs: &'static [&'static str],
     dependencies: Option<DependencyBinding>,
     native_workspace: bool,
+    has_datasets: bool,
     working_directory: String,
 }
 
@@ -247,7 +248,7 @@ impl DockerContainerPlan {
         specification: &SandboxSpecification,
         source_plan: &SourceVolumePlan,
     ) -> CreationResult<Self> {
-        if specification.dependencies().is_some() {
+        if specification.dependencies().is_some() || specification.dataset_digest().is_some() {
             return Err(CreationError::InvalidBinding);
         }
         Self::from_source_with_mounts(
@@ -318,6 +319,7 @@ impl DockerContainerPlan {
             );
         }
 
+        if let Some(digest)=specification.dataset_digest(){labels.insert("io.quantdesk.dataset.manifest".into(),digest.into());}
         let arguments = build_arguments(
             &name,
             specification,
@@ -338,6 +340,7 @@ impl DockerContainerPlan {
             tmpfs,
             dependencies: specification.dependencies().cloned(),
             native_workspace: specification.native_workspace(),
+            has_datasets: specification.dataset_digest().is_some(),
             working_directory: specification.working_directory().to_owned(),
         })
     }
@@ -347,6 +350,7 @@ impl DockerContainerPlan {
     }
 
     pub(super) fn native_workspace(&self) -> bool { self.native_workspace }
+    pub(super) fn has_datasets(&self)->bool{self.has_datasets}
 
     pub(super) fn working_directory(&self) -> &str { &self.working_directory }
 
@@ -463,6 +467,7 @@ fn build_arguments(
     push_option(&mut arguments, "--shm-size", SHM_SIZE_BYTES.to_string());
 
     push_option(&mut arguments, "--mount", source.expected_mount_argument());
+    if let Some(mount)=source.dataset_mount_argument(){push_option(&mut arguments,"--mount",mount);}
     if let Some(dependencies) = specification.dependencies() {
         push_option(&mut arguments, "--mount", dependencies.mount_argument());
     }

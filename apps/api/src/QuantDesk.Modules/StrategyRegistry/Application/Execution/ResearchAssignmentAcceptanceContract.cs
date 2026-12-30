@@ -8,10 +8,11 @@ namespace QuantDesk.Modules.StrategyRegistry.Application.Execution;
 /// </summary>
 public sealed record ResearchAssignmentAcceptanceOptions(bool Enabled, string WorkerId, Guid ProjectId, string EnvironmentDigest,
     bool EnableObservedRuns = false, string? RuntimeImageId = null, bool EnableRecovery = false, bool EnableEnvironmentCoordination = false,
-    bool EnableAllProjects = false, bool EnableNativeWorkspace = false)
+    bool EnableAllProjects = false, bool EnableNativeWorkspace = false, bool EnableMarketDatasets = false)
 {
     public static ResearchAssignmentAcceptanceOptions Disabled { get; } = new(false, "", Guid.Empty, "");
     public bool Valid => Enabled && ExecutionWire.Identifier(WorkerId) && ExecutionWire.Digest(EnvironmentDigest) &&
+        (!EnableMarketDatasets || EnableNativeWorkspace) &&
         (!EnableNativeWorkspace || (EnableObservedRuns && EnableRecovery && EnableEnvironmentCoordination)) &&
         (!EnableObservedRuns || ExecutionWire.Digest(RuntimeImageId)) && (!EnableEnvironmentCoordination || EnableObservedRuns) &&
         (EnableAllProjects
@@ -34,4 +35,5 @@ public interface IResearchAssignmentAcceptance
 public sealed record ResearchWorkerAssignment(WorkerAttemptKey Key, string ResearcherId, string RevisionId,
     string SourceDigest, string EnvironmentDigest, string EntryId, string EntryPath, string Mode,
     string PolicyVersion, string ResourceProfileId, string Metadata, string ArchiveHex,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? WorkingDirectory = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? WorkingDirectory = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorkerMarketDataset>? MarketDatasets = null);

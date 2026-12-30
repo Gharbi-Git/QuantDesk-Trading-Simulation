@@ -120,6 +120,8 @@ const DEFINITIVE_REJECTIONS:
     REQUEST_TOO_LARGE: 413,
     MODE_UNAVAILABLE: 422,
     CAPABILITY_UNAVAILABLE: 422,
+    DATASET_UNAVAILABLE: 422,
+    DATASET_LIMIT: 422,
     RESOURCE_PROFILE_UNAVAILABLE: 422,
     ENVIRONMENT_UNAVAILABLE: 422,
     SOURCE_INVALID: 422,
@@ -161,6 +163,7 @@ function createIntent(
   }
 
   if (copy.submission.datasets) {
+    copy.submission.datasets.forEach(d=>Object.freeze(d))
     Object.freeze(copy.submission.datasets)
   }
 

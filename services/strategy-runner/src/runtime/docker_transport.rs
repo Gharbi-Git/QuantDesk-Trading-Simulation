@@ -1036,7 +1036,7 @@ async fn run_command_authorized(
 
     // Reject invalid input before launching
     // the trusted Docker client.
-    if input.is_some_and(|bytes| bytes.is_empty() || bytes.len() > MAX_SOURCE_INPUT_BYTES) {
+    if input.is_some_and(|bytes| bytes.is_empty() || bytes.len() > (if bytes.starts_with(b"QDSRC002") { super::source_provisioning_input::MAX_PROVISIONING_INPUT_BYTES } else { MAX_SOURCE_INPUT_BYTES })) {
         return Err(TransportError::InvalidConfiguration);
     }
 

@@ -16,6 +16,7 @@ public static class ResearchExecutionRegistration
             throw new InvalidOperationException("Invalid approved execution environment configuration.");
         services.AddSingleton<IReadOnlyList<ApprovedExecutionEnvironment>>(Array.AsReadOnly(environments));
         services.AddScoped<IResearchExecutionService, ResearchExecutionService>();
+        services.AddScoped<IMarketExecutionDatasetResolver, QuantDesk.Api.MarketData.MarketExecutionDatasetResolver>();
         services.AddScoped<IResearchWorkerRegistry, ResearchWorkerRegistry>();
         services.AddScoped<IResearchWorkerDeliveryIntake, ResearchWorkerDeliveryIntake>();
         var section = configuration.GetSection("ResearchExecution:AssignmentAcceptance");
@@ -23,7 +24,7 @@ public static class ResearchExecutionRegistration
         var acceptance = enabled ? new ResearchAssignmentAcceptanceOptions(true, section["WorkerId"] ?? "",
             section.GetValue<Guid>("ProjectId"), section["EnvironmentDigest"] ?? "",
             section.GetValue<bool>("EnableObservedRuns"), section["RuntimeImageId"], section.GetValue<bool>("EnableRecovery"),
-            section.GetValue<bool>("EnableEnvironmentCoordination"), section.GetValue<bool>("EnableAllProjects"), section.GetValue<bool>("EnableNativeWorkspace")) : ResearchAssignmentAcceptanceOptions.Disabled;
+            section.GetValue<bool>("EnableEnvironmentCoordination"), section.GetValue<bool>("EnableAllProjects"), section.GetValue<bool>("EnableNativeWorkspace"), section.GetValue<bool>("EnableMarketDatasets")) : ResearchAssignmentAcceptanceOptions.Disabled;
         if (enabled && (!host.IsDevelopment() || !configuration.GetValue<bool>("ResearchExecution:EnableAdmissionAcceptance") ||
             !acceptance.Valid || !environments.Any(e => e.Digest == acceptance.EnvironmentDigest) ||
             (acceptance.EnableAllProjects && environments.Count(e => e.Digest == acceptance.EnvironmentDigest) != 1)))

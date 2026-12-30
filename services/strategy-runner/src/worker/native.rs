@@ -12,7 +12,7 @@ use crate::runtime::{
     reconciliation::{ParentState, ProcessState, RecoveryAuthority, RecoveryGrant},
     sandbox_specification::{
         ApprovedEnvironment, ENVIRONMENT_ID, ENVIRONMENT_PROFILE_ID, ENVIRONMENT_VERSION,
-        EnvironmentIdentity, LaunchRequest, REQUIRED_CAPABILITIES, STANDARD_SCRIPT_LIMITS,
+        EnvironmentIdentity, LaunchRequest, REQUIRED_CAPABILITIES, STANDARD_SCRIPT_LIMITS, MARKET_SCRIPT_LIMITS, MARKET_DATASET_POLICY,
         SourceSelection,
     },
     source_archive::{ArchiveMetadata, validate_source_archive},
@@ -305,6 +305,9 @@ impl NativeRuntime {
         let validated = validate_source_archive(&archive, &metadata).map_err(err)?;
         let hierarchy = validate_workspace_hierarchy(&validated).map_err(err)?;
         let workspace = validate_workspace_paths(&hierarchy).map_err(err)?;
+        let inputs=job.market_datasets.as_deref().unwrap_or(&[]);
+        let bindings=crate::runtime::market_datasets::bindings(inputs);
+        let datasets=bindings.iter().map(serde_json::to_value).collect::<Result<Vec<_>,_>>().map_err(err)?;
         let mut spec = crate::runtime::sandbox_specification::SandboxSpecification::new(
             LaunchRequest {
                 attempt: job.key.identity()?,
@@ -317,9 +320,9 @@ impl NativeRuntime {
                 environment: environment.identity(),
                 resource_profile_id: &job.resource_profile_id,
                 policy_version: &job.policy_version,
-                limits: STANDARD_SCRIPT_LIMITS,
+                limits: if job.policy_version==MARKET_DATASET_POLICY{MARKET_SCRIPT_LIMITS}else{STANDARD_SCRIPT_LIMITS},
                 parameters: &serde_json::json!({}),
-                datasets: &[],
+                datasets: &datasets,
                 required_capabilities: &REQUIRED_CAPABILITIES,
             },
             environment,
@@ -395,10 +398,11 @@ impl NativeRuntime {
             return Evidence::unlaunched(record, "InfrastructureFailure", false);
         };
         if attempt
-            .prepare(
+            .prepare_market(
                 &transport,
                 job.metadata.as_bytes(),
                 &archive,
+                job.market_datasets.as_deref().unwrap_or(&[]),
                 cancel,
                 hard_deadline.min(Instant::now() + Duration::from_secs(60)),
             )
