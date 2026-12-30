@@ -1,3 +1,4 @@
+using QuantDesk.Api.Markets;
 using QuantDesk.Api.ExchangeIntegration;
 using System.Security.Claims;
 using System.Text.Json;
@@ -56,6 +57,7 @@ builder.Services.AddDbContext<QuantDeskDbContext>(options =>
     options.UseNpgsql(connectionString);
 });
 
+builder.Services.AddMarketIntelligence(connectionString);
 builder.Services.AddDevelopmentExchange(builder.Configuration, builder.Environment, connectionString);
 builder.Services.AddScoped<UtilisateurProvisioningService>();
 builder.Services.AddScoped<UserIdentityLifecycleService>();
@@ -401,6 +403,9 @@ builder.Services.AddAuthorization(options =>
 // -------------------------------------------------------
 
 QuantDesk.Api.ExchangeIntegration.OperationalExchangeApi.Add(builder);
+QuantDesk.Api.Arena.ArenaLobbyApi.Add(builder.Services);
+builder.Services.AddHostedService<QuantDesk.Api.Simulation.SimulationClockWorker>();
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -452,6 +457,10 @@ app.MapGet("/auth/register", () =>
         },
         new[] { OpenIdConnectDefaults.AuthenticationScheme }));
 
+// Account settings and credentials remain with the configured identity provider.
+app.MapGet("/auth/account", () => Results.Redirect(authority.TrimEnd('/') + "/account/"))
+    .RequireAuthorization();
+
 // This anonymous endpoint exposes only a short-lived UI notice, never account identity.
 app.MapGet("/api/auth/session-notice", (HttpContext context) =>
 {
@@ -479,6 +488,8 @@ app.MapGet("/api/me", async (ClaimsPrincipal user, QuantDeskDbContext db, Cancel
         quantDeskUserId = id,
         username = localUser.Username,
         displayName = localUser.DisplayName,
+        firstName = user.FindFirst("given_name")?.Value,
+        lastName = user.FindFirst("family_name")?.Value,
         email = localUser.Email,
         status = localUser.Status.ToString().ToUpperInvariant(),
         pseudoPublic = playerProfile?.PseudoPublic,
@@ -792,11 +803,17 @@ app.MapGet("/api/accounts/{id:guid}/journal",
 // Start application
 // -------------------------------------------------------
 
+app.MapMarketIntelligence();
+QuantDesk.Api.Simulation.SimulationApi.Map(app);
+QuantDesk.Api.Academy.AcademyApi.Map(app, connectionString);
 app.MapPortfolioInsights();
+app.MapPortfolioIntelligence();
 app.MapPlayerProfileEndpoints();
+app.MapUserAvatarEndpoints();
 app.MapIdentityAdministration();
 
 QuantDesk.Api.ExchangeIntegration.OperationalExchangeApi.Map(app);
+await QuantDesk.Api.Arena.ArenaLobbyApi.MapAsync(app);
 app.Run();
 
 public partial class Program { }

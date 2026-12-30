@@ -19,6 +19,8 @@ public sealed class ArenaMatch
     public DateTimeOffset? StartedAtUtc { get; private set; }
     public DateTimeOffset? TradingEndsAtUtc { get; private set; }
     public DateTimeOffset? FinalizingAtUtc { get; private set; }
+    public DateTimeOffset? EffectiveTradingEndsAtUtc => FinalizingAtUtc is DateTimeOffset f && TradingEndsAtUtc is DateTimeOffset e && f < e ? f : TradingEndsAtUtc;
+    public DateTimeOffset? CompletedAtUtc { get; private set; }
     public DateTimeOffset? CancelledAtUtc { get; private set; }
 
     public ArenaMatch(Guid id, Guid sessionId, ArenaMode mode, ArenaRules rules, DateTimeOffset now)
@@ -125,8 +127,26 @@ public sealed class ArenaMatch
         LastChangedAtUtc = now;
     }
 
-    // No Complete transition until actual drain/reconciliation and immutable result
-    // persistence are implemented. No running cancellation or disconnect policy yet.
+    // Only after durable forfeiture and authenticated native freeze. Original scope is immutable.
+    internal void BeginForfeitFinalization(DateTimeOffset cutoff)
+    {
+        Require(ArenaMatchState.Running, cutoff);
+        if (Mode != ArenaMode.PvP || cutoff <= StartedAtUtc!.Value || cutoff >= TradingEndsAtUtc!.Value)
+            throw new InvalidOperationException("Invalid early finalization cutoff.");
+        FinalizingAtUtc = LastChangedAtUtc = cutoff;
+        State = ArenaMatchState.Finalizing;
+    }
+
+    // Only the trusted persistence/settlement boundary may complete a reconciled match.
+    internal void Complete(DateTimeOffset now)
+    {
+        Require(ArenaMatchState.Finalizing, now);
+        CompletedAtUtc = now;
+        State = ArenaMatchState.Completed;
+        LastChangedAtUtc = now;
+    }
+
+    // No running cancellation or disconnect policy yet.
     public void CancelBeforeStart(DateTimeOffset now)
     {
         CheckTime(now);

@@ -50,6 +50,22 @@ public sealed class PositionAction
         return position;
     }
 
+    // Explicit virtual opening inventory, not an exchange execution. The Arena
+    // genesis receipt records the quantity and basis in the same transaction.
+    internal static PositionAction OpenArenaInventory(Guid accountId, string instrumentId,
+        long quantity, decimal openingPrice)
+    {
+        if (accountId == Guid.Empty || string.IsNullOrWhiteSpace(instrumentId) ||
+            instrumentId.Length > 128 || instrumentId != instrumentId.Trim())
+            throw new ArgumentException("Canonical account and instrument required.");
+        ValidateFill(quantity, openingPrice);
+        return new PositionAction
+        {
+            CompteTradingId = accountId, InstrumentId = instrumentId,
+            Quantity = quantity, CostBasis = checked(quantity * openingPrice)
+        };
+    }
+
     /// <summary>Apply an already authorized and executed BUY fill.</summary>
     public void Buy(long quantity, decimal executionPrice)
     {

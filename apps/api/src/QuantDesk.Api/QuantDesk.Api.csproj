@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
     <ProjectReference Include="..\QuantDesk.Exchange.Client\QuantDesk.Exchange.Client.csproj" />
@@ -19,5 +19,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../QuantDesk.Exchange.Operational.Hosting/QuantDesk.Exchange.Operational.Hosting.csproj" />
+    <ProjectReference Include="../QuantDesk.Exchange.Outcomes.Settlement/QuantDesk.Exchange.Outcomes.Settlement.csproj" />
   </ItemGroup>
 </Project>

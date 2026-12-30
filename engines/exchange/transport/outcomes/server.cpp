@@ -1,4 +1,7 @@
 #include "exchange_outcomes.grpc.pb.h"
+#ifdef QD_ARENA_TRANSPORT
+#include "arena_exchange.grpc.pb.h"
+#endif
 #include "outcomes_adapter.hpp"
 #include "../test_support.hpp"
 #include <grpcpp/grpcpp.h>
@@ -92,10 +95,21 @@ TlsConfig tls_config(const std::filesystem::path& dir){
         throw std::runtime_error("Invalid pinned backend certificate");
     return {std::move(credentials),std::move(peer)};
 }
-class Service final:public v::ExchangeService::Service{
+#ifdef QD_ARENA_TRANSPORT
+using WireService=quantdesk::v3::arena::ArenaExchangeService;
+#else
+using WireService=v::ExchangeService;
+#endif
+class Service final:public WireService::Service{
     a::Adapter& adapter_;
     const std::string allowed_peer_;
+#ifdef QD_ARENA_TRANSPORT
+    const d::ArenaJournalScope scope_;
+#endif
     template<class F> Status authorized(grpc::ServerContext* ctx,F f){
+#ifdef QD_ARENA_TRANSPORT
+        if(allowed_peer_.empty())return Status(StatusCode::UNAUTHENTICATED,"Arena requires pinned backend certificate");
+#endif
         if(!allowed_peer_.empty()){
             auto auth=ctx->auth_context();
             if(!auth||!auth->IsPeerAuthenticated())return Status(StatusCode::UNAUTHENTICATED,"Client certificate required");
@@ -106,8 +120,18 @@ class Service final:public v::ExchangeService::Service{
         return handle(f);
     }
 public:
+#ifdef QD_ARENA_TRANSPORT
+    explicit Service(a::Adapter& a,std::string peer,d::ArenaJournalScope scope):adapter_(a),allowed_peer_(std::move(peer)),scope_(std::move(scope)){}
+    void arena_status(const a::Status& s,quantdesk::v3::arena::ArenaStatus* out){out->set_journal_epoch(s.epoch);out->set_healthy(true);out->set_arena_journal_format(scope_.liquidity_account_id.empty()?1:2);out->set_liquidity_account_id(scope_.liquidity_account_id);out->set_liquidity_instrument_id(scope_.liquidity_instrument_id);out->set_high_watermark(s.high);out->set_session_id(scope_.session_id);out->set_first_account_id(scope_.first_account_id);out->set_second_account_id(scope_.second_account_id);out->set_starts_at_utc_unix_micros(scope_.starts_at_utc_unix_micros);out->set_ends_at_utc_unix_micros(scope_.ends_at_utc_unix_micros);out->set_sealed_at_utc_unix_micros(s.sealed_at);out->set_open_orders(s.open_orders);out->set_supports_submission_expiry(true);out->set_frozen_at_utc_unix_micros(s.frozen_at);out->set_supports_early_freeze(true);}
+    Status GetStatus(grpc::ServerContext* ctx,const w::StatusRequest*,quantdesk::v3::arena::ArenaStatus* out)override{return authorized(ctx,[&]{arena_status(adapter_.status(),out);});}
+    Status ExpireSubmission(grpc::ServerContext* ctx,const w::SubmitOrderRequest* r,v::CommandReceipt* out)override{return authorized(ctx,[&]{need(r->has_identity()&&r->has_order()&&r->order().has_book());auto i=identity(r->identity());const auto& p=r->order();auto b=key(p.book());receipt(adapter_,out,i,adapter_.expire_submission(i,{p.order_id(),p.account_id(),b.session_id,b.instrument_id,side(p.side()),p.limit_price_units(),p.quantity()}));});}
+    Status GetBookDepth(grpc::ServerContext* ctx,const quantdesk::v3::arena::ArenaDepthRequest* r,quantdesk::v3::arena::ArenaDepth* out)override{return authorized(ctx,[&]{need(r->has_book());auto d=adapter_.depth(r->expected_journal_epoch(),key(r->book()));out->set_journal_epoch(r->expected_journal_epoch());out->set_high_watermark(d.high);for(const auto& level:d.bids){auto* l=out->add_bids();l->set_price_units(level.price);l->set_quantity(level.quantity);}for(const auto& level:d.asks){auto* l=out->add_asks();l->set_price_units(level.price);l->set_quantity(level.quantity);}});}
+    Status Freeze(grpc::ServerContext* ctx,const quantdesk::v3::arena::ArenaSealRequest* r,quantdesk::v3::arena::ArenaStatus* out)override{return authorized(ctx,[&]{arena_status(adapter_.freeze_arena(r->expected_journal_epoch()),out);});}
+    Status Seal(grpc::ServerContext* ctx,const quantdesk::v3::arena::ArenaSealRequest* r,quantdesk::v3::arena::ArenaStatus* out)override{return authorized(ctx,[&]{arena_status(adapter_.seal_arena(r->expected_journal_epoch()),out);});}
+#else
     explicit Service(a::Adapter& a,std::string peer):adapter_(a),allowed_peer_(std::move(peer)){}
     Status GetStatus(grpc::ServerContext* ctx,const w::StatusRequest*,v::StatusReply* out)override{return authorized(ctx,[&]{auto s=adapter_.status();out->set_journal_epoch(s.epoch);out->set_healthy(true);out->set_journal_format(4);out->set_high_watermark(s.high);});}
+#endif
     Status RegisterBook(grpc::ServerContext* ctx,const w::RegisterBookRequest* r,v::CommandReceipt* out)override{return authorized(ctx,[&]{need(r->has_identity()&&r->has_book());auto i=identity(r->identity());receipt(adapter_,out,i,adapter_.register_book(i,key(r->book())));});}
     Status SubmitOrder(grpc::ServerContext* ctx,const w::SubmitOrderRequest* r,v::CommandReceipt* out)override{return authorized(ctx,[&]{need(r->has_identity()&&r->has_order()&&r->order().has_book());auto i=identity(r->identity());const auto& p=r->order();auto b=key(p.book());receipt(adapter_,out,i,adapter_.submit(i,{p.order_id(),p.account_id(),b.session_id,b.instrument_id,side(p.side()),p.limit_price_units(),p.quantity()}));});}
     Status CancelOrder(grpc::ServerContext* ctx,const w::CancelOrderRequest* r,v::CommandReceipt* out)override{return authorized(ctx,[&]{need(r->has_identity()&&r->has_book());auto i=identity(r->identity());receipt(adapter_,out,i,adapter_.cancel(i,key(r->book()),r->order_id(),r->account_id()));});}
@@ -116,7 +140,11 @@ public:
 };
 struct Running {
     Service service;int port=0;std::unique_ptr<grpc::Server> server;
+#ifdef QD_ARENA_TRANSPORT
+    explicit Running(a::Adapter& a,const TlsConfig& tls,const d::ArenaJournalScope& scope):service(a,tls.allowed_peer,scope){
+#else
     explicit Running(a::Adapter& a,const TlsConfig& tls):service(a,tls.allowed_peer){
+#endif
         grpc::ServerBuilder b;b.SetMaxReceiveMessageSize(64*1024);b.SetMaxSendMessageSize(message_limit);
         b.AddListeningPort("127.0.0.1:0",tls.credentials,&port);b.RegisterService(&service);
         server=b.BuildAndStart();qt::require(server&&port>0,"Server start failed");
@@ -125,6 +153,24 @@ struct Running {
 };
 }
 int main(int argc,char** argv){try{
+#ifdef QD_ARENA_TRANSPORT
+    const std::string mode=argc>1?argv[1]:"";
+    const bool liquidity=mode=="--create-secure-arena-liquidity"||mode=="--open-secure-arena-liquidity";
+    const int required=liquidity?12:10;
+    if((!liquidity&&mode!="--create-secure-arena"&&mode!="--open-secure-arena")||(argc!=required&&argc!=required+1)){
+        std::cerr<<"Usage: qd_exchange_arena --create-secure-arena|--open-secure-arena <journal> <epoch> <TLS-directory> <session> <account1> <account2> <start-micros> <end-micros> [--max-commands=N]\nFor isolated liquidity tests use --create-secure-arena-liquidity|--open-secure-arena-liquidity with <maker-account> <instrument> after end-micros.\n";return 2;
+    }
+    auto micros=[](std::string_view text){std::int64_t n=0;auto [p,ec]=std::from_chars(text.data(),text.data()+text.size(),n);if(ec!=std::errc{}||p!=text.data()+text.size()||n<=0)throw std::invalid_argument("Invalid Arena UTC micros");return n;};
+    d::ArenaJournalScope scope{argv[5],argv[6],argv[7],micros(argv[8]),micros(argv[9])};
+    const auto tls=tls_config(argv[4]);
+    if(liquidity){scope.liquidity_account_id=argv[10];scope.liquidity_instrument_id=argv[11];
+        if(scope.liquidity_account_id.empty()||scope.liquidity_instrument_id.empty())throw std::invalid_argument("Liquidity scope required");}
+    const auto capacity=argc==required+1?a::parse_capacity(argv[required]):a::default_capacity;
+    a::Adapter adapter(argv[2],(mode=="--create-secure-arena"||mode=="--create-secure-arena-liquidity")?d::JournalMode::CreateNew:d::JournalMode::OpenExisting,argv[3],scope,capacity);
+    Running server(adapter,tls,scope);
+    std::cout<<"MTLS ARENA ONLY: authenticated exchange at 127.0.0.1:"<<server.port<<"; journal Arena"<<(liquidity?2:1)<<std::endl;
+    server.server->Wait();return 0;
+#else
     const std::string mode=argc>1?argv[1]:"";
     const bool secure=mode=="--create-secure-journal"||mode=="--open-secure-journal";
     const bool plain=mode=="--create-dev-journal"||mode=="--open-dev-journal";
@@ -140,4 +186,5 @@ int main(int argc,char** argv){try{
     Running server(adapter,tls);
     std::cout<<(secure?"MTLS V2 ONLY: authenticated exchange at 127.0.0.1:":"DEV V2 ONLY: unencrypted exchange at 127.0.0.1:")<<server.port<<"; journal V4"<<std::endl;
     server.server->Wait();return 0;
+#endif
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

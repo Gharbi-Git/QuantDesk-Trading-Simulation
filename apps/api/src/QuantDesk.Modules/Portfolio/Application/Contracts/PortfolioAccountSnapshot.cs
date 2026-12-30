@@ -1,3 +1,5 @@
+using QuantDesk.Modules.Options.Application;
+
 namespace QuantDesk.Modules.Portfolio.Application.Contracts;
 
 /// <summary>Provisional in-process account read model, not a frozen shared wire contract.
@@ -9,7 +11,11 @@ public sealed record PortfolioAccountSnapshot(
     decimal TotalCostBasis, decimal RealizedPnl, decimal? MarketValue,
     decimal? Nav, decimal? UnrealizedPnl, string MarkPolicy,
     IReadOnlyList<string> MissingMarkInstruments,
-    IReadOnlyList<PortfolioPositionSnapshot> Positions);
+    IReadOnlyList<PortfolioPositionSnapshot> Positions)
+{
+    public IReadOnlyList<OptionPositionSnapshot> OptionPositions { get; init; } = Array.Empty<OptionPositionSnapshot>();
+    public decimal? OptionMarketValue { get; init; } = 0m;
+}
 
 public sealed record PortfolioPositionSnapshot(
     string InstrumentId, long Quantity, long ReservedShares, long AvailableShares,

@@ -11,6 +11,8 @@ using Quantity = std::int64_t;
 inline constexpr Price price_scale = 10'000;
 
 enum class Side { Buy, Sell };
+// GTC is the historical resting limit policy. IOC/FOK never rest.
+enum class TimeInForce { GoodTillCancelled = 0, ImmediateOrCancel = 1, FillOrKill = 2 };
 enum class OrderState { Accepted, PartiallyFilled, Filled, Cancelled };
 
 struct LimitOrderRequest {
@@ -21,6 +23,7 @@ struct LimitOrderRequest {
     Side side;
     Price limit_price;
     Quantity quantity;
+    TimeInForce time_in_force = TimeInForce::GoodTillCancelled;
 };
 
 // In-memory order lifecycle only. Financial reservations belong to M07.

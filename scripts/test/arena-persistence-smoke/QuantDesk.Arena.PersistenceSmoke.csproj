@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../apps/api/src/QuantDesk.Modules/QuantDesk.Modules.csproj" />
+    <ProjectReference Include="../../../apps/api/src/QuantDesk.Exchange.Outcomes.Settlement/QuantDesk.Exchange.Outcomes.Settlement.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
   </ItemGroup>
 </Project>

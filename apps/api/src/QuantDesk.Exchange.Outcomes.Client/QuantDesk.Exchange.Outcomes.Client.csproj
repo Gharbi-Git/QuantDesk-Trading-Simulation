@@ -6,5 +6,6 @@
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <PackageReference Include="Google.Protobuf" />
     <Protobuf Include="../../../../contracts/proto/quantdesk/v2/exchange_outcomes.proto" ProtoRoot="../../../../contracts/proto/quantdesk/v2" AdditionalImportDirs="../../../../contracts/proto/quantdesk/v1" GrpcServices="Client" />
+    <Protobuf Include="../../../../contracts/proto/quantdesk/v3/arena_exchange.proto" ProtoRoot="../../../../contracts/proto/quantdesk/v3" AdditionalImportDirs="../../../../contracts/proto/quantdesk/v1;../../../../contracts/proto/quantdesk/v2" GrpcServices="Client" />
   </ItemGroup>
 </Project>

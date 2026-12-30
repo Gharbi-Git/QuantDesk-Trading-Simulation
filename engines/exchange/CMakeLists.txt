@@ -73,3 +73,38 @@ if(BUILD_TESTING)
         add_test(NAME exchange_outcome_${case} COMMAND quantdesk_exchange_outcome_tests ${case})
     endforeach()
 endif()
+
+# M13.7b.1: opt-in deadline and identity fenced Arena journal (no transport).
+if(BUILD_TESTING)
+    add_executable(quantdesk_exchange_arena_journal_tests tests/recovery/arena_journal_tests.cpp)
+    target_link_libraries(quantdesk_exchange_arena_journal_tests PRIVATE quantdesk_exchange_domain)
+    foreach(case IN ITEMS boundary isolation recovery failed_write seal seal_failed_write liquidity_scope liquidity_invalid_scope expiry_recovery early_freeze)
+        add_test(NAME exchange_arena_journal_${case} COMMAND quantdesk_exchange_arena_journal_tests ${case})
+    endforeach()
+endif()
+
+# M13.7b.2: transport adapter test without gRPC dependencies.
+if(BUILD_TESTING)
+    add_executable(quantdesk_exchange_arena_adapter_tests transport/outcomes/arena_adapter_tests.cpp)
+    target_link_libraries(quantdesk_exchange_arena_adapter_tests PRIVATE quantdesk_exchange_domain)
+    add_test(NAME exchange_arena_bounded_adapter COMMAND quantdesk_exchange_arena_adapter_tests)
+endif()
+
+# M13.7c.1: deterministic reference path and risk-bounded quote planning (no live wiring).
+target_sources(quantdesk_exchange_domain PRIVATE src/commands/arena_liquidity.cpp)
+if(BUILD_TESTING)
+    add_executable(quantdesk_exchange_arena_liquidity_tests tests/unit/arena_liquidity_tests.cpp)
+    target_link_libraries(quantdesk_exchange_arena_liquidity_tests PRIVATE quantdesk_exchange_domain)
+    foreach(case IN ITEMS reference_replay quote_ladder inventory_skew resource_limits price_boundaries invalid_inputs randomized_budget two_players)
+        add_test(NAME exchange_arena_liquidity_${case} COMMAND quantdesk_exchange_arena_liquidity_tests ${case})
+    endforeach()
+endif()
+
+# Native immediate policies, opt-in journal and recovery (no production transport).
+if(BUILD_TESTING)
+    add_executable(quantdesk_exchange_immediate_tests tests/recovery/immediate_order_tests.cpp)
+    target_link_libraries(quantdesk_exchange_immediate_tests PRIVATE quantdesk_exchange_domain)
+    foreach(case IN ITEMS ioc_partial ioc_sell ioc_empty ioc_full fok_short fok_full self_trade invalid_policy recovery fencing legacy_guard failed_append)
+        add_test(NAME exchange_immediate_${case} COMMAND quantdesk_exchange_immediate_tests ${case})
+    endforeach()
+endif()

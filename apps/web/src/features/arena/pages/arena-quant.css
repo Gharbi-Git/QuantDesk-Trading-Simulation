@@ -1,0 +1,19 @@
+/* Scoped, responsive research workspace. Never changes order-ticket behavior. */
+.arena-quant{display:grid;gap:14px;padding:16px 0;margin:14px 0;border-block:1px solid var(--arena-line);min-width:0;}
+.arena-quant-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.arena-quant-header>div{display:grid;gap:4px}.arena-quant-header h4{font-size:18px}
+.arena-quant-controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.arena-quant-controls label{display:grid;gap:4px;font-size:12px;color:var(--arena-muted);min-width:0}
+.arena-quant-controls select,.arena-quant-controls input{font:inherit;color:inherit;background:var(--qd-surface,#211e23);border:1px solid var(--arena-line);border-radius:5px;padding:7px 9px;max-width:100%;color-scheme:dark;}
+.arena-quant-controls input{width:180px}.arena-quant-controls input:focus-visible,.arena-quant-controls select:focus-visible{outline:2px solid var(--arena-gold);outline-offset:2px}
+.arena-quant-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:0;border:1px solid var(--arena-line);border-radius:6px;overflow:hidden}
+.arena-quant-metric{min-width:0;display:grid;align-content:start;gap:5px;padding:12px 14px;border-bottom:1px solid var(--arena-line);border-right:1px solid var(--arena-line);overflow-wrap:anywhere}
+.arena-quant-metric strong{font-size:19px;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--qd-text,inherit);font-weight:600}
+.arena-quant-plots{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr))}
+.arena-quant-plot{border:1px solid var(--arena-line);padding:12px;border-radius:6px;min-width:0;display:grid;gap:5px;align-content:start}
+.arena-quant-plot svg{display:block;width:100%;height:auto;overflow:visible;color:var(--arena-muted)}
+.arena-quant-simulator{display:grid;gap:12px;border-top:1px solid var(--arena-line);padding-top:14px}
+.arena-quant-table{overflow-x:auto}.arena-quant-table table{width:100%;font-size:12px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.arena-quant-table th,.arena-quant-table td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--arena-line)}
+.arena-quant-table th:first-child,.arena-quant-table td:first-child{text-align:left}
+.arena-quant-warning{color:var(--arena-gold)!important;border-left:2px solid var(--arena-gold);padding-left:10px}

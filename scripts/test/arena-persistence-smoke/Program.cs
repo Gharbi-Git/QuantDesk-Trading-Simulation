@@ -23,11 +23,19 @@ try
         Require(await exists.ExecuteScalarAsync() is false, "Refusing existing qd_arena schema. No cleanup performed.");
     await using (var tx = await maintenance.BeginTransactionAsync())
     {
-        await using var migration = new NpgsqlCommand(await File.ReadAllTextAsync(args[0]), maintenance, tx);
-        await migration.ExecuteNonQueryAsync();
+        await ArenaSharedSchema.ApplyAsync(maintenance, tx);
         await tx.CommitAsync();
         createdSchema = true;
     }
+    await using (var tx = await maintenance.BeginTransactionAsync())
+    {
+        await ArenaSharedSchema.ApplyAsync(maintenance, tx); // retry must be non-destructive
+        await using (var removeMarker = new NpgsqlCommand("COMMENT ON SCHEMA qd_arena IS NULL", maintenance, tx))
+            await removeMarker.ExecuteNonQueryAsync();
+        await Expect<InvalidOperationException>(() => ArenaSharedSchema.ApplyAsync(maintenance, tx));
+        await tx.RollbackAsync(); // original marker restored
+    }
+    Console.WriteLine("PASS: versioned schema provisioning, idempotent retry and unmarked schema refusal");
     var repo = new ArenaMatchRepository(connectionString);
     var t = new DateTimeOffset(2026,11,29,12,0,0,TimeSpan.Zero).AddTicks(7);
     var rules = new ArenaRules("review-v1", 10000.25m, TimeSpan.FromSeconds(5).Add(TimeSpan.FromTicks(3)), TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(10));
@@ -95,6 +103,21 @@ try
     await ArenaCreationSmoke.RunAsync(connectionString);
     await ArenaAccountFundingSmoke.RunAsync(connectionString);
     await ArenaMatchmakingSmoke.RunAsync(connectionString);
+    await ArenaSocialSmoke.RunAsync(connectionString);
+    await ArenaPvpActivationSmoke.RunAsync(connectionString);
+    await ArenaPvpOrderAdmissionSmoke.RunAsync(connectionString);
+    await ArenaDispatchSmoke.RunAsync(connectionString);
+    await ArenaSettlementSmoke.RunAsync(connectionString);
+    await ArenaSettlementSmoke.RunAsync(connectionString, cancellation: true);
+    await ArenaSettlementSmoke.RunAsync(connectionString, closure: true);
+    await ArenaLiquidityAccountSmoke.RunAsync(connectionString);
+    await ArenaSettlementSmoke.RunAsync(connectionString, liquidity: true);
+    await ArenaSettlementSmoke.RunAsync(connectionString, refresh: true);
+    await ArenaSettlementSmoke.RunAsync(connectionString, blockedRefresh: true);
+    await ArenaSettlementSmoke.RunAsync(connectionString, marketRunner: true);
+    await ArenaSettlementSmoke.RunAsync(connectionString, marketRunner: true, scoreTrade: true);
+    await ArenaSettlementSmoke.RunAsync(connectionString, marketRunner: true, scoreTrade: true, forfeitReason: "Surrender");
+    await ArenaSettlementSmoke.RunAsync(connectionString, marketRunner: true, scoreTrade: true, forfeitReason: "Abandonment");
 }
 finally
 {

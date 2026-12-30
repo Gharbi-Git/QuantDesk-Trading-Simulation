@@ -1,6 +1,7 @@
 #pragma once
 #include "quantdesk/exchange/exchange.hpp"
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -18,6 +19,19 @@ struct CommandReceipt {
 enum class JournalMode { CreateNew, OpenExisting };
 // V2/V3 retain historical semantics. V4 adds definitive domain outcomes.
 enum class JournalFormat { EpochV2, TimestampedV3, OutcomesV4 };
+// Separate Arena journal header; V4 framing and outcomes, but not a V4 journal.
+// Immutable scope must be supplied identically on restart by a trusted caller.
+struct ArenaJournalScope {
+    std::string session_id, first_account_id, second_account_id;
+    std::int64_t starts_at_utc_unix_micros, ends_at_utc_unix_micros;
+    // Both empty for Arena1. Both required for Arena2 (single funded instrument).
+    std::string liquidity_account_id{}, liquidity_instrument_id{};
+    // Explicit opt-in to a separate Arena3 journal. Native tests/review only
+    // until transport and financial consumers support immediate orders.
+    bool immediate_orders_enabled = false;
+};
+using ArenaClock = std::function<std::int64_t()>; // trusted test seam; empty uses system UTC
+
 enum class DeliveryKind { RegisterBook, Submit, Cancel };
 struct DeliveredFill {
     std::string execution_id;
@@ -56,11 +70,18 @@ public:
     DurableExchange(const std::filesystem::path& path, JournalMode mode,
                     const std::string& journal_epoch, JournalFormat format,
                     std::size_t byte_limit = 64 * 1024 * 1024);
+    // Arena-only review constructor, not wired to the existing exchange transport.
+    // New submits outside [start,end) are durable, effect-free domain rejections.
+    // Existing exact command retries return the original receipt, even after expiry.
+    DurableExchange(const std::filesystem::path& path, JournalMode mode,
+                    const std::string& journal_epoch, ArenaJournalScope scope,
+                    std::size_t byte_limit = 64 * 1024 * 1024, ArenaClock clock = {});
     ~DurableExchange();
     DurableExchange(const DurableExchange&) = delete;
     DurableExchange& operator=(const DurableExchange&) = delete;
     [[nodiscard]] CommandReceipt register_book(const std::string& command_id, const BookKey& key);
     [[nodiscard]] CommandReceipt submit(const std::string& command_id, const LimitOrderRequest& request);
+    [[nodiscard]] CommandReceipt expire_submission(const std::string& command_id, const LimitOrderRequest& request);
     [[nodiscard]] CommandReceipt cancel(const std::string& command_id, const BookKey& key,
                                          const std::string& order_id, const std::string& account_id);
     [[nodiscard]] std::optional<CommandReceipt> receipt(const std::string& command_id) const;
@@ -70,6 +91,13 @@ public:
     [[nodiscard]] DeliveryBatch delivery_after(const std::string& expected_epoch,
                                                std::int64_t after_sequence,
                                                std::size_t max_commands = 64) const;
+    // Arena-only terminal seal. Requires expired window and no resting orders.
+    // Persisted under the same journal lock; exact retries remain readable.
+    // Authenticated transport only: irreversible submission fence; cancellation and replay remain available.
+    [[nodiscard]] std::int64_t freeze_arena();
+    [[nodiscard]] std::optional<std::int64_t> arena_frozen_at() const;
+    [[nodiscard]] std::int64_t seal_arena();
+    [[nodiscard]] std::optional<std::int64_t> arena_sealed_at() const;
     [[nodiscard]] const Exchange& view() const; // borrowed, never use across commands or failure
     [[nodiscard]] bool healthy() const noexcept;
 private:

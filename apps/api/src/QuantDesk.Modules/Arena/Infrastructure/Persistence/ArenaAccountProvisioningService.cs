@@ -51,16 +51,7 @@ public sealed class ArenaAccountProvisioningService(ArenaMatchRepository reposit
         {
             // Retry after a lost reply: verify the exact pristine M07 account. Never
             // fund it again or adopt personal, foreign or already-used accounts.
-            var account = await db.ComptesTrading.AsNoTracking().SingleOrDefaultAsync(a => a.Id == existing, ct);
-            var journal = await db.CashJournal.AsNoTracking().Where(j => j.CompteTradingId == existing).ToListAsync(ct);
-            if (account is null || account.OwnerUserId != competitorId || account.AccountType != "Arena" ||
-                account.Currency != match.Rules.Currency || account.CashBalance != match.Rules.StartingCash || account.Version != 0 ||
-                journal.Count != 1 || journal[0].Amount != match.Rules.StartingCash || journal[0].EventKey != $"initial-funding:{existing:D}" ||
-                !await db.Portefeuilles.AnyAsync(p => p.CompteTradingId == existing, ct) ||
-                await db.PositionsAction.AnyAsync(p => p.CompteTradingId == existing, ct) ||
-                await db.EquityOrderReservations.AnyAsync(r => r.AccountId == existing, ct) ||
-                await db.EquitySettlements.AnyAsync(e => e.BuyerAccountId == existing || e.SellerAccountId == existing, ct))
-                throw new InvalidOperationException("Attached account is not verified pristine Arena funding.");
+            await VerifyPristineAsync(db, match, competitorId, existing, ct);
             await tx.CommitAsync(ct);
             return new(matchId, match.SessionId, competitorId, existing, match.Rules.StartingCash, snapshot.Version);
         }
@@ -75,5 +66,20 @@ public sealed class ArenaAccountProvisioningService(ArenaMatchRepository reposit
         // version rolls back all writes. Uncertain commit is resolved by exact retry.
         await tx.CommitAsync(ct);
         return new(matchId, match.SessionId, competitorId, created.Id, match.Rules.StartingCash, saved.Version);
+    }
+    // Shared verification for M13.6. Independent order/settlement writers must be stopped.
+    internal static async Task VerifyPristineAsync(QuantDeskDbContext db, ArenaMatch match,
+        Guid competitorId, Guid existing, CancellationToken ct)
+    {
+        var account = await db.ComptesTrading.AsNoTracking().SingleOrDefaultAsync(a => a.Id == existing, ct);
+        var journal = await db.CashJournal.AsNoTracking().Where(j => j.CompteTradingId == existing).ToListAsync(ct);
+        if (account is null || account.OwnerUserId != competitorId || account.AccountType != "Arena" ||
+            account.Currency != match.Rules.Currency || account.CashBalance != match.Rules.StartingCash || account.Version != 0 ||
+            journal.Count != 1 || journal[0].Amount != match.Rules.StartingCash || journal[0].EventKey != $"initial-funding:{existing:D}" ||
+            !await db.Portefeuilles.AnyAsync(p => p.CompteTradingId == existing, ct) ||
+            await db.PositionsAction.AnyAsync(p => p.CompteTradingId == existing, ct) ||
+            await db.EquityOrderReservations.AnyAsync(r => r.AccountId == existing, ct) ||
+            await db.EquitySettlements.AnyAsync(e => e.BuyerAccountId == existing || e.SellerAccountId == existing, ct))
+            throw new InvalidOperationException("Attached account is not verified pristine Arena funding.");
     }
 }

@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using QuantDesk.Modules.Options.Infrastructure;
 using QuantDesk.Modules.Infrastructure.Persistence;
 using QuantDesk.Modules.Portfolio.Domain.Entities;
 using QuantDesk.Modules.Portfolio.Domain.Rules;
@@ -37,23 +38,7 @@ public sealed class PortfolioReservationService
             await tx.CommitAsync(ct);
             return Snapshot(prior, true);
         }
-        if (side == EquityReservationSide.Buy)
-        {
-            var reserved = await ReservationAvailability.ReservedCashAsync(db, accountId, ct);
-            if (!EquityReservationRules.CanReserveBuy(account.CashBalance, reserved, quantity, limitPrice))
-                throw new InvalidOperationException("Insufficient available cash for reservation.");
-        }
-        else
-        {
-            var held = await db.PositionsAction.AsNoTracking()
-                .Where(p => p.CompteTradingId == accountId && p.InstrumentId == candidate.InstrumentId)
-                .Select(p => (long?)p.Quantity).SingleOrDefaultAsync(ct) ?? 0L;
-            var reserved = await ReservationAvailability.ReservedSharesAsync(db, accountId, candidate.InstrumentId, ct);
-            if (!EquityReservationRules.CanReserveSell(held, reserved, quantity))
-                throw new InvalidOperationException("Insufficient available shares for reservation.");
-        }
-        db.EquityOrderReservations.Add(candidate);
-        account.AdvanceReservationVersion();
+        await ReserveNewLockedAsync(db, account, candidate, ct);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -92,7 +77,30 @@ public sealed class PortfolioReservationService
         return Snapshot(reservation, replay);
     }
 
-    private static async Task<CompteTrading> LockOwnedAccountAsync(QuantDeskDbContext db,
+    // Shared M07 financial checks. Caller owns the transaction and account row lock.
+    internal static async Task ReserveNewLockedAsync(QuantDeskDbContext db, CompteTrading account, EquityOrderReservation candidate, CancellationToken ct)
+    {
+        if (account.Id != candidate.AccountId) throw new InvalidOperationException("Reservation account mismatch.");
+        if (candidate.Side == EquityReservationSide.Buy)
+        {
+            var reserved = await ReservationAvailability.ReservedCashAsync(db, candidate.AccountId, ct);
+            if (!EquityReservationRules.CanReserveBuy(account.CashBalance, reserved, candidate.OriginalQuantity, candidate.LimitPrice))
+                throw new InvalidOperationException("Insufficient available cash for reservation.");
+        }
+        else
+        {
+            var held = await db.PositionsAction.AsNoTracking()
+                .Where(p => p.CompteTradingId == candidate.AccountId && p.InstrumentId == candidate.InstrumentId)
+                .Select(p => (long?)p.Quantity).SingleOrDefaultAsync(ct) ?? 0L;
+            var reserved = await ReservationAvailability.ReservedSharesAsync(db, candidate.AccountId, candidate.InstrumentId, ct);
+            if (!EquityReservationRules.CanReserveSell(held, reserved, candidate.OriginalQuantity))
+                throw new InvalidOperationException("Insufficient available shares for reservation.");
+        }
+        db.EquityOrderReservations.Add(candidate);
+        account.AdvanceReservationVersion();
+    }
+
+    internal static async Task<CompteTrading> LockOwnedAccountAsync(QuantDeskDbContext db,
         Guid ownerUserId, Guid accountId, CancellationToken ct)
     {
         if (ownerUserId == Guid.Empty || accountId == Guid.Empty)
@@ -105,12 +113,12 @@ public sealed class PortfolioReservationService
         return account;
     }
 
-    private static bool SameRequest(EquityOrderReservation a, EquityOrderReservation b) =>
+    internal static bool SameRequest(EquityOrderReservation a, EquityOrderReservation b) =>
         a.AccountId == b.AccountId && a.SessionId == b.SessionId &&
         string.Equals(a.InstrumentId, b.InstrumentId, StringComparison.Ordinal) &&
         a.Side == b.Side && a.OriginalQuantity == b.OriginalQuantity && a.LimitPrice == b.LimitPrice;
 
-    private static ReservationOutcome Snapshot(EquityOrderReservation r, bool replay) =>
+    internal static ReservationOutcome Snapshot(EquityOrderReservation r, bool replay) =>
         new(r.OrderId, r.Status, r.RemainingQuantity, r.ReservedCash, r.ReservedShares, r.Version, replay);
 }
 
@@ -126,7 +134,7 @@ internal static class ReservationAvailability
         var active = await db.EquityOrderReservations.AsNoTracking()
             .Where(r => r.AccountId == accountId && r.Status == EquityReservationStatus.Active && r.Side == EquityReservationSide.Buy)
             .ToListAsync(ct);
-        return active.Sum(r => r.ReservedCash);
+        return checked(active.Sum(r => r.ReservedCash) + await OptionPortfolioReader.ReservedCashAsync(db, accountId, ct));
     }
 
     internal static async Task<long> ReservedSharesAsync(QuantDeskDbContext db, Guid accountId,

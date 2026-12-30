@@ -1,6 +1,8 @@
 {
     "realm":  "quantdesk",
     "enabled":  true,
+    "loginTheme": "quantdesk",
+    "passwordPolicy": "length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1)",
     "displayName":  "QuantDesk Development",
     "roles":  {
                   "realm":  [

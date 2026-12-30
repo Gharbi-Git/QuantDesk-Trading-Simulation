@@ -30,7 +30,7 @@ inline void book(const d::BookKey& b) {
     for(unsigned char c:b.instrument_id) if(c<33||c>126) throw Failure(Fault::Invalid,"Instrument must be printable ASCII without spaces in this dev slice");
 }
 struct Identity { std::string epoch, command; };
-struct Status { std::string epoch; std::int64_t high; };
+struct Status { std::string epoch; std::int64_t high; std::int64_t sealed_at = 0; std::int64_t open_orders = 0; std::int64_t frozen_at = 0; };
 // Owns the sole engine instance, explicitly V4. One lock covers every read/write.
 // Bounded lifetime ceiling protects the unchanged 1 MiB wire contract.
 // Every fill exhausts at least one order, so total fills <= total submissions.
@@ -54,7 +54,19 @@ public:
     Adapter(const std::filesystem::path& file,d::JournalMode mode,std::string epoch,
             std::int64_t capacity=default_capacity)
         : epoch_(std::move(epoch)), capacity_(checked_capacity(capacity)),
-          engine_(file,mode,epoch_,d::JournalFormat::OutcomesV4, byte_budget(capacity_)) {
+          engine_(file,mode,epoch_,d::JournalFormat::OutcomesV4, byte_budget(capacity_)) { validate_history(); }
+    // Arena transport uses the same bounded command semantics but a distinct journal.
+    Adapter(const std::filesystem::path& file,d::JournalMode mode,std::string epoch,
+            d::ArenaJournalScope scope,std::int64_t capacity=default_capacity,d::ArenaClock clock={})
+        : epoch_(std::move(epoch)), capacity_(checked_capacity(capacity)),
+          engine_(file,mode,epoch_,legacy_wire_scope(std::move(scope)),576+static_cast<std::size_t>(capacity_)*2056,std::move(clock)) { validate_history(); }
+private:
+    static d::ArenaJournalScope legacy_wire_scope(d::ArenaJournalScope scope) {
+        if(scope.immediate_orders_enabled)
+            throw Failure(Fault::Invalid,"Immediate order wire and settlement support required");
+        return scope;
+    }
+    void validate_history() {
         auto s=status();
         if(s.high>capacity_) throw Failure(Fault::Capacity,"Journal exceeds configured command ceiling");
         report_capacity(s.high);
@@ -71,14 +83,47 @@ public:
         if (s.high + open_orders() > capacity_)
             throw Failure(Fault::Capacity,"Journal lacks cancellation headroom; reopen with a larger supported ceiling");
     }
-    Status status() { std::scoped_lock lock(mu_); return {epoch_,high()}; }
+public:
+    Status status() { std::scoped_lock lock(mu_); return {epoch_,high(),engine_.arena_sealed_at().value_or(0),open_orders(),engine_.arena_frozen_at().value_or(0)}; }
+    Status freeze_arena(const std::string& epoch) {
+        std::scoped_lock lock(mu_); check_epoch(epoch);
+        try {
+            (void)engine_.freeze_arena();
+            return {epoch_,high(),engine_.arena_sealed_at().value_or(0),open_orders(),engine_.arena_frozen_at().value_or(0)};
+        } catch(const std::invalid_argument&) { throw Failure(Fault::Rejected,"Started Arena required"); }
+    }
+    Status seal_arena(const std::string& epoch) {
+        std::scoped_lock lock(mu_); check_epoch(epoch);
+        try {
+            const auto timestamp = engine_.seal_arena();
+            return {epoch_,high(),timestamp,open_orders(),engine_.arena_frozen_at().value_or(0)};
+        } catch(const std::invalid_argument&) {
+            throw Failure(Fault::Rejected,"Expired Arena with no open orders required");
+        }
+    }
     d::CommandReceipt register_book(const Identity& i,const d::BookKey& b) {
         std::scoped_lock lock(mu_); check(i); book(b);
         return mutate(i,1,[&]{return engine_.register_book(i.command,b);});
     }
     d::CommandReceipt submit(const Identity& i,const d::LimitOrderRequest& r) {
         std::scoped_lock lock(mu_); check(i); book({r.session_id,r.instrument_id}); uuid(r.order_id); uuid(r.account_id);
+        if(r.time_in_force != d::TimeInForce::GoodTillCancelled)
+            throw Failure(Fault::Invalid,"Unsupported wire time in force");
         return mutate(i,2,[&]{return engine_.submit(i.command,r);});
+    }
+    d::CommandReceipt expire_submission(const Identity& i,const d::LimitOrderRequest& r) {
+        std::scoped_lock lock(mu_); check(i); book({r.session_id,r.instrument_id}); uuid(r.order_id); uuid(r.account_id);
+        if(r.time_in_force != d::TimeInForce::GoodTillCancelled)
+            throw Failure(Fault::Invalid,"Unsupported wire time in force");
+        return mutate(i,1,[&]{return engine_.expire_submission(i.command,r);});
+    }
+    struct BookDepth { std::int64_t high; std::vector<d::PriceLevel> bids, asks; };
+    BookDepth depth(const std::string& epoch,const d::BookKey& b) {
+        std::scoped_lock lock(mu_); check_epoch(epoch); book(b);
+        auto bids=engine_.view().depth(b,d::Side::Buy), asks=engine_.view().depth(b,d::Side::Sell);
+        if(bids.size()>10) bids.resize(10);
+        if(asks.size()>10) asks.resize(10);
+        return {high(),std::move(bids),std::move(asks)};
     }
     d::CommandReceipt cancel(const Identity& i,const d::BookKey& b,const std::string& order,const std::string& account) {
         std::scoped_lock lock(mu_); check(i); book(b); uuid(order); uuid(account);

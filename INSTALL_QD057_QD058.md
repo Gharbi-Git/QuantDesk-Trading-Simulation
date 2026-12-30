@@ -1,0 +1,95 @@
+# QuantDesk M07: QD-057 / QD-058 — settlement foundation
+
+This patch is built against the **M07 Positions Integration Patch** source you installed and tested (36/36). It includes three modified files, two new production files, and eight database integration tests. It does **not** add browser-facing trading endpoints or a full M06 order book. Test fixtures seed the seller's starting shares, solely for financial invariants.
+
+## Deliverable
+
+- `CompteTrading.Version` and `PositionAction.Version` explicit EF optimistic concurrency tokens.
+- DB check constraint preventing negative account cash; row version columns default to zero for existing rows.
+- `equity_trade_settlements` immutable-by-application receipts with PK `execution_id` and buyer/seller account FK.
+- Internal `EquityTradeSettlementService.SettleTrustedFillAsync` updates buyer/seller cash, stock positions, cash-journal entries and the execution receipt **in one PostgreSQL transaction**.
+- Deterministic PostgreSQL `SELECT .. FOR UPDATE` locks serialize competing fills. A second check of `execution_id` after locking ensures concurrent replay is idempotent. An ID reused with different economic details is rejected.
+- Eight tests verify cash/share conservation, no double-settlement, replay collision, insufficient funds, oversell, competing buyers, concurrent idempotency and optimistic concurrency.
+
+**Not yet complete:** share/cash *order reservations*, fees, options, market valuation, an audited M06 producer of trusted fills, HTTP order placement, and matching algorithm itself. This patch is a trusted internal settlement port, **not** public authority to mint trades. See also QD-052, QD-053, QD-057, QD-058, and M06.
+
+## 1. First finish the previous M07 integration commit
+
+On branch `feat/m07-trading-account-and-portfolio`:
+
+```powershell
+git branch --show-current
+git status --short
+```
+
+If the previous M07 positions integration is still uncommitted, stage only those reviewed source/test/migration files and commit/push **before** extracting this patch. Exclude the temporary `INSTALL_M07.md`, `PATCH_FILES.txt`, and `README_M07_QD050.md`. Previous result: 36/36 tests and `npm run build` passed.
+
+## 2. Extract
+
+```powershell
+Expand-Archive -LiteralPath "$HOME\Downloads\QuantDesk_QD057_QD058_Settlement_Foundation.zip" -DestinationPath . -Force
+```
+
+## 3. Generate / review EF Core migration
+
+```powershell
+dotnet ef migrations add EquitySettlementConcurrency `
+  --project .\apps\api\src\QuantDesk.Modules\QuantDesk.Modules.csproj `
+  --startup-project .\apps\api\src\QuantDesk.Api\QuantDesk.Api.csproj `
+  --context QuantDeskDbContext `
+  --output-dir Infrastructure/Persistence/Migrations
+```
+
+**Inspect the migration before applying it**: expected additions are the `version` columns to `comptes_trading` and `positions_action` (existing rows default zero), a cash-nonnegative check on `comptes_trading`, and a new `equity_trade_settlements` table with FKs and check constraints. If it drops or rewrites existing users/accounts/positions or financial records, STOP and review.
+
+```powershell
+dotnet ef database update `
+  --project .\apps\api\src\QuantDesk.Modules\QuantDesk.Modules.csproj `
+  --startup-project .\apps\api\src\QuantDesk.Api\QuantDesk.Api.csproj `
+  --context QuantDeskDbContext
+```
+
+## 4. Test safely against `quantdesk_test` ONLY
+
+Use the *same* secure password procedure already proven to pass 36 tests (run from this PowerShell session):
+
+```powershell
+$secure = Read-Host "Current qd_app PostgreSQL password" -AsSecureString
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+    $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+    $env:QD_TEST_CONNECTION_STRING = "Host=127.0.0.1;Port=5433;Database=quantdesk_test;Username=qd_app;Password=$password"
+    dotnet test .\apps\api\tests\QuantDesk.IntegrationTests\QuantDesk.IntegrationTests.csproj
+}
+finally {
+    Remove-Item Env:\QD_TEST_CONNECTION_STRING -ErrorAction SilentlyContinue
+    Remove-Variable password,secure -ErrorAction SilentlyContinue
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+}
+```
+
+Expected **44 tests total** if no others were added (previous 36 + eight new). The patch cannot be compiled in this chat runtime; your Windows build/tests establish whether it is ready. `dotnet test` can report errors requiring an adjustment; don't commit until they pass.
+
+```powershell
+npm --prefix .\apps\web run build
+git diff --check
+git status --short
+```
+
+## 5. Commit only if validated
+
+```powershell
+git add -- apps/api/src/QuantDesk.Modules/Infrastructure/Persistence apps/api/src/QuantDesk.Modules/Portfolio apps/api/tests/QuantDesk.IntegrationTests/EquityTradeSettlementTests.cs
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat(portfolio): add atomic stock settlement and concurrency guards"
+git push
+```
+
+## Integration contract before M06
+
+- A **trusted matching-engine execution ID** must be unique/durable, not generated by the browser.
+- The M06 adapter must resolve and authorize exact buyer/seller accounts and instrument **before** invoking settlement.
+- The matching engine must reserve buying power / sellable shares **on order acceptance**, not merely at settlement time. This patch checks final balances and holdings but does not implement reservations.
+- The system must coordinate order book state with settlement failures. Do not consider a fill final until the database transaction commits (or a durable retry/reconciliation mechanism succeeds).
+- Fee schedule, tick rules, currency precision, and event schemas must be frozen with Developer 1 before real multi-player trading.

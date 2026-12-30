@@ -1,0 +1,10 @@
+import { expect, test } from 'vitest'
+import { achievements, initialAvatar, navigationDefaults, readNavigation, summarizeMatches } from './productExperience'
+import type { MatchHistoryEntry } from './productExperience'
+const match = (id: string, outcome: MatchHistoryEntry['outcome'], returnFraction = 0): MatchHistoryEntry => ({ matchId: id, outcome, returnFraction, completedAtUtc: '2026-12-01T00:00:00Z', finalEquity: 10000 * (1 + returnFraction) })
+test('defaults to visible main navigation and hidden Arena navigation', () => { expect(readNavigation(null)).toEqual(navigationDefaults); expect(readNavigation('{')).toEqual(navigationDefaults) })
+test('restores separate navigation preferences without coercion', () => { expect(readNavigation('{"workspace":false,"arena":true}')).toEqual({ workspace:false, arena:true }); expect(readNavigation('{"workspace":"false","arena":false}')).toEqual(navigationDefaults) })
+test('profile initials prefer the first name, fall back safely to identity', () => { expect(initialAvatar('Selima','Player Example','player')).toBe('S'); expect(initialAvatar(' ','Élodie G','player')).toBe('É'); expect(initialAvatar(null,null,'demo')).toBe('D'); expect(initialAvatar()).toBe('Q') })
+test('empty history does not invent return or win rate', () => { expect(summarizeMatches([])).toEqual({ total:0, wins:0, losses:0, draws:0, winRate:null, streak:0, bestReturn:null }) })
+test('career results account for losses and draws and stop current streak', () => { const data = [match('4','Win',.01), match('3','Draw'), match('2','Win',.02), match('1','Loss',-.03)]; expect(summarizeMatches(data)).toEqual({ total:4,wins:2,losses:1,draws:1,winRate:.5,streak:1,bestReturn:.02 }) })
+test('milestones are earned from completed history, never fabricated on incomplete data', () => { expect(achievements([],false,null).map(x=>x.state)).toEqual(Array(6).fill('unknown')); expect(achievements([],true,false).map(x=>x.state)).toEqual(Array(6).fill('locked')); const data = [match('5','Loss'),match('4','Win',.01),match('3','Win'),match('2','Win'),match('1','Draw')]; expect(achievements(data,true,true).map(x=>x.state)).toEqual(Array(6).fill('earned')) })

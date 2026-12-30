@@ -54,6 +54,14 @@ public sealed class CompteTrading
         return account;
     }
 
+    // Separate from competitor accounts; trusted local Arena genesis only.
+    internal static CompteTrading OpenArenaLiquidity(Guid ownerUserId, decimal startingCash)
+    {
+        var account = OpenPersonal(ownerUserId, startingCash);
+        account.AccountType = "ArenaLiquidity";
+        return account;
+    }
+
     public static CompteTrading OpenPersonal(
         Guid ownerUserId,
         decimal startingCash)

@@ -1,0 +1,41 @@
+syntax = "proto3";
+package quantdesk.v3.arena;
+option csharp_namespace = "QuantDesk.Contracts.V3.Arena";
+import "exchange.proto";
+import "exchange_outcomes.proto";
+// Separate service identity: ordinary V2 clients cannot dispatch to this listener.
+service ArenaExchangeService {
+  rpc GetStatus(quantdesk.v1.exchange.StatusRequest) returns (ArenaStatus);
+  rpc Freeze(ArenaSealRequest) returns (ArenaStatus);
+  rpc Seal(ArenaSealRequest) returns (ArenaStatus);
+  rpc RegisterBook(quantdesk.v1.exchange.RegisterBookRequest) returns (quantdesk.v2.exchange.CommandReceipt);
+  rpc SubmitOrder(quantdesk.v1.exchange.SubmitOrderRequest) returns (quantdesk.v2.exchange.CommandReceipt);
+  rpc ExpireSubmission(quantdesk.v1.exchange.SubmitOrderRequest) returns (quantdesk.v2.exchange.CommandReceipt);
+  rpc GetBookDepth(ArenaDepthRequest) returns (ArenaDepth);
+  rpc CancelOrder(quantdesk.v1.exchange.CancelOrderRequest) returns (quantdesk.v2.exchange.CommandReceipt);
+  rpc GetCommandReceipt(quantdesk.v1.exchange.ReceiptRequest) returns (quantdesk.v2.exchange.ReceiptReply);
+  rpc GetDeliveryBatch(quantdesk.v1.exchange.DeliveryRequest) returns (quantdesk.v2.exchange.DeliveryBatch);
+}
+message ArenaSealRequest { string expected_journal_epoch = 1; }
+message ArenaStatus {
+  string journal_epoch = 1;
+  bool healthy = 2;
+  int64 high_watermark = 3;
+  uint32 arena_journal_format = 4; // Arena1 or Arena2, NOT ordinary V4
+  string session_id = 5;
+  string first_account_id = 6;
+  string second_account_id = 7;
+  int64 starts_at_utc_unix_micros = 8;
+  int64 ends_at_utc_unix_micros = 9;
+  int64 sealed_at_utc_unix_micros = 10; // zero until durably sealed
+  int64 open_orders = 11;
+  string liquidity_account_id = 12; // empty for Arena1
+  bool supports_submission_expiry = 14;
+  int64 frozen_at_utc_unix_micros = 15; // exclusive early cutoff, zero for scheduled closure
+  bool supports_early_freeze = 16;
+  string liquidity_instrument_id = 13; // empty for Arena1
+}
+
+message ArenaDepthRequest { string expected_journal_epoch = 1; quantdesk.v1.exchange.BookKey book = 2; }
+message ArenaDepthLevel { int64 price_units = 1; int64 quantity = 2; }
+message ArenaDepth { string journal_epoch = 1; int64 high_watermark = 2; repeated ArenaDepthLevel bids = 3; repeated ArenaDepthLevel asks = 4; }

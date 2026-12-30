@@ -1,0 +1,11 @@
+# M13.7b.3a — Ordered PvP settlement (review candidate)
+
+Local `quantdesk_test` only. Stop all other API, exchange and portfolio writers. Use an isolated Arena journal and authenticated trusted transport. No DI, worker, public API, production migration or automatic finalization is added.
+
+`ArenaDeliveryConsumer.ProcessNextAsync(matchId)` serializes consumers and dispatch under the same match-row lock, reads one contiguous durable decision from the bound journal epoch and compares the lookup receipt to the delivered record. Book registration has no financial effect. For submissions the consumer requires the persisted dispatch receipt, admission, exact reservation, participant account and session. Each fill additionally requires the previously reconciled accepted counterparty, matching book, both sides and prices, and the fenced execution time. Historical fills can settle after the match deadline. Durable rejected submissions release only an unfilled matching hold. Unknown or unauthorized decisions block the cursor. Cancellation decisions fail closed.
+
+M07 commits each individual execution (cash, positions, reservation consumption, settlement receipt) separately from the Arena checkpoint. If a checkpoint write or later effect fails, retry the same command; earlier executions replay using M07 receipts. This is not an atomic multi-fill command transaction; partial progress is possible until recovery. No other financial writers may run in this review. Never manually advance the cursor or release an ambiguous reservation.
+
+The smoke test uses a journal double, seeds seller inventory solely as a fixture, checks full/partial fills and conservation, rejection release, post-deadline reconciliation, a forced checkpoint failure after the fill commits, concurrent replay, unknown decisions and epoch fencing. All fixture accounts and their settlement rows are removed. Native/mTLS transport integration and runtime validation are separate prerequisites.
+
+Remaining: durable cancellation intent and terminal drain, expired never-sent/ambiguous reservation policy, journal provisioning, opening inventory or controlled market liquidity (both human accounts currently start cash-only with long-only orders), complete end-to-end tests, scoring and results. This patch does not enable public trading.

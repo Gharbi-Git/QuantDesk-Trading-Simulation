@@ -51,6 +51,25 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                     b.ToTable("profils_joueurs", (string)null);
                 });
 
+            modelBuilder.Entity("QuantDesk.Modules.Administration.Domain.Entities.UserAvatar", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<byte[]>("Png")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("png");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("user_avatars", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_user_avatars_png_size", "octet_length(png) BETWEEN 1 AND 393216");
+                        });
+                });
+
             modelBuilder.Entity("QuantDesk.Modules.Administration.Domain.Entities.Utilisateur", b =>
                 {
                     b.Property<Guid>("Id")
@@ -407,6 +426,15 @@ namespace QuantDesk.Modules.Infrastructure.Persistence.Migrations
                     b.HasOne("QuantDesk.Modules.Administration.Domain.Entities.Utilisateur", null)
                         .WithOne()
                         .HasForeignKey("QuantDesk.Modules.Administration.Domain.Entities.ProfilJoueur", "UtilisateurId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("QuantDesk.Modules.Administration.Domain.Entities.UserAvatar", b =>
+                {
+                    b.HasOne("QuantDesk.Modules.Administration.Domain.Entities.Utilisateur", null)
+                        .WithOne()
+                        .HasForeignKey("QuantDesk.Modules.Administration.Domain.Entities.UserAvatar", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
