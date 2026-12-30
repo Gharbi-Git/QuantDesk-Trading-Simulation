@@ -1,0 +1,9 @@
+{
+  "contractVersion": "1.0",
+  "claimId": "claim-001",
+  "workerId": "worker-linux-001",
+  "capabilities": [
+    "cancellation",
+    "cancellation"
+  ]
+}

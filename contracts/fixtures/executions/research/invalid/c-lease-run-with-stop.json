@@ -1,0 +1,15 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "attemptId": "attempt-001",
+  "fenceGeneration": 1,
+  "renewalId": "renewal-001",
+  "serverTime": "2026-11-30T17:00:04Z",
+  "leaseExpiresAt": "2026-11-30T17:00:15Z",
+  "authority": "RUN_ALLOWED",
+  "stopDirective": {
+    "reason": "USER_CANCELLED",
+    "requestedAt": "2026-11-30T17:00:04Z",
+    "stateRevision": 3
+  }
+}

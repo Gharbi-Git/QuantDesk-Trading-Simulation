@@ -1,0 +1,253 @@
+/* ============================================================
+   QUANTDESK — Historical workspace restoration
+   ============================================================ */
+
+.rr-restore {
+  flex-shrink: 0;
+  min-width: 0;
+
+  max-height: 45vh;
+  overflow: auto;
+
+  background: var(--rs-panel);
+  color: var(--rs-text);
+
+  border-bottom: 1px solid var(--rs-border);
+}
+
+/* Restoration toolbar */
+
+.rr-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 18px;
+  padding: 12px 20px;
+}
+
+.rr-description {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rr-description strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rr-description small {
+  color: var(--rs-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* Buttons */
+
+.research-studio .rr-primary,
+.research-studio .rr-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  flex-shrink: 0;
+  gap: 7px;
+
+  min-height: 34px;
+  padding: 7px 13px;
+
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.research-studio .rr-primary {
+  background: var(--rs-selection);
+  color: var(--rs-text);
+  border-color: var(--rs-accent);
+}
+
+.research-studio .rr-secondary {
+  background: var(--rs-toolbar);
+  color: var(--rs-text);
+}
+
+.research-studio .rr-primary:hover:not(:disabled),
+.research-studio .rr-secondary:hover:not(:disabled) {
+  background: var(--rs-hover);
+}
+
+.research-studio .rr-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.research-studio .rr-primary:focus-visible,
+.research-studio .rr-secondary:focus-visible {
+  outline: 2px solid var(--rs-accent);
+  outline-offset: 2px;
+}
+
+/* Explicit confirmation */
+
+.rr-confirmation {
+  margin: 12px 20px;
+  padding: 15px 18px;
+
+  background: var(--rs-background);
+  border: 1px solid var(--rs-accent);
+  border-radius: 5px;
+}
+
+.rr-confirmation-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+
+  font-size: 14px;
+}
+
+.rr-confirmation-heading > svg {
+  color: #c7aa70;
+  flex-shrink: 0;
+}
+
+.rr-confirmation p {
+  margin: 9px 0;
+
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.rr-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* Invalid run configuration references */
+
+.rr-configuration-warning {
+  margin-top: 12px;
+  padding: 12px;
+
+  color: var(--rs-text);
+
+  border-left: 3px solid #c7aa70;
+  background: var(--rs-panel);
+
+  font-size: 12px;
+}
+
+.rr-configuration-warning strong {
+  font-weight: 600;
+}
+
+.rr-configuration-warning ul {
+  margin: 8px 0;
+  padding-inline-start: 20px;
+}
+
+.rr-configuration-warning li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* Success and error notifications */
+
+.rr-notice {
+  display: flex;
+  align-items: flex-start;
+
+  gap: 9px;
+  padding: 12px 20px;
+
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.rr-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.rr-notice > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rr-success {
+  color: var(--rs-success, #81b995);
+}
+
+.rr-error {
+  color: var(--rs-danger, #d88989);
+}
+
+.research-studio .rr-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+
+  padding: 0;
+  color: var(--rs-muted);
+}
+
+/* Mutation in progress */
+
+.rr-progress {
+  display: flex;
+  align-items: center;
+
+  gap: 10px;
+  padding: 14px 20px;
+
+  font-size: 12px;
+  color: var(--rs-muted);
+}
+
+.rr-progress > svg {
+  flex-shrink: 0;
+  color: var(--rs-accent);
+
+  animation: rr-spin 1.5s linear infinite;
+}
+
+@keyframes rr-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rr-progress > svg {
+    animation: none;
+  }
+}
+
+@media (max-width: 650px) {
+  .rr-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rr-confirmation {
+    margin: 10px;
+  }
+}

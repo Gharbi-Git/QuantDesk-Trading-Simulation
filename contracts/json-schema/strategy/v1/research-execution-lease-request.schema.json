@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-request.schema.json",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/version"
+    },
+    "executionId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "attemptId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "fenceGeneration": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+    },
+    "renewalId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    }
+  },
+  "required": [
+    "contractVersion",
+    "executionId",
+    "attemptId",
+    "fenceGeneration",
+    "renewalId"
+  ],
+  "additionalProperties": false
+}

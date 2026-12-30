@@ -1,3 +1,4 @@
+
 .git
 .vs
 **/bin
@@ -13,3 +14,7 @@
 **/.env
 **/.env.*
 !**/.env.example
+
+# Include Rust executable source files.
+!services/strategy-runner/src/bin/
+!services/strategy-runner/src/bin/**

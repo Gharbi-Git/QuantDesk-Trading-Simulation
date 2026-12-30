@@ -1,0 +1,76 @@
+/* Development shell uses the platform's existing Nocturne identity tokens.
+   Selectable light, neutral dark and contrast themes retain their overrides. */
+.research-studio[data-research-theme="graphite"] {
+  --rs-background: var(--bg, #09080d);
+  --rs-panel: var(--surface, #19141c);
+  --rs-toolbar: var(--bg-raised, #100d14);
+  --rs-border: var(--border, #3d303b);
+  --rs-text: var(--text, #f5efe9);
+  --rs-muted: var(--text-muted, #bcb1ba);
+  --rs-accent: var(--accent, #dec18b);
+  --rs-hover: var(--surface-hover, #261b25);
+  --rs-selection: #402733;
+}
+.research-studio { font-family: Inter, "Segoe UI", system-ui, sans-serif; }
+.research-studio .rs-title { color: var(--rs-text); letter-spacing: .015em; }
+.research-studio .rs-titlebar { min-height: 44px; gap: 12px; }
+.research-studio .rs-title-end, .research-studio .rs-project-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; white-space: nowrap; }
+.research-studio .rs-view-switch { display: flex; flex: 0 0 auto; border: 1px solid var(--rs-border); border-radius: 8px; padding: 3px; gap: 3px; margin-left: auto; background: var(--rs-background); }
+.research-studio .rs-view-switch button { padding: 4px 12px; font-size: 12px; border-radius: 5px; }
+.research-studio .rs-view-switch button[aria-pressed=true] { color: var(--rs-accent); background: var(--rs-selection); }
+.research-studio .rs-toolbar { height: auto; min-height: 46px; padding-block: 6px; flex-wrap: wrap; gap: 4px 12px; }
+.research-studio .rs-toolbar-group { flex-wrap: wrap; gap: 5px; }
+.research-studio .rs-tool-button, .research-studio .rs-icon-button { border-radius: 6px; }
+.research-studio .rs-configuration-run:not(:disabled) { color: var(--rs-background); background: var(--rs-accent); padding-inline: 9px; }
+.research-studio .rs-configuration-run:not(:disabled):hover { color: var(--rs-background); background: var(--rs-accent); filter: brightness(1.1); }
+.research-studio .rs-execution-unavailable { display: none; }
+.research-studio .rs-output-content { scrollbar-gutter: stable; }
+.research-studio .rs-output-header { min-height: 36px; }
+.research-studio .rs-bottom-tabs button { font-size: 12px; padding-inline: 14px; }
+.research-studio .rs-statusbar { gap: 6px; overflow-x: auto; white-space: nowrap; }
+.research-studio .rs-status-group { flex-shrink: 0; }
+.research-studio .rs-resize-handle { touch-action: none; }
+.research-studio[data-analysis-mode=true] .rs-editor-groups { display: none; }
+.research-studio[data-analysis-mode=true] .rs-editor-area > .qd-animated-vertical.qd-panel-open,
+.research-studio[data-analysis-mode=true] .rs-editor-area > .qd-animated-vertical.qd-panel-open > .qd-animated-panel-content,
+.research-studio[data-analysis-mode=true] .rs-editor-area > .qd-animated-vertical.qd-panel-open .rs-output { flex: 1 1 0 !important; height: 100% !important; max-height: none !important; min-height: 0; transition: none; }
+.research-studio[data-analysis-mode=true] .rs-output-content { padding: clamp(10px, 2vw, 26px); }
+.research-studio :is(.rs-evidence-button,.rs-library-open-file) { border-radius: 6px; }
+.research-studio .rs-result-section { border-radius: 9px; }
+.research-studio .rs-output-header button[aria-selected=true] { color: var(--rs-accent); }
+@media(max-width: 900px) {
+  .research-studio .rs-titlebar { gap: 6px; }
+  .research-studio .rs-toolbar-group:first-child { display: none; }
+  .research-studio .rs-toolbar-group { flex: 1 1 auto; }
+  .research-studio .rs-toolbar-separator { display: none; }
+  .research-studio .rs-view-switch button { padding-inline: 7px; }
+  .research-studio .qd-animated-horizontal { max-width: 45vw; }
+  .research-studio .qd-animated-horizontal .qd-animated-panel-content { max-width: 45vw; }
+}
+@media(max-width: 550px) {
+  .research-studio .rs-title-end { display: none; }
+  .research-studio .rs-title { font-size: 11px; }
+  .research-studio .rs-title-divider { display: none; }
+  .research-studio .rs-output-content { padding: 7px; }
+  .research-studio .rs-bottom-tabs button { padding-inline: 6px; }
+  .research-studio .rs-toolbar { gap: 3px; padding-inline: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .research-studio, .research-studio .qd-animated-panel,
+  .research-studio .qd-animated-panel-content { animation: none; transition: none; }
+}
+.research-studio .rs-execution-controls .rs-icon-button { width:auto; min-width:30px; padding-inline:7px; }
+
+.research-studio :is(.rs-statusbar,.rs-output-header,.rs-activity-bar) { background:var(--rs-toolbar); color:var(--rs-text); }
+.research-studio .rs-output { background:var(--rs-background); }
+.research-studio .rs-activity-button { color:var(--rs-muted); }
+.research-studio .rs-activity-button:hover,.research-studio .rs-activity-active { color:var(--rs-accent); background:var(--rs-hover); }
+.research-studio .rs-search-input { background:var(--rs-background); border-color:var(--rs-border); }
+.research-studio .rs-status-dot { background:var(--rs-success); }
+.research-studio .rs-output-content { font-family:Inter,"Segoe UI",system-ui,sans-serif; line-height:1.5; }
+.research-studio .rs-output-content pre { font-family:Consolas,"Cascadia Mono",monospace; }
+.research-studio .rs-editor-area > .qd-animated-vertical.qd-panel-open:not([data-resizing=true]) { max-height:80%; }
+.research-studio[data-analysis-mode=true] .rs-editor-area > .qd-animated-vertical.qd-panel-open { max-height:none !important; }
+/* The resize wrapper already owns the height; do not cap its child again. */
+.research-studio .qd-animated-vertical > .qd-animated-panel-content { max-height:100%; }
+.research-studio .qd-animated-vertical .rs-output { max-height:none; height:100% !important; }

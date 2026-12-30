@@ -1,0 +1,12 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "state": "SUCCEEDED",
+  "stateRevision": 4,
+  "submittedAt": "2026-11-30T17:00:00Z",
+  "stateChangedAt": "2026-11-30T17:00:05Z",
+  "latestEventSequence": 7,
+  "startedAt": "2026-11-30T17:00:03Z",
+  "completedAt": "2026-11-30T17:00:05Z",
+  "resultId": "result-001"
+}

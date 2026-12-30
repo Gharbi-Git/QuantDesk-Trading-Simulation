@@ -1,0 +1,17 @@
+{
+  "checkpoint": "FE11R5",
+  "kind": "complete source replacement overlay",
+  "files": [
+    {
+      "path": "services/strategy-runner/src/worker/service.rs",
+      "sha256": "7a7bc9e851750414f7a607753bf3547b5b39593f49168901c906e95e69b7e047",
+      "baseSha256": "9a8e95789ef75ffba201d28eb0f75392edda10039194cb9673b3aa3feaf4785b"
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/Start-I7FPilot.ps1",
+      "sha256": "2dbe128ea83514bf61483c28080628fde9daccf4ead9e8c03ce316c93d156429",
+      "baseSha256": "c42ebbd5f674c875674ba3ce9a7c326140d470e6a1a7c26e508f5fb8c96b99ef"
+    }
+  ],
+  "testStatus": "Static diff checks only; compile, unit and live acceptance pending"
+}

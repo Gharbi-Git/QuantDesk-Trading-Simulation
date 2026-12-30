@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/api/v1/research-execution-artifact-availability.schema.json",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/version"
+    },
+    "executionId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "artifactId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "status": {
+      "enum": [
+        "AVAILABLE",
+        "EXPIRED",
+        "REVOKED"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "CONTENT_EXPIRED",
+        "CONTENT_REVOKED"
+      ]
+    }
+  },
+  "required": [
+    "contractVersion",
+    "executionId",
+    "artifactId",
+    "status"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "AVAILABLE"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "reason"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "EXPIRED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "const": "CONTENT_EXPIRED"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "REVOKED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "const": "CONTENT_REVOKED"
+          }
+        }
+      }
+    }
+  ]
+}

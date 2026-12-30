@@ -1,0 +1,398 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/version"
+    },
+    "executionId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "attemptId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "fenceGeneration": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+    },
+    "reportId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "reportSequence": {
+      "allOf": [
+        {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+        },
+        {
+          "maximum": 4096
+        }
+      ]
+    },
+    "observedAt": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+    },
+    "type": {
+      "enum": [
+        "PROCESS_STARTED",
+        "PROCESS_EXITED",
+        "STOP_OBSERVED",
+        "STDOUT",
+        "STDERR",
+        "PROGRESS",
+        "DIAGNOSTIC",
+        "OUTPUT_TRUNCATED",
+        "FINALIZATION_OBSERVED",
+        "TERMINAL_PROPOSAL"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "contractVersion",
+    "executionId",
+    "attemptId",
+    "fenceGeneration",
+    "reportId",
+    "reportSequence",
+    "type",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PROCESS_STARTED"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "startedAt": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+              },
+              "evidenceRef": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+              }
+            },
+            "required": [
+              "startedAt",
+              "evidenceRef"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PROCESS_EXITED"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "process": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/exitProcess"
+              },
+              "evidenceRef": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+              }
+            },
+            "required": [
+              "process",
+              "evidenceRef"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "STOP_OBSERVED"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/stopReason"
+              },
+              "evidenceRef": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+              }
+            },
+            "required": [
+              "reason",
+              "evidenceRef"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "STDOUT"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/logPayload"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "STDERR"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/logPayload"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "PROGRESS"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/progressPayload"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "DIAGNOSTIC"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "diagnostic": {
+                "allOf": [
+                  {
+                    "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/diagnostic"
+                  },
+                  {
+                    "properties": {
+                      "origin": {
+                        "enum": [
+                          "USER_CODE",
+                          "SUPERVISOR"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "diagnostic"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "OUTPUT_TRUNCATED"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/truncationPayload"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "FINALIZATION_OBSERVED"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "STARTED",
+                  "CLEANUP_UNCERTAIN",
+                  "CLEANUP_VERIFIED"
+                ]
+              },
+              "cleanupEvidence": {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/cleanupEvidence"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "stage": {
+                      "const": "CLEANUP_VERIFIED"
+                    }
+                  },
+                  "required": [
+                    "stage"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "cleanupEvidence"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "stage": {
+                      "const": "STARTED"
+                    }
+                  },
+                  "required": [
+                    "stage"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "cleanupEvidence"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "stage": {
+                      "const": "CLEANUP_UNCERTAIN"
+                    }
+                  },
+                  "required": [
+                    "stage"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "cleanupEvidence"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "TERMINAL_PROPOSAL"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/terminalProposal"
+          }
+        }
+      }
+    }
+  ]
+}

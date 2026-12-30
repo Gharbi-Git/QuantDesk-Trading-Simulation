@@ -1,0 +1,39 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "attemptId": "attempt-001",
+  "fenceGeneration": 1,
+  "reportId": "report-001",
+  "reportSequence": 1,
+  "observedAt": "2026-11-30T17:00:04Z",
+  "type": "TERMINAL_PROPOSAL",
+  "payload": {
+    "proposedState": "FAILED",
+    "process": {
+      "launched": false
+    },
+    "output": {
+      "status": "NOT_APPLICABLE",
+      "stdout": {
+        "capturedBytes": 0
+      },
+      "stderr": {
+        "capturedBytes": 0
+      }
+    },
+    "diagnostics": [],
+    "structuredResults": {
+      "status": "DISABLED"
+    },
+    "artifacts": {
+      "status": "DISABLED",
+      "entries": []
+    },
+    "resourceUsage": {},
+    "cleanupEvidence": {
+      "sandboxDisposition": "NEVER_CREATED",
+      "evidenceRef": "no-sandbox-001",
+      "verifiedAt": "2026-11-30T17:00:04Z"
+    }
+  }
+}

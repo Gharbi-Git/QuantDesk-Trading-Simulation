@@ -1,0 +1,17 @@
+{
+  "data": {
+    "exampleContracts": [
+      {
+        "syntheticContractId": "FIXTURE-1",
+        "fakeContractIsin": "ZZ0000000016",
+        "contractName": "Synthetic schema example",
+        "product": "TEST",
+        "maturity": "2027-03-19",
+        "strikeNumber": 42.125,
+        "side": "C",
+        "ccy": "EUR",
+        "listingState": "A"
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "events": [],
+  "earliestAvailableSequence": 1,
+  "latestSequence": 8,
+  "nextAfterSequence": 8,
+  "hasMore": false
+}

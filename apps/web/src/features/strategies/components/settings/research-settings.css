@@ -1,0 +1,440 @@
+
+/* Settings activity-bar entry */
+
+.research-studio .rs-activity-bar {
+  display: flex;
+  flex-direction: column;
+}
+
+.research-studio .rs-settings-activity {
+  margin-top: auto;
+  margin-bottom: 8px;
+}
+
+/* Native settings dialog */
+
+.research-studio .rs-settings-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+
+  width: min(820px, 94vw);
+  max-width: 94vw;
+  max-height: 88vh;
+
+  overflow: hidden;
+
+  border: 1px solid var(--rs-border);
+  border-radius: 6px;
+
+  background: var(--rs-panel);
+  color: var(--rs-text);
+
+  box-shadow: 0 16px 64px rgba(0, 0, 0, 0.3);
+
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+.rs-settings-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.48);
+}
+
+.rs-settings-shell {
+  display: flex;
+  flex-direction: column;
+
+  max-height: 88vh;
+  min-height: 0;
+}
+
+/* Header */
+
+.rs-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+
+  flex-shrink: 0;
+
+  padding: 22px 24px 16px;
+}
+
+.rs-settings-header h1 {
+  margin: 0;
+
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.rs-settings-header p {
+  margin: 4px 0 0;
+
+  color: var(--rs-muted);
+  font-size: 12px;
+}
+
+.research-studio .rs-settings-close {
+  display: grid;
+  place-items: center;
+
+  width: 30px;
+  height: 30px;
+
+  color: var(--rs-muted);
+  background: transparent;
+
+  border: 0;
+  border-radius: 3px;
+}
+
+.research-studio .rs-settings-close:hover {
+  color: var(--rs-text);
+  background: var(--rs-hover);
+}
+
+/* Settings search */
+
+.rs-settings-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  flex-shrink: 0;
+
+  margin: 0 24px 20px;
+  padding: 0 10px;
+
+  height: 36px;
+
+  color: var(--rs-muted);
+  background: var(--rs-background);
+
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+}
+
+.rs-settings-search:focus-within {
+  border-color: var(--rs-accent);
+}
+
+.research-studio .rs-settings-search input {
+  flex: 1;
+
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+
+  margin: 0;
+  padding: 0;
+
+  color: var(--rs-text);
+  background: transparent;
+
+  border: 0;
+  outline: none;
+
+  font: inherit;
+}
+
+.rs-settings-search input::placeholder {
+  color: var(--rs-muted);
+}
+
+.rs-settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.research-studio .rs-settings-search button {
+  display: grid;
+  place-items: center;
+
+  color: var(--rs-muted);
+  background: transparent;
+
+  padding: 4px;
+  border: 0;
+}
+
+/* Settings layout */
+
+.rs-settings-body {
+  display: flex;
+
+  flex: 1;
+  min-height: 0;
+
+  padding: 0 24px 20px;
+
+  overflow-y: auto;
+}
+
+.rs-settings-navigation {
+  flex: 0 0 160px;
+
+  padding-right: 15px;
+
+  border-right: 1px solid var(--rs-border);
+}
+
+.rs-settings-nav-title {
+  margin: 0 8px 10px;
+
+  color: var(--rs-muted);
+
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.rs-settings-category {
+  padding: 8px 10px;
+
+  background: var(--rs-selection);
+  color: var(--rs-text);
+
+  border-left: 2px solid var(--rs-accent);
+
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Settings content */
+
+.rs-settings-content {
+  flex: 1;
+
+  min-width: 0;
+
+  padding-left: 24px;
+}
+
+.rs-settings-content h2 {
+  margin: 0 0 18px;
+
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.rs-theme-fieldset {
+  min-width: 0;
+
+  margin: 0;
+  padding: 0;
+
+  border: 0;
+}
+
+.rs-theme-fieldset legend {
+  margin: 0 0 5px;
+  padding: 0;
+
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rs-settings-description {
+  margin: 0 0 16px;
+
+  font-size: 12px;
+  line-height: 1.6;
+
+  color: var(--rs-muted);
+}
+
+/* Theme choices */
+
+.rs-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rs-theme-option {
+  display: flex;
+  flex-direction: column;
+
+  min-width: 0;
+
+  padding: 9px;
+
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+
+  cursor: pointer;
+
+  background: var(--rs-background);
+}
+
+.rs-theme-option:hover {
+  border-color: var(--rs-muted);
+}
+
+.rs-theme-option-selected {
+  border-color: var(--rs-accent);
+
+  box-shadow: inset 0 0 0 1px var(--rs-accent);
+}
+
+.rs-theme-option:focus-within {
+  outline: 2px solid var(--rs-accent);
+  outline-offset: 2px;
+}
+
+/* Miniature editor preview */
+
+.rs-theme-preview {
+  display: flex;
+  flex-direction: column;
+
+  height: 90px;
+
+  overflow: hidden;
+
+  border: 1px solid #80808055;
+  border-radius: 2px;
+}
+
+.rs-theme-preview-toolbar {
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.rs-theme-preview-body {
+  display: flex;
+
+  flex: 1;
+  min-height: 0;
+}
+
+.rs-theme-preview-sidebar {
+  display: flex;
+  flex-direction: column;
+
+  flex: 0 0 28%;
+  min-width: 0;
+
+  gap: 4px;
+
+  padding: 7px 4px;
+
+  font-size: 7px;
+  overflow: hidden;
+}
+
+.rs-theme-preview-sidebar span {
+  white-space: nowrap;
+}
+
+.rs-theme-preview-editor {
+  display: flex;
+  flex-direction: column;
+
+  flex: 1;
+  min-width: 0;
+
+  padding: 7px;
+
+  gap: 3px;
+
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 8px;
+
+  overflow: hidden;
+}
+
+.rs-theme-preview-editor span {
+  white-space: nowrap;
+}
+
+.rs-theme-preview-footer {
+  height: 10px;
+  flex-shrink: 0;
+}
+
+.rs-theme-option-label {
+  display: flex;
+  align-items: center;
+
+  gap: 8px;
+
+  margin-top: 10px;
+
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.research-studio .rs-theme-option-label input {
+  flex: none;
+
+  width: 14px;
+  height: 14px;
+
+  margin: 0;
+  padding: 0;
+
+  appearance: auto;
+  accent-color: var(--rs-accent);
+}
+
+.rs-theme-option-description {
+  margin-top: 5px;
+
+  color: var(--rs-muted);
+
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.rs-settings-empty {
+  padding: 24px 0;
+
+  color: var(--rs-muted);
+}
+
+/* Footer */
+
+.rs-settings-footer {
+  flex-shrink: 0;
+
+  padding: 12px 24px;
+
+  border-top: 1px solid var(--rs-border);
+
+  color: var(--rs-muted);
+
+  font-size: 11px;
+}
+
+.rs-settings-error {
+  color: var(--rs-danger, #e08080);
+}
+
+/* Compact screens */
+
+@media (max-width: 620px) {
+  .rs-settings-body {
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .rs-settings-navigation {
+    flex: none;
+
+    padding-right: 0;
+
+    border-right: 0;
+  }
+
+  .rs-settings-content {
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .rs-theme-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

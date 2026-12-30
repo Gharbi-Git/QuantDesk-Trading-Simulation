@@ -1,0 +1,9 @@
+{
+  "contractVersion": "1.0",
+  "error": {
+    "code": "ATTEMPT_STALE",
+    "message": "Attempt no longer authorized.",
+    "retryable": false,
+    "expectedReportSequence": 1
+  }
+}

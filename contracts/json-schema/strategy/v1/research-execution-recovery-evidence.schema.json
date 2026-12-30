@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-recovery-evidence.schema.json",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/version"
+    },
+    "recoveryId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "executionId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "originalAttemptId": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+    },
+    "originalFenceGeneration": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+    },
+    "cleanupEvidence": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/cleanupEvidence"
+    }
+  },
+  "required": [
+    "contractVersion",
+    "recoveryId",
+    "executionId",
+    "originalAttemptId",
+    "originalFenceGeneration",
+    "cleanupEvidence"
+  ],
+  "additionalProperties": false
+}

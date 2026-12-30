@@ -1,0 +1,57 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "ownerId": "player-001",
+  "attemptId": "attempt-001",
+  "workerId": "worker-linux-001",
+  "fenceGeneration": 0,
+  "dispatchedAt": "2026-11-30T17:00:00Z",
+  "leaseExpiresAt": "2026-11-30T17:00:15Z",
+  "preparationDeadlineAt": "2026-11-30T17:01:00Z",
+  "executionDeadlineAt": "2026-11-30T17:02:00Z",
+  "specification": {
+    "mode": "SCRIPT",
+    "source": {
+      "projectId": "project-001",
+      "revisionId": "revision-012",
+      "snapshotId": "snapshot-001",
+      "archiveRef": "source-001",
+      "archiveDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "archiveSizeBytes": 2048,
+      "entryPointFileId": "file-003",
+      "entryPointPath": "src/pricing.py"
+    },
+    "environment": {
+      "profileId": "python-default",
+      "environmentId": "python-base",
+      "version": "environment-001",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pythonVersion": "3.11.0"
+    },
+    "resources": {
+      "profileId": "standard",
+      "policyVersion": "mvp-001",
+      "limits": {
+        "cpuMillicores": 1000,
+        "memoryBytes": 1073741824,
+        "wallTimeMs": 60000,
+        "maxProcesses": 32,
+        "writableBytes": 268435456,
+        "maxWritableFiles": 1024,
+        "maxOutputBytes": 1048576,
+        "maxDatasetBytes": 0,
+        "maxDatasetCount": 0,
+        "maxArtifactBytes": 0,
+        "maxArtifactFileBytes": 0,
+        "maxArtifactCount": 0
+      }
+    },
+    "parameters": {},
+    "datasets": [],
+    "requiredCapabilities": [
+      "python-entrypoint",
+      "process-output",
+      "cancellation"
+    ]
+  }
+}

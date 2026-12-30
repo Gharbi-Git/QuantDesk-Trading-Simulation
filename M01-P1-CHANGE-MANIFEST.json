@@ -1,0 +1,86 @@
+{
+  "checkpoint": "M01-P1",
+  "base_zip": "QuantDesk-Trading-Simulation-main (1).zip",
+  "base_sha256": "71337bc020356196ff40ab14d0afb366b6a75f1cbb99dd4f87b361bebb3822d8",
+  "modified": [
+    {
+      "path": ".gitignore",
+      "before_sha256": "a3f80469a3e6614d57cd6941f1e06bcbd36681ebf06001d13f8ed963bf3fc929",
+      "after_sha256": "2b3157f60eb10ae93c85d9c11826d2931f534bbba62a38127869248157372ab7"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/Program.cs",
+      "before_sha256": "5dac5be6589ab3281d9cad15b441fb9b12a0d73c5075382c6e7c9fc2567d1d10",
+      "after_sha256": "3eece1c9b68b5ba682ce7e4dabea23fa0f4c01e723109299c18a7bd38cba09b8"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/appsettings.json",
+      "before_sha256": "2d8bb40059df22089b94c025be8baad5a869b72d4d755d199c872f03bfe6f225",
+      "after_sha256": "c255305ddd46e664ac7d32da3664205e0aeda244a7727c66007028013c898377"
+    }
+  ],
+  "added": [
+    {
+      "path": "M01-P1_README.md",
+      "sha256": "8ee9c9d78498ef52d554afe89f2cff281f3406e5c8c6096fff2d8985577cc0ea"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/MarketData/MarketDataEndpoints.cs",
+      "sha256": "d10e7fceedbe79e5f230964a03cd1e622ee810391d6511dc06452136bdb22533"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/MarketData/MarketDataRegistration.cs",
+      "sha256": "d476355792a393e4f04602589b39c6971c48e23df6de6517ae2a7116bc4134aa"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Application/Abstractions/MarketDataPorts.cs",
+      "sha256": "1a8b16f0eae06e483a1f44829554411d306745869ef665015cac4fe350934420"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Application/UseCases/MarketDataSettings.cs",
+      "sha256": "68b8838bd664542b4cb8b1a2fde4205a8f2d6e8419adc9c6598144af8aafa4ff"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Application/UseCases/MarketTradeReader.cs",
+      "sha256": "b564121ab763e3da0f106c9696d34bb9aa7ba3807fdf3fbd310d586ce6b56db1"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Domain/Entities/TradeDay.cs",
+      "sha256": "afb207b2b714fd36957f3bb3d538e2f82d47c9553d314a4a8f234c994f5046de"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Infrastructure/Adapters/DeutscheBoerseTradeProvider.cs",
+      "sha256": "8e0ed0d1110309ef3751e60ff7dbbc33f5794a5365feb0bca895eceb68e5dbc0"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Infrastructure/Adapters/ProviderWire.cs",
+      "sha256": "6bd5e2c33e24efb716b8254bf43d89d71b8d10f20995001c5759bec156853e95"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Infrastructure/Adapters/SparceroTradeProvider.cs",
+      "sha256": "af7b647fc9fec20e063759becdaffa85a986343d19b37066b16bf7a9d024bb44"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Infrastructure/Persistence/PostgresArchiveIndex.cs",
+      "sha256": "20680ce8470f00fbe4c307b0dd9645d81cd74fe5ff68fa7707f5ea982aa8d65a"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/MarketData/Infrastructure/Persistence/ZipTradeArchiveStore.cs",
+      "sha256": "af006fa649c8af835d1b410bc9d5e1170a99b937508159ed695f7af5950683d7"
+    },
+    {
+      "path": "apps/api/tests/QuantDesk.UnitTests/MarketData/MarketDataPhase1Tests.cs",
+      "sha256": "15e15457dffde701b3c952011d667fb72840354f7399efa1259a27e923c79668"
+    },
+    {
+      "path": "docs/m01/M01-P1-MARKET-DATA-ACCEPTANCE.md",
+      "sha256": "c3da2fd076f04bb9e8ee0752689224d2dae0d5fd693c7557370d43a813519df5"
+    },
+    {
+      "path": "infra/postgres/market-data/001_trade_day_cache.sql",
+      "sha256": "327854cb676d8368fc7e04bd94b140fa24c3d699d70c0939326c9dd9409ace4f"
+    }
+  ],
+  "removed": [],
+  "note": "The manifest itself is additional. No .NET build, unit, DB, or live provider tests executed in this authoring environment."
+}

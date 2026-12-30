@@ -1,0 +1,24 @@
+Phase 9B coordinator foundation — incremental file inventory
+Base: repository archive a970755 plus validated admission ZIP.
+No deleted files. This manifest is the only additional file not listed below.
+Status | SHA-256 | Repository-relative path
+
+MODIFIED | 7953f7e9fb869005754b4a915933ab879b37c0d7a6c6036c9e82361bfcf57f79 | apps/api/src/QuantDesk.Api/Research/ResearchExecutionRegistration.cs
+MODIFIED | 6ac787cc04bacaced7b2ef2466fc71637c8f9117a31c7d9b4dc9681c03543366 | apps/api/src/QuantDesk.Api/Research/ResearchWorkerAdmissionGate.cs
+NEW | e635028db4ad9a09a3938a603142adf84a8f6b0f3aca463eea72a3e24da25c7e | apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261211180000_ResearchCoordinatorFoundation.Designer.cs
+NEW | b90fd26c5e58ee5d4b5623b70c41773eb7fa77c10263917950474bb3079ad56a | apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261211180000_ResearchCoordinatorFoundation.cs
+MODIFIED | d91cd8865279bbeb1efa8442eb66148815f215a5472781e3476121e9e9624b7e | apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/QuantDeskDbContextModelSnapshot.cs
+MODIFIED | 6cdc9a6a96dec9e0e41d07441456c4040d08e467d5a0fb354dde793eeeaaa686 | apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/QuantDeskDbContext.cs
+NEW | 1ff56c07f51d32fd130f106e505ef2df7785fe434205841d3406fa628146dc89 | apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Execution/ResearchWorkerRegistryContract.cs
+NEW | aaf40eaa1db632cfe60024f9ea074180a2bb90c0a7ef609ad3a973a172ac9f6e | apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/Execution/ResearchCoordinatorRecords.cs
+MODIFIED | 86877d8fd3bc5e92c4f4da5a25ed6139d250c150aec0aabfbf1f9e89cef1d8cd | apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/Execution/ResearchExecution.cs
+NEW | 28e7643333d94347f8d123d3bb94a9b490766c90cec18cbfefa5b411b9910b4d | apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchCoordinatorConfiguration.cs
+NEW | 94904827e606b64e06e789119c0f6e02dc59cbf936e31871d2981c2b938ccbac | apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchCoordinatorStore.cs
+MODIFIED | 9e0c92a823078a5fe9b4b4471cad703058f266f183f6486dc749462dcb3d1194 | apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchExecutionConfiguration.cs
+MODIFIED | df2b3735065afe07ea8e009ccd79b1d3df532a86539fd600a7c6f7746d7fd424 | apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchExecutionService.cs
+NEW | a53b09cd3b2fcb784e9616243022b871c0e5fe593d550df34ed5a556b4abc5e0 | apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchWorkerRegistry.cs
+NEW | 5d4a7bb6b8374ef540b492d92be511119b18319a9b7faeaa5f696e0fb5cfa98e | apps/api/tests/QuantDesk.IntegrationTests/ResearchCoordinatorFoundationTests.cs
+MODIFIED | 21ad51fdb0f1d10ac07f3dd616e3b3582403b9183371430f7f2fb492a294e45c | apps/api/tests/QuantDesk.IntegrationTests/ResearchExecutionAdmissionPersistenceTests.cs
+NEW | fc573b33e3413f7b0a393589ac711f24258bf4ad47dac5d489589d922268258a | apps/api/tests/QuantDesk.UnitTests/ResearchCoordinatorFoundationTests.cs
+NEW | ef5bb0f2977f1c060c411fe2e23fa76c6de925e4cbf3e09f81e9dd605d4d57a6 | docs/m05/PHASE9B-COORDINATOR-FOUNDATION.md
+NEW | ec77abb10755b9fdff6db7f20e9c62be805cd2f00042a3553cb92a9e770dc27f | docs/m05/PHASE9B-REFERENCE-VALIDATION.txt

@@ -1,0 +1,81 @@
+import { registerResearchMonacoTheme } from '../../../../app/styles/quantdeskIdentity'
+import { loader } from '@monaco-editor/react'
+import { resolveEditorLanguage } from '../../types/workspace'
+import { ThemedMonacoEditor as Editor } from '../settings/ThemedMonacoEditor'
+import * as monaco from "monaco-editor";
+import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
+import type { OnMount } from "@monaco-editor/react";
+
+self.MonacoEnvironment = {
+  getWorker() {
+    return new EditorWorker();
+  },
+};
+
+loader.config({ monaco });
+
+type PythonEditorProps = {
+  fileId: string;
+  filename: string;
+  value: string;
+  onChange: (value: string) => void;
+  onMount?: OnMount;
+};
+
+export function PythonEditor({
+  fileId,
+  filename,
+  value,
+  onChange,
+  onMount,
+}: PythonEditorProps) {
+  const language = resolveEditorLanguage(filename);
+
+  return (
+    <Editor
+      height="100%"
+      width="100%"
+      path={`file:///research/${fileId}`}
+      language={language}
+      value={value}
+      theme="quantdesk-research"
+      onChange={(value) => onChange(value ?? "")}
+      onMount={onMount}
+      saveViewState={false}
+      keepCurrentModel={true}
+      beforeMount={(monaco) => {
+        registerResearchMonacoTheme(monaco);
+      }}
+      options={{
+        fontFamily: "'Cascadia Code', Consolas, monospace",
+        fontSize: 14,
+        lineHeight: 23,
+        fontLigatures: true,
+        automaticLayout: true,
+        editContext: false,
+        experimentalGpuAcceleration: "off",
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        smoothScrolling: true,
+        cursorSmoothCaretAnimation: "on",
+        cursorBlinking: "smooth",
+        renderLineHighlight: "line",
+        tabSize: 4,
+        insertSpaces: true,
+        wordWrap: "off",
+        folding: true,
+        bracketPairColorization: {
+          enabled: true,
+        },
+        padding: {
+          top: 14,
+          bottom: 14,
+        },
+        scrollbar: {
+          verticalScrollbarSize: 10,
+          horizontalScrollbarSize: 10,
+        },
+      }}
+    />
+  );
+}

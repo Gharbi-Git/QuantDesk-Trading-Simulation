@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-specification.schema.json",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/mode"
+    },
+    "source": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/source"
+    },
+    "environment": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/environment"
+    },
+    "resources": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/resources"
+    },
+    "parameters": {
+      "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/parameters"
+    },
+    "datasets": {
+      "type": "array",
+      "items": {
+        "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/resolvedDataset"
+      },
+      "maxItems": 32,
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "requiredCapabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/capability"
+      },
+      "maxItems": 10,
+      "minItems": 3,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "mode",
+    "source",
+    "environment",
+    "resources",
+    "parameters",
+    "datasets",
+    "requiredCapabilities"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "properties": {
+        "requiredCapabilities": {
+          "contains": {
+            "const": "python-entrypoint"
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "requiredCapabilities": {
+          "contains": {
+            "const": "process-output"
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "requiredCapabilities": {
+          "contains": {
+            "const": "cancellation"
+          }
+        }
+      }
+    }
+  ]
+}

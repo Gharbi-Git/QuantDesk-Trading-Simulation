@@ -1,0 +1,8 @@
+{
+  "contractVersion": "1.0",
+  "error": {
+    "code": "USER_CANCELLED",
+    "message": "Attempt no longer authorized.",
+    "retryable": false
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "artifactId": "artifact-001",
+  "status": "REVOKED",
+  "reason": "CONTENT_REVOKED"
+}

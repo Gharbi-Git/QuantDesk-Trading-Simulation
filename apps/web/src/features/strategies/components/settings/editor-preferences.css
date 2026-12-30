@@ -1,0 +1,254 @@
+
+/* Settings navigation */
+
+.research-studio .rs-settings-category-button {
+  display: block;
+
+  width: 100%;
+  min-height: 34px;
+
+  padding: 8px 10px;
+
+  text-align: left;
+
+  font-size: 13px;
+  font-weight: 500;
+
+  color: var(--rs-text);
+  background: transparent;
+
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+
+  cursor: pointer;
+}
+
+.research-studio .rs-settings-category-button:hover {
+  background: var(--rs-hover);
+}
+
+.research-studio .rs-settings-category-active {
+  background: var(--rs-selection);
+  border-left-color: var(--rs-accent);
+}
+
+.rs-settings-category-button:focus-visible {
+  outline: 1px solid var(--rs-accent);
+  outline-offset: -1px;
+}
+
+/* Separate categories in search results */
+
+.rs-appearance-preferences + .rs-editor-preferences {
+  margin-top: 28px;
+  padding-top: 22px;
+
+  border-top: 1px solid var(--rs-border);
+}
+
+/* Editor preferences heading */
+
+.rs-editor-preferences-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 12px;
+
+  margin-bottom: 16px;
+}
+
+.rs-editor-preferences-heading h2 {
+  margin: 0;
+}
+
+.research-studio .rs-settings-reset {
+  flex-shrink: 0;
+
+  padding: 6px 10px;
+
+  color: var(--rs-text);
+  background: transparent;
+
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+
+  font: inherit;
+  font-size: 11px;
+
+  cursor: pointer;
+}
+
+.research-studio .rs-settings-reset:hover {
+  background: var(--rs-hover);
+  border-color: var(--rs-accent);
+}
+
+/* Settings groups */
+
+.rs-editor-setting-group {
+  margin-bottom: 24px;
+}
+
+.rs-editor-setting-group h3 {
+  margin: 0 0 6px;
+
+  color: var(--rs-text);
+
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Individual setting rows */
+
+.rs-editor-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  gap: 20px;
+
+  min-height: 64px;
+  padding: 12px 0;
+
+  border-bottom: 1px solid var(--rs-border);
+}
+
+.rs-editor-setting-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.rs-editor-setting-title {
+  color: var(--rs-text);
+
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.rs-editor-setting-info p {
+  margin: 4px 0 0;
+
+  color: var(--rs-muted);
+
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.rs-editor-setting-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+
+  flex: 0 0 165px;
+
+  min-width: 0;
+}
+
+/* Select controls */
+
+.research-studio .rs-editor-setting-select {
+  width: 100%;
+  min-height: 31px;
+
+  padding: 5px 9px;
+
+  color: var(--rs-text);
+  background: var(--rs-background);
+
+  border: 1px solid var(--rs-border);
+  border-radius: 3px;
+
+  font: inherit;
+  font-size: 12px;
+
+  cursor: pointer;
+}
+
+.research-studio .rs-editor-setting-select:focus {
+  outline: 1px solid var(--rs-accent);
+  border-color: var(--rs-accent);
+}
+
+/* Checkbox controls */
+
+.research-studio .rs-editor-setting-checkbox {
+  appearance: auto;
+
+  width: 16px;
+  height: 16px;
+
+  padding: 0;
+  margin: 0 4px 0 0;
+
+  accent-color: var(--rs-accent);
+
+  cursor: pointer;
+}
+
+/* Font size and line-height sliders */
+
+.rs-editor-setting-range {
+  display: flex;
+  align-items: center;
+
+  width: 100%;
+  gap: 10px;
+}
+
+.research-studio .rs-editor-setting-range input {
+  appearance: auto;
+
+  flex: 1;
+
+  min-width: 0;
+  width: 100%;
+
+  padding: 0;
+  margin: 0;
+
+  background: transparent;
+  border: 0;
+
+  accent-color: var(--rs-accent);
+
+  cursor: pointer;
+}
+
+.rs-editor-setting-range output {
+  flex: 0 0 36px;
+
+  color: var(--rs-text);
+
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keyboard focus */
+
+.research-studio .rs-editor-setting-checkbox:focus-visible,
+.research-studio .rs-editor-setting-range input:focus-visible,
+.research-studio .rs-settings-reset:focus-visible {
+  outline: 2px solid var(--rs-accent);
+  outline-offset: 2px;
+}
+
+/* Compact settings layout */
+
+@media (max-width: 620px) {
+  .rs-editor-setting-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .rs-editor-setting-info {
+    flex-basis: 100%;
+  }
+
+  .rs-editor-setting-control {
+    flex: 0 1 200px;
+    justify-content: flex-start;
+  }
+}

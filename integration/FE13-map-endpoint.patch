@@ -1,0 +1,7 @@
+--- a/apps/api/src/QuantDesk.Api/Program.cs
++++ b/apps/api/src/QuantDesk.Api/Program.cs
+@@ -1210,3 +1210,4 @@
+ app.MapResearchDatasetAttachmentEndpoints();
+ app.MapResearchExecutionEndpoints();
++app.MapResearchLibraryEndpoints();
+ app.MapResearchWorkerAdmissionGate();

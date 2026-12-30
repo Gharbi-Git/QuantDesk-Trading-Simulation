@@ -1,0 +1,34 @@
+.rs-execution-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex-shrink: 0;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--rs-border);
+  background: var(--rs-panel);
+  color: var(--rs-text);
+  font-size: 12px;
+}
+
+.rs-execution-recovery > span {
+  flex: 1 1 280px;
+  overflow-wrap: anywhere;
+}
+
+.rs-execution-recovery select {
+  min-width: 0;
+  max-width: min(100%, 460px);
+  padding: 4px 8px;
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+  background: var(--rs-toolbar);
+  color: var(--rs-text);
+  font: inherit;
+}
+
+.research-studio .rs-execution-recovery button {
+  padding: 4px 10px;
+  border: 1px solid var(--rs-border);
+  color: var(--rs-accent);
+}

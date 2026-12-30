@@ -1,0 +1,147 @@
+
+/* Editor group container */
+
+.rs-editor-groups {
+  display: flex;
+  flex: 1 1 0;
+
+  min-width: 0;
+  min-height: 0;
+
+  overflow: hidden;
+}
+
+.rs-editor-groups-right {
+  flex-direction: row;
+}
+
+.rs-editor-groups-down {
+  flex-direction: column;
+}
+
+.rs-editor-group {
+  position: relative;
+
+  display: flex;
+  flex-direction: column;
+
+  min-width: 0;
+  min-height: 0;
+
+  overflow: hidden;
+
+  background: var(--rs-background);
+}
+
+/* Independent tab strips */
+
+.rs-group-tabbar {
+  display: flex;
+  align-items: stretch;
+
+  flex-shrink: 0;
+
+  min-width: 0;
+
+  background: var(--rs-toolbar);
+  border-bottom: 1px solid var(--rs-border);
+}
+
+.rs-group-tabbar .rs-tabs {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+
+  border-bottom: 0;
+}
+
+.rs-group-active .rs-group-tabbar {
+  box-shadow: inset 0 1px 0 var(--rs-accent);
+}
+
+.rs-editor-group .rs-editor {
+  flex: 1 1 0;
+
+  min-width: 0;
+  min-height: 0;
+
+  overflow: hidden;
+}
+
+.rs-editor-group .rs-breadcrumb {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.research-studio .rs-group-close {
+  width: 30px;
+  min-width: 30px;
+
+  flex-shrink: 0;
+
+  color: var(--rs-muted);
+
+  border-left: 1px solid var(--rs-border);
+}
+
+.research-studio .rs-group-close:hover {
+  color: var(--rs-text);
+  background: var(--rs-hover);
+}
+
+/* Separator */
+
+.rs-group-divider {
+  position: relative;
+
+  z-index: 4;
+
+  flex-shrink: 0;
+
+  touch-action: none;
+  user-select: none;
+
+  background: var(--rs-border);
+}
+
+.rs-group-divider-horizontal {
+  width: 4px;
+  cursor: col-resize;
+}
+
+.rs-group-divider-vertical {
+  height: 4px;
+  cursor: row-resize;
+}
+
+.rs-group-divider:hover,
+.rs-group-divider:active,
+.rs-group-divider:focus-visible {
+  background: var(--rs-accent);
+  outline: none;
+}
+
+/* Group drag destination */
+
+.rs-group-drop-target::after {
+  content: "";
+
+  position: absolute;
+  inset: 0;
+
+  z-index: 3;
+
+  border: 2px solid var(--rs-accent);
+
+  background: rgba(134, 169, 210, 0.08);
+
+  pointer-events: none;
+}
+
+.rs-group-number {
+  color: var(--rs-muted);
+
+  font-size: 11px;
+  white-space: nowrap;
+}

@@ -1,0 +1,8 @@
+{
+  "contractVersion": "1.0",
+  "error": {
+    "code": "REPORT_SEQUENCE_GAP",
+    "message": "Missing report.",
+    "retryable": true
+  }
+}

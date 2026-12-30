@@ -1,0 +1,314 @@
+{
+  "checkpoint": "M05 FE19 FE20 FE21 FE24",
+  "base": "Validated FE18 full replacements applied to user source bundle",
+  "description": "Replacement files relative to repository root; no deletions",
+  "policy": "mvp-003 opt-in local pilot",
+  "verified": {
+    "typescript": "passed",
+    "vitest": "61 files / 1984 tests (temporary runtime-Ajv config, no esbuild)",
+    "python_gate": "9 existing + 1 new cwd test passed with local interpreter path adaptation",
+    "dotnet_rust_docker_live": "not run; required before marking accepted"
+  },
+  "files": [
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchExecutionEndpoints.cs",
+      "sha256": "55245bcdadac2bf30bfcfa574ded9bc1ab5f8c3df85f8750938a49c1ca8759f8",
+      "bytes": 8559
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchExecutionRegistration.cs",
+      "sha256": "e680393a3c8b4b57351b69b972d0f63c6d62cbd1a96d0e5fbda44faf86c59734",
+      "bytes": 3980
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchRunConfigurationHttpContracts.cs",
+      "sha256": "4ee369eaab2c02f9437f3424bdc7fd1581bebe5b2b2371bc4d5e89bbf5a9d64d",
+      "bytes": 11335
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261224023000_ResearchRunWorkingDirectory.Designer.cs",
+      "sha256": "42aba2414c8b2852479379517a49085ecc061d0dfd560e6ed3737f1dc85b6609",
+      "bytes": 81859
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261224023000_ResearchRunWorkingDirectory.cs",
+      "sha256": "f3e8ffb2228e701441c69c073f2165daa190b1ac1c2342a1ccbefada037f8d70",
+      "bytes": 906
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/QuantDeskDbContextModelSnapshot.cs",
+      "sha256": "0edcf46dc63ef6bbb6f8400ca8e5077874893ae7162ebc7d09abf75e959f1b8a",
+      "bytes": 81763
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Contracts/ResearchRunConfigurationContracts.cs",
+      "sha256": "13c008e8c4db5d2978d09253fd552a260b18736bd483cdf50ad663e60f379d87",
+      "bytes": 4960
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Execution/ExecutionContracts.cs",
+      "sha256": "697885fbe3f9b79dcf0637c4dd0bb852193757d1e03c6207008b10afa9437d7c",
+      "bytes": 2415
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Execution/ResearchAssignmentAcceptanceContract.cs",
+      "sha256": "8cb22c2f6593cdc0c15b8baef58d0806cb28060fa8a721d262f0efff8b67cc47",
+      "bytes": 2448
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Execution/WorkerPrivateProtocol.cs",
+      "sha256": "4b19436c2cc88cfdc96e3c5d28305434270177dfc289fdced58bece1d6a97fe4",
+      "bytes": 16967
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/Entities/RunConfiguration.cs",
+      "sha256": "9db3b2dc59383d7154ae1c45cd1b21db2d43bd84ccd011bb2271f754c01d46b8",
+      "bytes": 8733
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Archives/NativeWorkspaceCapture.cs",
+      "sha256": "e1f12339a94911d2da2edc86a9df534cb31774c17edf021a523b966e59729cfd",
+      "bytes": 9900
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchAssignmentAcceptance.cs",
+      "sha256": "8805361273a59828233f57786aaa1d234202e9cfaa85745b9493d80a590f2b80",
+      "bytes": 43725
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchExecutionService.cs",
+      "sha256": "fb2b16859da7294ee6a7ee14a5abf91419de7ca65dcab9d63b1b037eb0d9ae09",
+      "bytes": 22276
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchNativeWorkspacePublication.cs",
+      "sha256": "256d6cfcbc2e8e2983af6dd5aaed9abef957b7c8cee100af7c321e7b3920d281",
+      "bytes": 7807
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchNeverAllocatedSettlement.cs",
+      "sha256": "f5aed69c184e727a6832cb4abf5eb64ce4d201848f43379a065db9da66228ee8",
+      "bytes": 5839
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchObservedRunSettlement.cs",
+      "sha256": "286ec526118a2c453837dee8e0b718b4116cf0734c0cd9b659261fb3c31ee7bb",
+      "bytes": 13407
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchRunConfigurationWriter.Mutations.cs",
+      "sha256": "06793975f0760c68c8d2677337ca92e27e56e382b9410dba6591158cf32a0f17",
+      "bytes": 10932
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchRunConfigurationWriter.cs",
+      "sha256": "59c513d1eceec48b26171b736bef67e69fb73282d3068f01e028c7c66c4888dd",
+      "bytes": 9332
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchWorkspaceService.cs",
+      "sha256": "f118f5fb46162c317917c2fc2603c9a4a273be01509f20db06e334dad38c4c6d",
+      "bytes": 17740
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/RunConfigurationConfiguration.cs",
+      "sha256": "867da8da5c697d901b9ed147e77efd5be7a81b4cd0846cebcee494344da110dd",
+      "bytes": 6883
+    },
+    {
+      "path": "apps/api/tests/QuantDesk.UnitTests/NativeWorkspaceCaptureTests.cs",
+      "sha256": "a5ab1b32ee4a1cec7301fb806b4d8da3662642a51304b0c056404e0cf62c47c9",
+      "bytes": 3768
+    },
+    {
+      "path": "apps/api/tests/QuantDesk.UnitTests/RunConfigurationTests.cs",
+      "sha256": "9a4b8f92e2b06798802d67177ebf6c1c13de4a102cce89fb400d296aafe56706",
+      "bytes": 22748
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchExecutionApi.ts",
+      "sha256": "0fcf285978b955ff3aaf8f06a16e193707bce3998e5129b41f51837e8dc4ce82",
+      "bytes": 30158
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchExecutionContracts.ts",
+      "sha256": "dc41a3b7fadf6ca6fc9d94acdc50f6d8d148c53fd2f2ffd2329d916ea9d60881",
+      "bytes": 4599
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchExecutionEvidence.ts",
+      "sha256": "c5d2c5ac44bfdeb97e584368f7b3eef5f69664c0d6777bc56031221722d63ae5",
+      "bytes": 13753
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchExecutionValidation.ts",
+      "sha256": "b1ee9b1dfacf50fa676424c06057b787afc125fc48e6afaad1959e8a9a57bccc",
+      "bytes": 20385
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchRunConfigurationCatalog.ts",
+      "sha256": "a9d52f9decf6d2564229007c981acb3629264352199591346cf1e8df4d855284",
+      "bytes": 19820
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchRunConfigurationMutations.ts",
+      "sha256": "9185cf385b735c4ea86d4b51472486e0f73ae1ebaedd705b385b08acee4706d2",
+      "bytes": 9569
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/explorer/WorkspaceExplorer.tsx",
+      "sha256": "ef5966f83341a7a314b3cb2039e55dca192c7c9498e9d5c26c366345922bfb32",
+      "bytes": 28771
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchRevisionRestoreControls.tsx",
+      "sha256": "84414c06bed302e3ce7d3e1916714b033347ee7983b3b2a0c4086cdb99f2851c",
+      "bytes": 13603
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionPlotsPanel.tsx",
+      "sha256": "77945c8356d5e3013230d49db7397f9678c5b07b31a1c00e01c880b87fe306c5",
+      "bytes": 12466
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionResultPanel.tsx",
+      "sha256": "8324a1023bc5237d274bd7cbf83bb8f928c53ea438dd3700e5511ad0d11277ab",
+      "bytes": 20919
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ServerRunConfigurationsDialog.tsx",
+      "sha256": "253280635e819cc8c494f20e66e0a1095b4dcf9f67a5c806cc8c8322321791ff",
+      "bytes": 33020
+    },
+    {
+      "path": "apps/web/src/features/strategies/hooks/useServerResearchWorkspace.ts",
+      "sha256": "27522ad872e1d8bf033d4f4d60046e61fc4cc6b0cbd56fc0354bdd9aa2731741",
+      "bytes": 27912
+    },
+    {
+      "path": "apps/web/src/features/strategies/pages/ResearchWorkbenchPage.tsx",
+      "sha256": "0fa948ceb3d30f12b5a1886041969fe0545cc1b2d7f3f6e166cfea9cb40bbd28",
+      "bytes": 87486
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchExecutionValidation.test.ts",
+      "sha256": "be7e078db905fa8f0d86f3aac59364147bfd181e10060cd5c81d2e1bf4d7c25b",
+      "bytes": 15947
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/serverExecutionTarget.test.ts",
+      "sha256": "b8ef5fab75448c1ba1bad45c56c08457771fb0518ff1f5c51f59b2bbf77fb5ed",
+      "bytes": 24084
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/serverResearchWorkspace.test.ts",
+      "sha256": "0125ce989f9c0739594ef8883651d33768e03cddfe80ac629d543bb8aafcba9d",
+      "bytes": 42784
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/serverExecutionTarget.ts",
+      "sha256": "71346d7441ebaa6b8cb1860dcb51ea165f34572859f9100f74509cc0c55fe589",
+      "bytes": 15492
+    },
+    {
+      "path": "contracts/json-schema/api/v1/research-execution-result.schema.json",
+      "sha256": "ab747fb20724845f43fc2cb3ff253193a2a91f60bb59331883f603bb9eb813ff",
+      "bytes": 11334
+    },
+    {
+      "path": "contracts/json-schema/api/v1/research-execution-submission.schema.json",
+      "sha256": "5eda727bbd243b7eea0e9bf69237773ad62abd505fc7c292fe76d0068239b0a3",
+      "bytes": 1981
+    },
+    {
+      "path": "contracts/json-schema/strategy/v1/research-execution-output-common.schema.json",
+      "sha256": "ea8a5b80f42f327673ebf97f2ca05060a70c12793ac8964d591da2987fc0fb11",
+      "bytes": 27150
+    },
+    {
+      "path": "docs/m05/FE18-native-archive-and-project-files.md",
+      "sha256": "520a4b96d3ea3281f9516cb9e04adec9cb7e2f994068c56dd60317bfd27f8f03",
+      "bytes": 9954
+    },
+    {
+      "path": "docs/m05/FE19-FE24-native-live-publication.md",
+      "sha256": "92a5ff55c161461ed73a0759d7ccf33dfa41a6dacf183e192b0305882eb8ddfb",
+      "bytes": 15559
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_container.rs",
+      "sha256": "0885cc2200b128d9e73a55c5e1d86c9a1c860d76688ee8c6f961d6472bddeb6b",
+      "bytes": 24883
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_inspection.rs",
+      "sha256": "fb09edb5565f7a306f8fc9f4d8991b30b33f1996108b401dd84731d03e92c6f9",
+      "bytes": 50170
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_source.rs",
+      "sha256": "6c01e0e8a10ff82e7d6cb9c0fd9de4f5fa277d34e29f53b78895534c758e8383",
+      "bytes": 16079
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_transport/owned_source_preparation.rs",
+      "sha256": "9b4b113a8c5b70ba2163d8fa172cfc1a23938e481a6e52d32ce5c380f1bf7250",
+      "bytes": 47755
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_transport/recovery.rs",
+      "sha256": "70db9590d8cc01630558980983a54ddd65858775a4f9e5e65983c73d39546baa",
+      "bytes": 34615
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/docker_transport/termination_acceptance/e6_remaining/d_dependency_acceptance.rs",
+      "sha256": "0a52c32781f2017e7e5ae0f1131fd1efa9f0aa251a63db83cfed90de39cdfbda",
+      "bytes": 39802
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/owned_script_attempt.rs",
+      "sha256": "1429ca4c1097078161efdcbe7f1292ac8a5745dcd99180b809ca148aefa67656",
+      "bytes": 13326
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/sandbox_specification.rs",
+      "sha256": "c5e151c4e130c7c030092c5827af58d3667386f9144c691393b5521a2ff1c495",
+      "bytes": 18803
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/script_gate.py",
+      "sha256": "90465e53d897ea235413a209cc8d4181aeed66a5a26575147e0b55d88c511083",
+      "bytes": 9232
+    },
+    {
+      "path": "services/strategy-runner/src/worker/contracts.rs",
+      "sha256": "a97c36fb0bcdcbaa3e2d6075917f01a358f2336ec57ce5acb3f93746cc1af0bf",
+      "bytes": 23641
+    },
+    {
+      "path": "services/strategy-runner/src/worker/native.rs",
+      "sha256": "ba2cdacef5683febb36a5cfb055bf6cc29a45815a5637f684144f1742556a707",
+      "bytes": 23008
+    },
+    {
+      "path": "services/strategy-runner/src/worker/service.rs",
+      "sha256": "c1338edd4be7865bf39a4cf4c75273b44b80f49f5cc9e3a1feaafe70d1ee33a5",
+      "bytes": 82728
+    },
+    {
+      "path": "services/strategy-runner/tests/sandbox_specification.rs",
+      "sha256": "0f62e65f22688d85055c126038a231ce330de4483a4e041ff3ee44d0818ccbe4",
+      "bytes": 20032
+    },
+    {
+      "path": "services/strategy-runner/tests/script_gate_acceptance.py",
+      "sha256": "65afd7e1d240237543a1855c26e74fc89b6b0679beb32cf9140bed310363ba2b",
+      "bytes": 14555
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/Start-I7FPilot.ps1",
+      "sha256": "0d63d605b45c6bd9465b21cdf0983af8a813a97cb18c28648e73e7c3d5445631",
+      "bytes": 13488
+    }
+  ]
+}

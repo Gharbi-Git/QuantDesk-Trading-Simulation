@@ -1,0 +1,250 @@
+﻿.research-studio {
+  --rs-motion-fast: 120ms;
+  --rs-motion-normal: 200ms;
+  --rs-motion-page: 220ms;
+  --rs-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  animation: rs-page-enter var(--rs-motion-page) ease-out both;
+}
+
+/* Animated panels */
+
+.qd-animated-panel {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.qd-animated-horizontal {
+  flex-direction: row;
+  transition: width var(--rs-motion-normal) var(--rs-motion-ease);
+}
+
+.qd-animated-vertical {
+  flex-direction: column;
+  width: 100%;
+  transition: height var(--rs-motion-normal) var(--rs-motion-ease);
+}
+
+.qd-animated-panel-content {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  opacity: 1;
+  transition: opacity 140ms ease;
+}
+
+.qd-animated-horizontal .qd-animated-panel-content {
+  flex-direction: column;
+  height: 100%;
+}
+
+.qd-animated-vertical .qd-animated-panel-content {
+  flex-direction: row;
+  width: 100%;
+}
+
+.qd-panel-closed .qd-animated-panel-content {
+  opacity: 0;
+}
+
+.qd-animated-horizontal .rs-explorer {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  flex: 1 1 auto !important;
+}
+
+.qd-animated-vertical .rs-output {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* Disable transitions during manual resizing */
+
+.qd-animated-panel[data-resizing="true"],
+.qd-animated-panel[data-resizing="true"] .qd-animated-panel-content {
+  transition: none;
+}
+
+/* Settings dialog */
+
+.research-studio .rs-settings-dialog[open] {
+  animation: rs-settings-enter 180ms var(--rs-motion-ease) both;
+}
+
+.research-studio .rs-settings-dialog::backdrop {
+  animation: rs-fade-enter 150ms ease-out both;
+}
+
+.research-studio .rs-settings-shell {
+  height: min(620px, 88vh);
+  max-height: 88vh;
+}
+
+.research-studio .rs-settings-body {
+  overflow: hidden;
+}
+
+.research-studio .rs-settings-content {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+.rs-settings-content > section {
+  animation: rs-section-enter 160ms var(--rs-motion-ease) both;
+}
+
+/* Button and tree interactions */
+
+.research-studio :is(
+  .rs-activity-button,
+  .rs-tool-button,
+  .rs-icon-button,
+  .rs-settings-category-button,
+  .rs-settings-reset,
+  .rs-preference-action,
+  .rs-theme-option,
+  .rs-shortcut-binding,
+  .rs-tree-row,
+  .rs-tab-close
+) {
+  transition:
+    background-color var(--rs-motion-fast) ease,
+    color var(--rs-motion-fast) ease,
+    border-color var(--rs-motion-fast) ease;
+}
+
+/* Animations */
+
+@keyframes rs-page-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rs-settings-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes rs-fade-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rs-section-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Responsive layout */
+
+@media (max-width: 620px) {
+  .research-studio .rs-settings-body {
+    overflow-y: auto;
+  }
+
+  .research-studio .rs-settings-content {
+    overflow: visible;
+  }
+}
+
+/* Reduced-motion accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+  .research-studio,
+  .research-studio .rs-settings-dialog[open],
+  .research-studio .rs-settings-dialog::backdrop,
+  .rs-settings-content > section {
+    animation: none !important;
+  }
+
+  .qd-animated-panel,
+  .qd-animated-panel-content,
+  .research-studio :is(
+    .rs-activity-button,
+    .rs-tool-button,
+    .rs-icon-button,
+    .rs-settings-category-button,
+    .rs-settings-reset,
+    .rs-preference-action,
+    .rs-theme-option,
+    .rs-shortcut-binding,
+    .rs-tree-row,
+    .rs-tab-close
+  ) {
+    transition: none !important;
+  }
+}
+
+/* Phase 2.7 - Animated panel layout correction */
+
+.research-studio .qd-animated-panel {
+  position: relative;
+  flex: 0 0 auto;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.research-studio .qd-animated-panel-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.research-studio .qd-animated-horizontal
+.qd-animated-panel-content {
+  height: 100%;
+}
+
+.research-studio .qd-animated-vertical
+.qd-animated-panel-content {
+  width: 100%;
+}
+
+.research-studio .qd-animated-panel-content > .rs-explorer,
+.research-studio .qd-animated-panel-content > .rs-output {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+}
+
+.research-studio .rs-workbench,
+.research-studio .rs-editor-area {
+  min-width: 0;
+  min-height: 0;
+}
+

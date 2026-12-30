@@ -1,0 +1,10 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "eventSequence": 4,
+  "occurredAt": "2026-11-30T17:00:04Z",
+  "type": "PROGRESS",
+  "payload": {
+    "fraction": 1.1
+  }
+}

@@ -1,0 +1,277 @@
+/* ============================================================
+   QUANTDESK — Server run configuration editor
+   ============================================================ */
+
+.research-studio .src-config-dialog {
+  width: min(1060px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+}
+
+.src-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.src-heading > svg {
+  flex-shrink: 0;
+  color: var(--rs-accent);
+}
+
+.src-heading small {
+  color: var(--rs-muted);
+  font-size: 11px;
+}
+
+.src-status {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+
+  padding: 9px 16px;
+
+  background: var(--rs-background);
+  border-bottom: 1px solid var(--rs-border);
+
+  font-size: 11px;
+  color: var(--rs-muted);
+}
+
+.src-config-dialog .rs-run-config-body {
+  grid-template-columns:
+    minmax(230px, 29%)
+    minmax(0, 1fr);
+
+  min-height: 450px;
+}
+
+.src-config-dialog .src-list {
+  max-height: 520px;
+}
+
+.src-config-dialog .src-item {
+  align-items: flex-start;
+  padding: 10px 8px;
+}
+
+.src-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+
+  flex: 1;
+  min-width: 0;
+}
+
+.src-item-content strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.src-item-content small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  color: var(--rs-muted);
+  font-size: 11px;
+}
+
+.src-empty-list {
+  padding: 12px 8px;
+  color: var(--rs-muted);
+  font-size: 12px;
+}
+
+.src-editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.src-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.src-profile-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+
+  gap: 12px;
+}
+
+.src-config-dialog .src-parameter-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.research-studio .src-parameter-toggle input {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--rs-accent);
+}
+
+.research-studio .src-json {
+  box-sizing: border-box;
+
+  width: 100%;
+  min-height: 175px;
+  max-height: 340px;
+
+  padding: 12px;
+  resize: vertical;
+
+  background: var(--rs-background);
+  color: var(--rs-text);
+
+  border: 1px solid var(--rs-border);
+  border-radius: 4px;
+
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.research-studio .src-json:focus-visible {
+  outline: 1px solid var(--rs-accent);
+}
+
+.research-studio .src-json[aria-invalid="true"] {
+  border-color: var(--rs-danger);
+}
+
+.src-json[readonly] {
+  opacity: 0.8;
+}
+
+.src-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+
+  gap: 8px;
+  padding-top: 12px;
+
+  border-top: 1px solid var(--rs-border);
+}
+
+.src-config-dialog .rs-run-config-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  gap: 7px;
+}
+
+.src-delete-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+
+  gap: 8px;
+  padding: 12px 0;
+
+  border-top: 1px solid var(--rs-border);
+}
+
+.src-delete-area p {
+  flex-basis: 100%;
+  margin: 0 0 5px;
+
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.research-studio .src-danger-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+
+  padding: 7px 11px;
+
+  color: var(--rs-danger);
+  border: 1px solid var(--rs-danger);
+  border-radius: 4px;
+
+  font-size: 12px;
+}
+
+.src-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+
+  padding: 10px;
+
+  border: 1px solid var(--rs-accent);
+  border-radius: 4px;
+
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.src-warning > svg {
+  flex-shrink: 0;
+  color: #c7aa70;
+}
+
+.src-notice {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rs-border);
+
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.src-config-dialog .src-success {
+  color: var(--rs-success, #81b995);
+}
+
+.src-config-dialog .src-error,
+.src-config-dialog .src-invalid {
+  color: var(--rs-danger, #d88989);
+}
+
+.src-info {
+  color: var(--rs-muted);
+}
+
+.src-config-dialog button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (max-width: 720px) {
+  .src-config-dialog .rs-run-config-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .src-config-dialog .src-list {
+    max-height: 180px;
+  }
+
+  .src-profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

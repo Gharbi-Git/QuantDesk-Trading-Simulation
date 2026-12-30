@@ -1,0 +1,137 @@
+{
+  "name": "QuantDesk M05 FE15B + FE17B-F bounded file workflow",
+  "prerequisite": "FE11R4/FE11R5 + FE15A + UX01\u2013UX06/FE17A overlays",
+  "scope": "Complete changed-file overlay for bounded stdout-backed exports. Full-native artifact storage is not included.",
+  "files": [
+    {
+      "path": "FE15B-FE17_BOUNDED_README.md",
+      "sha256": "a5e67e34de678cfaae4d7680990d3d72f596241f25b464fe411c57f8b6704339",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "FE17_VALIDATION.md",
+      "sha256": "c0c9433b4e5b812ec539213a192e3656e617c61f10e9666efacbff0089590498",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/explorer/ProjectRunOutputs.tsx",
+      "sha256": "325dd8bfccf190e51a84e5c151bc86d5edc7d84e97e3d56c55f3e0b7ca9d0c3d",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/explorer/WorkspaceExplorer.tsx",
+      "sha256": "add4960787c41491435c651b1f390ab6f02674d5e9c1afe78901a3115026fdf9",
+      "previousNormalizedSha256": "129591332f237632b8dc5d54f812f577be2055b3a6b594931d64ac43a714cbbe"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionPlotsPanel.tsx",
+      "sha256": "466b0e402fe736a380fad17c8c7c84a71390abbb6175efb92f85c43096b084d3",
+      "previousNormalizedSha256": "05f533ac1cf03d1c488148362bba8032d58f6199bb43d104b4980c1f7305fa63"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/GeneratedFileList.tsx",
+      "sha256": "4ce1f03f2cb84fa3c985af7884bedab5b57f9ac6b3926705660131f2c03aa85d",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/generated-files.css",
+      "sha256": "9048ad174b3a08931e99b23eee9fcca7096be07255942a40090b210ee778b465",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/hooks/serverWorkbenchWorkspace.ts",
+      "sha256": "e61343de8256f4e0e2e32d7843fbcecd3478b423fd403a0199964b2ca8f888f7",
+      "previousNormalizedSha256": "4cf5ea08e0b1ed3015bc8b1f4466edf06fd9ac99a08208f24438bb8792fd2327"
+    },
+    {
+      "path": "apps/web/src/features/strategies/hooks/useResearchWorkspace.ts",
+      "sha256": "6db11143e9849a4a5637da62749d8de9dbad36ed259c7aba6021f8fbc4da1ed1",
+      "previousNormalizedSha256": "51f159ccc3899dc263033775de3d8f0813fa6320ca7cfe04bae78e3cfeafdb57"
+    },
+    {
+      "path": "apps/web/src/features/strategies/pages/ResearchWorkbenchPage.tsx",
+      "sha256": "14e1381abb7b77fb025ca9deaf3556de7aca7b23ebf8b13f858527aa71195320",
+      "previousNormalizedSha256": "ace8c057fdfec3e882e21e1baa8804963482bcc6f202736261ef6bef14a5d216"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchGeneratedFiles.test.ts",
+      "sha256": "ed56d7889f69dace23057c1122cf36b12f9d8f506d5f10e4964dbcb80dde2436",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/serverWorkbenchWorkspace.test.ts",
+      "sha256": "d4cf90f6f10b67501322e17671fb89b2567e1b0fac27330f7266ffc2a06028de",
+      "previousNormalizedSha256": "8d88faadd3df6082f2f7e2d92206f11b43ef585ee94616b9f57ff95dee9c0f1d"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchConsolePresentation.ts",
+      "sha256": "3c61aa207fff33312c09f0b706cc4964d623f7cb0c4b225063d6a0cf9a153691",
+      "previousNormalizedSha256": "6d229467d73b2eb8e8b73e3b2a98d795d5dcede7c4f100a14e964b30cf85de8c"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchGeneratedFiles.ts",
+      "sha256": "1a44cb553e5701c4dc7d591cad2cccf47c2d0c3a87abfd0b17e8d234890a6e61",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchPlots.ts",
+      "sha256": "74ea00b1b1e8a551df29dd70d35b8048356393b14c8a4810d67ff17effe55467",
+      "previousNormalizedSha256": "adee177cc7fb21d4d8554ae8b9ce00adf1ae95795bb34c57dd0fc3bd0c0ce33a"
+    },
+    {
+      "path": "examples/fe17-file-integration/data/prices.csv",
+      "sha256": "51053ca70cf89cd5465f552ce0d9b9fa0e2dc42402c0fc4a745db4554b78bb3e",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "examples/fe17-file-integration/main.py",
+      "sha256": "63c8600e0e4d7711be7d514e12277cf1f3b3f95d39ed12127391abd074a2412e",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "examples/fe17-file-integration/models/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "examples/fe17-file-integration/models/analytics.py",
+      "sha256": "ba73cd0b352ce5b7a74b4b169aed4464b04f9612c8d46ec88e55fb169f2bd8e7",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "examples/fe17-file-integration/quantdesk_files.py",
+      "sha256": "3161b8ade4bd817ee745486e37a8a78164d7224e464f8057019cabc8097a4866",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "examples/fe17-file-integration/requirements.txt",
+      "sha256": "9b53864895c8eca48fd866f214876af3e485598dd849727a9e540df0c5cb17b2",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "examples/fe17-file-integration/reuse.py",
+      "sha256": "2b754f2d6be751e9aeb8b11e11598889cb4c75fdee0b32772a06092848990739",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "services/strategy-runner/src/runtime/script_gate.py",
+      "sha256": "7da56f81d8bedf2a6ebd956d6d91fdde157d529e54fe5360a1243dd8f71b372b",
+      "previousNormalizedSha256": "f878eef7dfd9d646d89fbb5d8bcdc79790454321dde662136955f28d158947bb"
+    },
+    {
+      "path": "services/strategy-runner/tests/generated_file_export_acceptance.py",
+      "sha256": "5aa1777f3ed800497911f6340e2e0c462345d858dba240d3e16dc0bff42fcf85",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/research_environment_parquet.py",
+      "sha256": "d04113ce62440163a6ea726fa3d13a339f202c107e355312d724e7a7bb11ef93",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "services/strategy-runner/tools/acceptance/test_research_environment_parquet.py",
+      "sha256": "6a6de7df8deb39e5c89298066e532535cf2579166d82208b33bffd122b399470",
+      "previousNormalizedSha256": null
+    }
+  ]
+}

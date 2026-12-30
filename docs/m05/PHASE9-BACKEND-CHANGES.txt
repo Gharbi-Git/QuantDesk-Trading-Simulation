@@ -1,0 +1,22 @@
+Phase 9 backend admission foundation only (not full backend integration)
+Baseline ZIP commit: a970755d01a4dcd91985d49c61d8bd3e1b8f83cf
+
+MODIFIED e29ee2d37a7fd1e8a2fb00cb7e09e1fbf6e0987ffe057654587eda6fa989d622  apps/api/src/QuantDesk.Api/Program.cs
+NEW      b32cde03a61f5abb6ebeff8c38f396fb2af5b88acdbe267e2e6db1eba91a1db4  apps/api/src/QuantDesk.Api/Research/ResearchExecutionEndpoints.cs
+NEW      4272b3a96e41015afd95e3b523c76f2e43422c96c5ec42e432de9bbb1e8d25ea  apps/api/src/QuantDesk.Api/Research/ResearchExecutionRegistration.cs
+NEW      74c2eb586a85a5bda5599496ab29f5d6c17d3ecba980be919c0645a486bdc191  apps/api/src/QuantDesk.Api/Research/ResearchWorkerAdmissionGate.cs
+NEW      a8f1b43a4b4a5f95c51e5d238845710863fcb028d43feeae01ef2b08372ba5bb  apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261211170000_ResearchExecutionAdmission.Designer.cs
+NEW      874af9c877223c129434fa70a632e7f404232d29b6fd96dfa2c87d1997c54cbe  apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/20261211170000_ResearchExecutionAdmission.cs
+MODIFIED 50399da93e488d227aeaf305d9094e484618f637882a64d3282982cdf8c634b8  apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/Migrations/QuantDeskDbContextModelSnapshot.cs
+MODIFIED 65ae7ef17955446367276b5f0efdb4fd1cd3bc98b0d28ba7fc327bcac7aa8b4c  apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/QuantDeskDbContext.cs
+NEW      d56294298b95f24db447bf31d0e025be246f7f69250656811b7a7b1ab841f317  apps/api/src/QuantDesk.Modules/StrategyRegistry/Application/Execution/ExecutionContracts.cs
+NEW      3e5bc240aff7615f9a2a840f01ecdaab50e39f50d6e1d056dee0d1fb4eef0767  apps/api/src/QuantDesk.Modules/StrategyRegistry/Domain/Execution/ResearchExecution.cs
+NEW      9ec41ad854e85e1fe6382921e3dcfd60f1fc7732247659bdd5f6068798d9ba43  apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchExecutionConfiguration.cs
+NEW      e85e31309db21a559ce91f4790868c82415349d7deb35e5c3a26dcf68a164e7d  apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchExecutionService.cs
+MODIFIED 16d1797a2349c1c7e012916edbaaed2a59fd666b129efb9625bc543ad821e5cc  apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/ResearchProjectConfiguration.cs
+MODIFIED 99795edc14d9f41af7c6ea8df225dadbb6c0a7a269d36299480f92887e2bb377  apps/api/src/QuantDesk.Modules/StrategyRegistry/Infrastructure/Persistence/WorkspaceRevisionConfiguration.cs
+NEW      8db1916fb6fbf58c1e721c9d4317a3bb18e542e21087a4796654f21b911a7cd9  apps/api/tests/QuantDesk.IntegrationTests/ResearchExecutionAdmissionHttpTests.cs
+NEW      d608a638546f81da5d63035a0244e636396d9e5f082fd7e3acb51519c51b8a09  apps/api/tests/QuantDesk.IntegrationTests/ResearchExecutionAdmissionPersistenceTests.cs
+NEW      0d8d7df476b5ba4a8f4792a3bce7cdfbc6ba1be2970021d6247677c793307e1e  apps/api/tests/QuantDesk.UnitTests/ResearchExecutionAdmissionTests.cs
+NEW      6838abdb4745e9ffac5a01c45a48fde2bce4ce55131cad10a9c1bf3601e0a571  docs/m05/PHASE9-BACKEND-ADMISSION.md
+NEW      bbeea759972f73917158304fc61ef2d166ecd2bd3659696d70e52e221e1e9112  docs/m05/PHASE9-BACKEND-REFERENCE-VALIDATION.txt

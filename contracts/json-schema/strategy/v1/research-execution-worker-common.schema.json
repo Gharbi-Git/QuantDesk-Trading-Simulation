@@ -1,0 +1,898 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json",
+  "$defs": {
+    "stopDirective": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/stopReason"
+        },
+        "requestedAt": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+        },
+        "stateRevision": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/positiveCount"
+        }
+      },
+      "required": [
+        "reason",
+        "requestedAt",
+        "stateRevision"
+      ],
+      "additionalProperties": false
+    },
+    "cleanupEvidence": {
+      "type": "object",
+      "properties": {
+        "sandboxDisposition": {
+          "enum": [
+            "NEVER_CREATED",
+            "REMOVED"
+          ]
+        },
+        "evidenceRef": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        },
+        "verifiedAt": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+        }
+      },
+      "required": [
+        "sandboxDisposition",
+        "evidenceRef",
+        "verifiedAt"
+      ],
+      "additionalProperties": false
+    },
+    "stagedArtifact": {
+      "type": "object",
+      "properties": {
+        "relativePath": {
+          "allOf": [
+            {
+              "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/relativePath"
+            },
+            {
+              "not": {
+                "pattern": "(?:^|/)[Qq][Uu][Aa][Nn][Tt][Dd][Ee][Ss][Kk]-[Rr][Ee][Ss][Uu][Ll][Tt][Ss]\\.[Jj][Ss][Oo][Nn](?![\\s\\S])"
+              }
+            }
+          ]
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?!\\.{1,2}(?![\\s\\S]))[^/\\\\:\\x00-\\x1f\\x7f]+(?![\\s\\S])"
+        },
+        "mediaType": {
+          "enum": [
+            "text/csv",
+            "image/png",
+            "application/json",
+            "application/vnd.apache.parquet",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/pdf",
+            "application/octet-stream"
+          ]
+        },
+        "sizeBytes": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/count"
+        },
+        "contentDigest": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/digest"
+        },
+        "createdAt": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/timestamp"
+        },
+        "storageRef": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/id"
+        }
+      },
+      "required": [
+        "relativePath",
+        "displayName",
+        "mediaType",
+        "sizeBytes",
+        "contentDigest",
+        "createdAt",
+        "storageRef"
+      ],
+      "additionalProperties": false
+    },
+    "artifactCollection": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "DISABLED",
+            "NOT_APPLICABLE",
+            "COMPLETE",
+            "PARTIAL",
+            "UNAVAILABLE"
+          ]
+        },
+        "reason": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/collectionReason"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/stagedArtifact"
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "status",
+        "entries"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "PARTIAL"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "DISABLED"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "NOT_APPLICABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "COMPLETE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "DISABLED"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "entries": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "NOT_APPLICABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "entries": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "entries": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "structuredCollection": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "DISABLED",
+            "NOT_APPLICABLE",
+            "COMPLETE",
+            "PARTIAL",
+            "UNAVAILABLE"
+          ]
+        },
+        "reason": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/collectionReason"
+        },
+        "document": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-user-results.schema.json"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "PARTIAL"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "DISABLED"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "NOT_APPLICABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "COMPLETE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "COMPLETE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "document"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "DISABLED"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "document"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "NOT_APPLICABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "document"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "document"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "exitProcess": {
+      "allOf": [
+        {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+        },
+        {
+          "properties": {
+            "launched": {
+              "const": true
+            }
+          },
+          "required": [
+            "startedAt",
+            "exitedAt"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "exitCode"
+              ]
+            },
+            {
+              "required": [
+                "terminationSignal"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "terminalProposal": {
+      "type": "object",
+      "properties": {
+        "proposedState": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/terminalState"
+        },
+        "process": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+        },
+        "output": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/output"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/diagnostic"
+              },
+              {
+                "properties": {
+                  "origin": {
+                    "enum": [
+                      "USER_CODE",
+                      "SUPERVISOR"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "maxItems": 128
+        },
+        "structuredResults": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/structuredCollection"
+        },
+        "artifacts": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/artifactCollection"
+        },
+        "resourceUsage": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/resourceUsage"
+        },
+        "cleanupEvidence": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-common.schema.json#/$defs/cleanupEvidence"
+        },
+        "stopReason": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/stopReason"
+        },
+        "error": {
+          "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-common.schema.json#/$defs/error"
+        }
+      },
+      "required": [
+        "proposedState",
+        "process",
+        "output",
+        "diagnostics",
+        "structuredResults",
+        "artifacts",
+        "resourceUsage",
+        "cleanupEvidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "proposedState": {
+                "const": "SUCCEEDED"
+              }
+            },
+            "required": [
+              "proposedState"
+            ]
+          },
+          "then": {
+            "properties": {
+              "process": {
+                "allOf": [
+                  {
+                    "allOf": [
+                      {
+                        "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+                      },
+                      {
+                        "properties": {
+                          "launched": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "startedAt",
+                          "exitedAt"
+                        ],
+                        "oneOf": [
+                          {
+                            "required": [
+                              "exitCode"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "terminationSignal"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "exitCode": {
+                        "const": 0
+                      }
+                    },
+                    "required": [
+                      "exitCode"
+                    ]
+                  }
+                ]
+              },
+              "output": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "COMPLETE",
+                      "PARTIAL",
+                      "UNAVAILABLE"
+                    ]
+                  }
+                }
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "stopReason"
+                  ]
+                },
+                {
+                  "required": [
+                    "error"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "proposedState": {
+                "const": "FAILED"
+              }
+            },
+            "required": [
+              "proposedState"
+            ]
+          },
+          "then": {
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "stopReason": {
+                "enum": [
+                  "RESOURCE_LIMIT",
+                  "POLICY_REVOKED",
+                  "INFRASTRUCTURE_FAILURE"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "proposedState": {
+                "const": "CANCELLED"
+              }
+            },
+            "required": [
+              "proposedState"
+            ]
+          },
+          "then": {
+            "required": [
+              "stopReason"
+            ],
+            "properties": {
+              "stopReason": {
+                "const": "USER_CANCELLED"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "proposedState": {
+                "const": "TIMED_OUT"
+              }
+            },
+            "required": [
+              "proposedState"
+            ]
+          },
+          "then": {
+            "required": [
+              "stopReason"
+            ],
+            "properties": {
+              "stopReason": {
+                "const": "DEADLINE_EXCEEDED"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "process": {
+                "properties": {
+                  "launched": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "output": {
+                "properties": {
+                  "status": {
+                    "const": "NOT_APPLICABLE"
+                  }
+                }
+              },
+              "structuredResults": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "DISABLED",
+                      "NOT_APPLICABLE"
+                    ]
+                  }
+                }
+              },
+              "artifacts": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "DISABLED",
+                      "NOT_APPLICABLE"
+                    ]
+                  }
+                }
+              },
+              "resourceUsage": {
+                "maxProperties": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "process": {
+                "properties": {
+                  "launched": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "process": {
+                "allOf": [
+                  {
+                    "$ref": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-output-common.schema.json#/$defs/process"
+                  },
+                  {
+                    "properties": {
+                      "launched": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "startedAt",
+                      "exitedAt"
+                    ],
+                    "oneOf": [
+                      {
+                        "required": [
+                          "exitCode"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "terminationSignal"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "cleanupEvidence": {
+                "properties": {
+                  "sandboxDisposition": {
+                    "const": "REMOVED"
+                  }
+                }
+              },
+              "output": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "COMPLETE",
+                      "PARTIAL",
+                      "UNAVAILABLE"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "cleanupEvidence": {
+                "properties": {
+                  "sandboxDisposition": {
+                    "const": "NEVER_CREATED"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "process": {
+                "properties": {
+                  "launched": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

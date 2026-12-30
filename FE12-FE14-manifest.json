@@ -1,0 +1,110 @@
+{
+  "checkpoint": "M05-FE12-FE14",
+  "files": [
+    {
+      "path": "FE12-FE14_README.md",
+      "originalSha256": null,
+      "replacementSha256": "3cfc69f1b0f8487bb383bb26576da54dfcdde87e7886e2d3c68854ddd6e8e4b2"
+    },
+    {
+      "path": "apps/api/src/QuantDesk.Api/Research/ResearchLibraryEndpoints.cs",
+      "originalSha256": null,
+      "replacementSha256": "613746b1a36040d0430667c2e024aa37616b8ba72a7eb1cfa3b944d0ba79aa39"
+    },
+    {
+      "path": "apps/api/tests/QuantDesk.IntegrationTests/ResearchLibraryLockTests.cs",
+      "originalSha256": null,
+      "replacementSha256": "20aa0022b0ff6d64ffa08378ee276a9162e532bfe21cc69b40e37e0e04a16914"
+    },
+    {
+      "path": "apps/web/src/features/strategies/api/researchLibraryApi.ts",
+      "originalSha256": null,
+      "replacementSha256": "3be0d03c989792f9674e0d31131fc706120282b5ef819474dbc0afa4da451a9a"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionBottomPanel.tsx",
+      "originalSha256": "a912e21a863ca79e1140fc65b826ca7495e50f6feb4b41be490e0430512b8e92",
+      "replacementSha256": "0c2775706a9a9ade3d2fb444f21c5355f05488938bd945f9aa34471ad493ea50"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionPlotsPanel.tsx",
+      "originalSha256": null,
+      "replacementSha256": "7c7977b978cb794f11ff5f7c5d7a446ec790fead3d9941463dba78d38602ab07"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionResultPanel.tsx",
+      "originalSha256": "a58c983eb285160babc44e7eb3343bb953ccd33b3ac7d295ac78e218a4e2db88",
+      "replacementSha256": "31ae6fa2f9186413fba8d6829b5cf01595df69a56c5ec585a9c5e5ad2d7f2d07"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/LibraryManager.tsx",
+      "originalSha256": "62b0dfc0721a77b39104f61b961f4317bcb1cad17e408e44a9d06684c0fe74a0",
+      "replacementSha256": "bc1e28591ddbcf84846315a4d2c719097c45d30594ab25ea49cc59ba34e4a62d"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/execution-bottom-panel.css",
+      "originalSha256": "1633bdca62b09842bda562b2691e9f9ecb79248227e208e25409da1b5dc4e21d",
+      "replacementSha256": "b14e862a7e36e6c9ac4b51f948352bb909939d91bcda1d4ed01f41d6b6c18e47"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/execution-plots-panel.css",
+      "originalSha256": null,
+      "replacementSha256": "0b1a475ef438856aad2251c4772ff2c2534495254ba746b9e12994ff0ddb6841"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/library-manager.css",
+      "originalSha256": "2b641c12812fc70af371879fdc40d75e5f5b1c02aca9540d32a1b54e6fca04fc",
+      "replacementSha256": "5f2eafb562f138383340c1f6b121f147971ff4b52541aff765804c7f5ba2ff3d"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchConsolePresentation.test.ts",
+      "originalSha256": null,
+      "replacementSha256": "37515b8ec4df8f6788a4fe2f7b6e7a575539ae59149879a4062f2a4f2ac4a1a8"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchLibraryCatalog.test.ts",
+      "originalSha256": null,
+      "replacementSha256": "8aad03b047619dbc037238225407354acbbc4de6efab624c901c6a6d1b0f1d3b"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchPlots.test.ts",
+      "originalSha256": null,
+      "replacementSha256": "f63929f5738fd71c8544356701f15f7d79e6cd89a46d1f6f1b2d2749b62b15dc"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchConsolePresentation.ts",
+      "originalSha256": null,
+      "replacementSha256": "f4cc261e510332fa21ab2dd5d7d3ca04c66bbeacb58f50b4690d8691be93a207"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchDownload.ts",
+      "originalSha256": null,
+      "replacementSha256": "3bc60614ea0489973747f898b7c16cf0a8188a85a197e1bf51d39e11693fc02e"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchLibraryCatalog.ts",
+      "originalSha256": null,
+      "replacementSha256": "f994fae3836c766963c2f57da4958fe066267ed67741d2ce803ce7310e861e44"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchPlots.ts",
+      "originalSha256": null,
+      "replacementSha256": "002ff6feb36b6b6ae277ffa0e67c2eeeb8062404b4e14a0c6fda8815beb086cf"
+    },
+    {
+      "path": "examples/fe14_matplotlib_plot.py",
+      "originalSha256": null,
+      "replacementSha256": "08b9f70dfc41b34dff2761bce4b8e82a9cc8fe6793cb89b5267ecc154d87d395"
+    },
+    {
+      "path": "examples/fe14_research_plot.py",
+      "originalSha256": null,
+      "replacementSha256": "b61a06cb5c0ac04d69ee1d7b3e6b880699016e81d0324aeec2d050019411a1be"
+    },
+    {
+      "path": "integration/FE13-map-endpoint.patch",
+      "originalSha256": null,
+      "replacementSha256": "3fce4c1e87f6a74533f749b2a2eca71f749d2bb87b913140fb11007c226db6ee"
+    }
+  ]
+}

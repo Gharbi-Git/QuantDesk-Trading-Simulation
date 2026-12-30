@@ -1,0 +1,4 @@
+P9B.8 restricted native acceptance driver — all files new. SHA-256 of packaged bytes:
+041e912ff240d17beaf5eb215badde4023df7a6e3e081b202dd29625fd2ab9c3  services/strategy-runner/tools/acceptance/p9b_native.py
+672808b4a84e3683c817971a64d019dd16c5effd55c5a26738a825fe924d3c72  services/strategy-runner/tools/acceptance/test_p9b_native.py
+b4c1e2a9b05e4f2f4c0bd9c59f310b848cf6d1c74eb77e98683da0e495696e36  docs/m05/PHASE9B-INTEGRATED-NATIVE-ACCEPTANCE.md

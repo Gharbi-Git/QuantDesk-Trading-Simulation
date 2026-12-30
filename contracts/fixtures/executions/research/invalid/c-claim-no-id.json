@@ -1,0 +1,9 @@
+{
+  "contractVersion": "1.0",
+  "workerId": "worker-linux-001",
+  "capabilities": [
+    "python-entrypoint",
+    "process-output",
+    "cancellation"
+  ]
+}

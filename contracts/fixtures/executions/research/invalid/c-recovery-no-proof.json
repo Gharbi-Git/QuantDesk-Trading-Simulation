@@ -1,0 +1,7 @@
+{
+  "contractVersion": "1.0",
+  "recoveryId": "recovery-001",
+  "executionId": "execution-001",
+  "originalAttemptId": "attempt-001",
+  "originalFenceGeneration": 1
+}

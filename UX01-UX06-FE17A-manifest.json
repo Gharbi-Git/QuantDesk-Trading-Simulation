@@ -1,0 +1,141 @@
+{
+  "name": "QuantDesk M05 UX01\u2013UX06 + server autosave + FE17A",
+  "prerequisite": "FE12\u2013FE14 frontend and FE15A approved environment; preserves FE11R5 runtime and current Vite configuration",
+  "files": [
+    {
+      "path": "apps/web/src/app/styles/quantdeskIdentity.ts",
+      "sha256": "2a6fb8a10504bfbc2ace3817d1884f06ed229faaf0cbbe5e40243fdcabc528d8",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/editor/PythonEditor.tsx",
+      "sha256": "bef77ba2a3b81903377c7ef7202d9388ee8246cd97d2e728fa2cac2103697f70",
+      "previousNormalizedSha256": "74a7fad4025815ba7116be4f5be87e38f91ea5847a496d956640687f752f1808"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchReconciliationPanel.tsx",
+      "sha256": "fe8a17ba34572a0f4f3a6eb14f58276bc241dbce20bd159aa3792eedeb102232",
+      "previousNormalizedSha256": "1e0e151d22c70aa6ae12fc74940baea6107581e7192d3bb5453f8727c72e9a7c"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchRevisionComparisonPanel.tsx",
+      "sha256": "3c022ee734d9c99a7c398f0cd79aa6a1986aacb3f534944e13ab706a86329c42",
+      "previousNormalizedSha256": "8d522583cb605f05608d2f7099b58bc61dc50d1dfbbc23e4973fd68291b983c0"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/projects/ResearchRevisionHistoryDialog.tsx",
+      "sha256": "81631c65075e42ed6dd9dcfb0181beb2198d4c7931fab239182a9a274d694106",
+      "previousNormalizedSha256": "1ee66e7c4e9f429dae82482009cf16dd234d14e4a7fee5ce596f9d8a5fdc6959"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/settings/FilesPreferencesPanel.tsx",
+      "sha256": "85926aea216ce781a1a2040da6777e4abf8357c228eb199f35e902e31b3351f8",
+      "previousNormalizedSha256": "2d16171743cee8ea0d9a8b06ae62a080d425380a36f19e90aebe815ea6225741"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionBottomPanel.tsx",
+      "sha256": "6e782e353c1e8995b18cda7602f8606773ee0c38960fbb3708a7a0396242b004",
+      "previousNormalizedSha256": "0c2775706a9a9ade3d2fb444f21c5355f05488938bd945f9aa34471ad493ea50"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionControls.tsx",
+      "sha256": "c8b19a43476d85c9c4a7f24d81fc4c026456dc8299429a9d1603fe91cc7e7089",
+      "previousNormalizedSha256": "f4e14fc32c2559104586912a73e40d314a32a9374a7caf08ba62cc400a8ca0b5"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionPlotsPanel.tsx",
+      "sha256": "05f533ac1cf03d1c488148362bba8032d58f6199bb43d104b4980c1f7305fa63",
+      "previousNormalizedSha256": "7c7977b978cb794f11ff5f7c5d7a446ec790fead3d9941463dba78d38602ab07"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ExecutionResultPanel.tsx",
+      "sha256": "1821ae5f08bc68076efa46c49865c67bf84faec0453177b6394b4290b47d36a7",
+      "previousNormalizedSha256": "31ae6fa2f9186413fba8d6829b5cf01595df69a56c5ec585a9c5e5ad2d7f2d07"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/LibraryManager.tsx",
+      "sha256": "2fb6d85b5a0aaedbc9dcdf0a44c7cce9767a514757fe55464d8351fb0ff9085e",
+      "previousNormalizedSha256": "bc1e28591ddbcf84846315a4d2c719097c45d30594ab25ea49cc59ba34e4a62d"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/ResizeHandle.tsx",
+      "sha256": "2f27bde012dad2e2b7453dc0aa7cb972a855f2307880487ac0932c920f2bb4b6",
+      "previousNormalizedSha256": "6ffacd01f826a561feebe24ef4c621098569b2097d1e765e4a0fd68b02dd3a7e"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/execution-bottom-panel.css",
+      "sha256": "210a80880ed2868a3d2bdaf01fe65574b0402ee7db2d85a6313cb83d99253124",
+      "previousNormalizedSha256": "b14e862a7e36e6c9ac4b51f948352bb909939d91bcda1d4ed01f41d6b6c18e47"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/execution-plots-panel.css",
+      "sha256": "b12675d49171204e10ee3ffb9702ecc7eafba181ef4bd4ef087e6db670d360f1",
+      "previousNormalizedSha256": "0b1a475ef438856aad2251c4772ff2c2534495254ba746b9e12994ff0ddb6841"
+    },
+    {
+      "path": "apps/web/src/features/strategies/components/workbench/library-manager.css",
+      "sha256": "da12e22d195f65014c5e2d7da928a10773c897f352ec20bcf94324862a68fcfa",
+      "previousNormalizedSha256": "5f2eafb562f138383340c1f6b121f147971ff4b52541aff765804c7f5ba2ff3d"
+    },
+    {
+      "path": "apps/web/src/features/strategies/hooks/useServerAutosave.ts",
+      "sha256": "880cad30d083f8838c86197791725b80a324ea4b11d6d68fed139a668685cd54",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/pages/ResearchWorkbenchPage.tsx",
+      "sha256": "ace8c057fdfec3e882e21e1baa8804963482bcc6f202736261ef6bef14a5d216",
+      "previousNormalizedSha256": "7118ab30e1f2e7e0b98c70e8fee7add83de6b9795bd6e239510d2f232df8e355"
+    },
+    {
+      "path": "apps/web/src/features/strategies/pages/research-identity.css",
+      "sha256": "1048106eb533f8863c6ef26a796cdad633b6c8c14b266e5fc45bada16f419034",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/pages/research-studio.css",
+      "sha256": "165e48bdf8002a21ba72e934f986ce47fd5f287c48d70bd599c86ef964d2a6a7",
+      "previousNormalizedSha256": "f1a2996c11069b2eafa2260e08221767aa35e6b0e005104190fb02400a89b10a"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchConsolePresentation.test.ts",
+      "sha256": "c22a596f181da2f0de0aec012ae2984dbe191ef6c3e09cdc974f010e0753071d",
+      "previousNormalizedSha256": "37515b8ec4df8f6788a4fe2f7b6e7a575539ae59149879a4062f2a4f2ac4a1a8"
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/researchCsvPreview.test.ts",
+      "sha256": "b7f3bd06a2c541ed3fb8cb2de42b88336dd177b1e518548b7350254d5c1e8bbc",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/tests/serverAutosave.test.ts",
+      "sha256": "4a73772e6106f2a4106617da6732ace7752b6422e51ea3be458d860ca4c25469",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/preferences.ts",
+      "sha256": "078b342fd0e109c2d50d3a9dc9db7d2780a02e3714f7ceaacc4b7e53659e3fe8",
+      "previousNormalizedSha256": "fbafe9d2b9e7d34781ad794c233a52b7e61e7cba7452b6aa023bab9b5d436e38"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchConsolePresentation.ts",
+      "sha256": "6d229467d73b2eb8e8b73e3b2a98d795d5dcede7c4f100a14e964b30cf85de8c",
+      "previousNormalizedSha256": "f4cc261e510332fa21ab2dd5d7d3ca04c66bbeacb58f50b4690d8691be93a207"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchCsvPreview.ts",
+      "sha256": "918760a1a78dc89b5b1380a509c48cd7b96cc6e87b88b02a4591f35725350f15",
+      "previousNormalizedSha256": null
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/researchPlots.ts",
+      "sha256": "adee177cc7fb21d4d8554ae8b9ce00adf1ae95795bb34c57dd0fc3bd0c0ce33a",
+      "previousNormalizedSha256": "002ff6feb36b6b6ae277ffa0e67c2eeeb8062404b4e14a0c6fda8815beb086cf"
+    },
+    {
+      "path": "apps/web/src/features/strategies/types/serverAutosave.ts",
+      "sha256": "7fe8f1e90904c52b91eed6c72149437dd1dacb21fda0d0636e0428a37cc0a126",
+      "previousNormalizedSha256": null
+    }
+  ]
+}

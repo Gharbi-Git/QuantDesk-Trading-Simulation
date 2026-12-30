@@ -1,0 +1,10 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "eventSequence": 2,
+  "occurredAt": "2026-11-30T17:00:04Z",
+  "type": "TERMINAL_PROPOSAL",
+  "payload": {
+    "text": "hello\n"
+  }
+}

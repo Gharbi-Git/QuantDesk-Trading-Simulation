@@ -1,0 +1,51 @@
+.rs-execution-controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.rs-execution-controls {
+  gap: 6px;
+}
+
+.research-studio .rs-execution-controls button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.rs-execution-unavailable {
+  color: var(--rs-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rs-editor-group .rs-breadcrumb .rs-breadcrumb-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.research-studio .rs-breadcrumb .rs-editor-run {
+  margin-left: auto;
+  flex-shrink: 0;
+
+  width: 23px;
+  height: 23px;
+
+  color: var(--rs-accent);
+}
+
+.rs-execution-notice {
+  margin-top: 8px;
+
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  color: var(--rs-text);
+}
+
+@media (max-width: 1100px) {
+  .rs-execution-unavailable {
+    display: none;
+  }
+}

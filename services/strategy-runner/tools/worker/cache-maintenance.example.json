@@ -1,0 +1,16 @@
+{
+  "stateDir": "/var/lib/quantdesk/dependency-cache",
+  "cacheSlots": 8,
+  "prepare": [
+    {
+      "digest": "sha256:REPLACE_WITH_EXACT_APPROVED_LOCK_DIGEST",
+      "imageId": "sha256:REPLACE_WITH_EXACT_RUNTIME_IMAGE_ID",
+      "wheelhouse": "/opt/quantdesk/approved-wheelhouse",
+      "catalog": "/etc/quantdesk/approved-catalog.json",
+      "request": "/etc/quantdesk/numerical-request.json",
+      "lock": "/etc/quantdesk/approved-numerical-lock.json",
+      "recoverUnpublished": false
+    }
+  ],
+  "evict": []
+}

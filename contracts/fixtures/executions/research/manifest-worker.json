@@ -1,0 +1,372 @@
+[
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-claim.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-request.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-claim-granted.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-response.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-claim-empty.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-response.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-lease-request.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-request.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-lease-running.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-lease-stopping.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-lease-finalizing.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-stop-ack.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-stop-ack.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-claim-duplicate-cap.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-request.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-claim-no-id.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-request.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-claim-no-job.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-response.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-claim-empty-with-job.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-claim-response.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-lease-no-fence.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-request.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-lease-stop-without-directive.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-lease-run-with-stop.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-lease-finalize-no-deadline.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-lease-invalid-authority.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-lease-response.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-stop-ack-fake-termination.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-stop-ack.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-process_started.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-process_exited.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-stop_observed.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-stdout.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-stderr.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-progress.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-diagnostic.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-output_truncated.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-finalization_observed.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-report-terminal_proposal.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-finalization-uncertain.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-terminal-rich.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-terminal-preparation-failure.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-terminal-cancelled.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-no-fence.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-sequence-zero.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-public-sequence.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-public-terminal.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-log-command.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-progress-range.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-start-no-evidence.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-exit-no-exit-code.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-diagnostic-app.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-cleanup-uncertain-with-proof.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-no-proof.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-launched-never-created.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-success-nonzero.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-success-stop.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-public-result-id.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-cancel-wrong-stop.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-failed-no-error.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-never-launched-output.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-artifact-no-storage.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-artifact-url.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-artifact-public-id.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-artifact-traversal.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-artifact-disabled-entries.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-user-origin.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-structured-missing-doc.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-receipt.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-report-receipt.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-receipt-terminal.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-report-receipt.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-error-gap.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-error.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-error-stale.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-error.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-recovery.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-recovery-evidence.schema.json",
+    "valid": true
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-receipt-terminal-no-result.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-report-receipt.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-receipt-accept-with-result.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-report-receipt.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-gap-no-sequence.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-error.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-stale-with-sequence.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-error.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-public-code.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-error.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-recovery-no-proof.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-recovery-evidence.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-recovery-fake-authority.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-recovery-evidence.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-report-sequence-over-limit.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-no-launch-with-usage.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-no-launch-with-artifacts.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/invalid/c-terminal-diagnostic-app.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-report.schema.json",
+    "valid": false
+  },
+  {
+    "file": "contracts/fixtures/executions/research/valid/c-error-invalid-request.json",
+    "schema": "https://quantdesk.invalid/contracts/json-schema/strategy/v1/research-execution-worker-error.schema.json",
+    "valid": true
+  }
+]

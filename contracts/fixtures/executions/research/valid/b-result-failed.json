@@ -1,0 +1,80 @@
+{
+  "contractVersion": "1.0",
+  "executionId": "execution-001",
+  "resultId": "result-001",
+  "state": "FAILED",
+  "submittedAt": "2026-11-30T17:00:03Z",
+  "completedAt": "2026-11-30T17:00:04Z",
+  "process": {
+    "launched": true,
+    "startedAt": "2026-11-30T17:00:03Z",
+    "exitedAt": "2026-11-30T17:00:04Z",
+    "exitCode": 1
+  },
+  "output": {
+    "status": "COMPLETE",
+    "stdout": {
+      "capturedBytes": 6
+    },
+    "stderr": {
+      "capturedBytes": 0
+    }
+  },
+  "diagnostics": [],
+  "structuredResults": {
+    "status": "DISABLED",
+    "metrics": [],
+    "tables": [],
+    "charts": []
+  },
+  "artifacts": {
+    "status": "DISABLED",
+    "entries": []
+  },
+  "resourceUsage": {
+    "wallTimeMs": 1000
+  },
+  "reproducibility": {
+    "mode": "SCRIPT",
+    "source": {
+      "projectId": "project-001",
+      "revisionId": "revision-012",
+      "snapshotId": "snapshot-001",
+      "archiveDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "entryPointFileId": "file-003",
+      "entryPointPath": "src/pricing.py"
+    },
+    "environment": {
+      "profileId": "python-default",
+      "environmentId": "python-base",
+      "version": "environment-001",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pythonVersion": "3.11.0"
+    },
+    "resources": {
+      "profileId": "standard",
+      "policyVersion": "mvp-001",
+      "limits": {
+        "cpuMillicores": 1000,
+        "memoryBytes": 1073741824,
+        "wallTimeMs": 60000,
+        "maxProcesses": 32,
+        "writableBytes": 268435456,
+        "maxWritableFiles": 1024,
+        "maxOutputBytes": 1048576,
+        "maxDatasetBytes": 0,
+        "maxDatasetCount": 0,
+        "maxArtifactBytes": 0,
+        "maxArtifactFileBytes": 0,
+        "maxArtifactCount": 0
+      }
+    },
+    "parameters": {},
+    "datasets": []
+  },
+  "error": {
+    "code": "PROCESS_FAILED",
+    "message": "Python exited with an error",
+    "retryable": false
+  }
+}
