@@ -32,7 +32,7 @@ public static class PortfolioInsightsEndpoints
                 snapshot.AsOfUtc,
                 snapshot.Version,
                 snapshot.MarkPolicy,
-                markDisclosure = "Indicative marks from your account's last settled trade within 24 hours; not live quotes or session-wide market prices. " +
+                markDisclosure = "Stock estimates use your account's last settled trade within 24 hours. Options require a recent, market-scoped premium from an authorized source. " +
                     "NAV is unavailable if any open holding lacks a recent mark.",
                 snapshot.CashBalance,
                 snapshot.ReservedCash,
@@ -43,7 +43,9 @@ public static class PortfolioInsightsEndpoints
                 snapshot.Nav,
                 snapshot.UnrealizedPnl,
                 snapshot.MissingMarkInstruments,
-                snapshot.Positions
+                snapshot.Positions,
+                snapshot.OptionPositions,
+                snapshot.OptionMarketValue
             });
         });
 

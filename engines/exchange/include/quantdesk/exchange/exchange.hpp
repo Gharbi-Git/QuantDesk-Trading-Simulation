@@ -32,6 +32,12 @@ public:
     void register_book(const BookKey& key);
     [[nodiscard]] std::size_t book_count() const noexcept { return books_.size(); }
     [[nodiscard]] std::size_t order_count() const noexcept { return order_index_.size(); }
+    // Single-writer read of authoritative live queues across every book.
+    [[nodiscard]] std::size_t open_order_count() const noexcept {
+        std::size_t count = 0;
+        for (const auto& book : books_) count += book.second.open_order_count();
+        return count;
+    }
     [[nodiscard]] SubmitResult submit(LimitOrderRequest request);
     void cancel(const BookKey& key, const std::string& order_id, const std::string& account_id);
     // Null for a missing order or incorrect book/account. Read-only pointer;

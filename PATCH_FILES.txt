@@ -1,0 +1,7 @@
+apps/api/src/QuantDesk.Api/Program.cs
+apps/api/src/QuantDesk.Modules/Infrastructure/Persistence/QuantDeskDbContext.cs
+apps/api/src/QuantDesk.Modules/Portfolio/Domain/Entities/CompteTrading.cs
+apps/api/src/QuantDesk.Modules/Portfolio/Domain/Entities/PositionAction.cs
+apps/api/tests/QuantDesk.IntegrationTests/StockPositionPersistenceTests.cs
+apps/web/src/app/App.tsx
+apps/web/src/app/styles/globals.css

@@ -1,13 +1,23 @@
 import './styles/identity-upgrade.css'
 import './styles/quantdesk-luxury.css'
 import './styles/quantdesk-hero.css'
+import './styles/product-experience.css'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { HubConnectionBuilder } from '@microsoft/signalr'
 import { productName } from './config'
 import { PortfolioInsights } from './PortfolioInsights'
+import { PortfolioIntelligence } from '../features/intelligence/PortfolioIntelligence'
 import { IdentityAdministration } from './IdentityAdministration'
-import { PlayerProfileEditor } from './PlayerProfileEditor'
+import { ProfileAvatar, ProfileSettings, usePortrait, useMatchHistory } from './PlayerExperience'
+import { readNavigation, navigationKey, navigationDefaults } from './productExperience'
+import type { NavigationPreferences } from './productExperience'
+import { SimulationDesk } from '../features/simulation/SimulationDesk'
+import { MarketOverview } from '../features/markets/MarketOverview'
+import { EducationCenter } from '../features/education/EducationCenter'
+import { FinancialHelp } from '../features/education/FinancialHelp'
+import { ArenaLobby } from '../features/arena/pages/ArenaLobby'
+import { ArenaSocialCenter } from '../features/arena/pages/ArenaSocialCenter'
 import { roleLabel } from './roleLabels'
 import type { PortfolioValuation, BalanceHistory, SettledTrade } from './PortfolioInsights'
 
@@ -31,6 +41,8 @@ type User = {
   isAdmin: boolean
   isSuperuser: boolean
   role: 'PLAYER' | 'ADMIN' | 'SUPERUSER' | 'NONE'
+  firstName?: string | null
+  lastName?: string | null
   displayName?: string | null
   status?: string
   pseudoPublic?: string | null
@@ -54,27 +66,23 @@ type CashJournalRow = {
 
 type SessionStatus = 'loading' | 'authenticated' | 'anonymous' | 'error'
 type AccountStatus = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden'
-type View = 'market-data' | 'overview' | 'portfolio' | 'research' | 'profile' | 'modules' | 'administration'
+type View = 'overview' | 'simulation' | 'portfolio' | 'intelligence' | 'arena' | 'market-data' | 'research' | 'profile' | 'education' | 'modules' | 'administration'
 type LiveStatus = 'Offline' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Connection failed' | 'Access limited' | 'Administration mode'
 
 const navigation: { id: View; label: string; symbol: string }[] = [
-  { id: 'overview', label: 'Overview', symbol: '◫' },
+  { id: 'overview', label: 'Markets', symbol: '◫' },
+  { id: 'simulation', label: 'Simulation', symbol: '▥' },
   { id: 'portfolio', label: 'My portfolio', symbol: '▤' },
+  { id: 'intelligence', label: 'Portfolio Intelligence', symbol: 'Σ' },
+  { id: 'arena', label: 'Arena', symbol: '⚔' },
   { id: 'market-data', label: 'Market Data', symbol: '↗' },
   { id: 'research', label: 'Research Studio', symbol: '</>' },
   { id: 'profile', label: 'My profile', symbol: '◉' },
+  { id: 'education', label: 'Education Center', symbol: '▧' },
   { id: 'modules', label: 'Modules', symbol: '▦' },
   { id: 'administration', label: 'Administration', symbol: '⚙' },
 ]
 
-const workspaces = [
-  { name: 'Market Data', description: 'Equities, quotes, and historical prices' },
-  { name: 'Strategy Registry', description: 'Strategy versions and deployments' },
-  { name: 'Paper Trading', description: 'Virtual orders and execution workflows' },
-  { name: 'Portfolio', description: 'Accounts, positions, and balances' },
-  { name: 'Arena', description: '1v1 strategy battles and synchronized market sessions' },
-  { name: 'Administration', description: 'Authorized platform management' },
-]
 
 function formatMoney(amount: number, currency: string): string {
   try {
@@ -97,6 +105,8 @@ function formatDate(value?: string): string {
 
 function readViewFromHash(): View {
   const raw = window.location.hash.replace(/^#/, '')
+  if (raw.startsWith('education/')) return 'education'
+  if (raw.startsWith('simulation/')) return 'simulation'
   return navigation.some((item) => item.id === raw) ? raw as View : 'overview'
 }
 
@@ -110,24 +120,38 @@ function NavigationIcon({ view }: { view: View }) {
     </svg>
   )
   if (view === 'overview') return <svg {...common}><rect x="3" y="3" width="7" height="8" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="15" width="7" height="6" rx="1.5" /></svg>
+  if (view === 'simulation') return <svg {...common}><path d="M3 19V5m0 14h18M6 12h4m-2-5v11m5-9h4m-2-5v11m3-2h3m-1.5-4v9"/></svg>
   if (view === 'market-data') return <svg {...common}><path d="M3 19h18M5 14l4-5 4 3 6-7M15 5h4v4" /></svg>
   if (view === 'portfolio') return <svg {...common}><path d="M3 18V5m0 13h18M6.5 14l4-4 3 2.5 5-7" /><path d="M15.5 5.5h3v3" /></svg>
+  if (view === 'arena') return <svg {...common}><path d="M4 3l13 13M20 3L7 16M4 14l6 6m4-6 6 6M5 19l-2 2m16-2 2 2" /></svg>
+  if (view === 'intelligence') return <svg {...common}><path d="M5 5h14l-7 7 7 7H5l7-7z"/></svg>
   if (view === 'profile') return <svg {...common}><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.2-4.2 3-6 7-6s6.8 1.8 7 6" /></svg>
+  if (view === 'education') return <svg {...common}><path d="M12 5v15M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2z"/></svg>
   if (view === 'modules') return <svg {...common}><rect x="3" y="3" width="7" height="7" rx="1.3" /><rect x="14" y="3" width="7" height="7" rx="1.3" /><rect x="3" y="14" width="7" height="7" rx="1.3" /><rect x="14" y="14" width="7" height="7" rx="1.3" /></svg>
   return <svg {...common}><path d="M12 2.5 20 6v5.5c0 4.5-2.9 7.6-8 10-5.1-2.4-8-5.5-8-10V6z" /><path d="m9 12 2 2 4-4" /></svg>
 }
 
 export function App() {
   const [view, setView] = useState<View>(readViewFromHash)
-  const [sidebarExpanded, setSidebarExpanded] = useState(true)
-  const [showAdvancedProfile, setShowAdvancedProfile] = useState(false)
-  const [editingProfile, setEditingProfile] = useState(false)
+  const [navPrefs, setNavPrefs] = useState<NavigationPreferences>(() => {
+    try { return readNavigation(localStorage.getItem(navigationKey)) } catch { return { ...navigationDefaults } }
+  })
+  const navScope = view === 'arena' ? 'arena' : 'workspace'
+  const sidebarExpanded = navPrefs[navScope]
+  function setNavPref(scope: keyof NavigationPreferences, value: boolean) {
+    setNavPrefs(prev => ({ ...prev, [scope]: value }))
+  }
+  useEffect(() => { try { localStorage.setItem(navigationKey, JSON.stringify(navPrefs)) } catch { /* browser preference only */ } }, [navPrefs])
+  const [moduleSearch, setModuleSearch] = useState('')
+  const [positionSearch, setPositionSearch] = useState('')
+  const [avatarRevision, setAvatarRevision] = useState(0)
   useEffect(() => {
     const handle = () => setView(readViewFromHash())
     window.addEventListener('hashchange', handle)
     return () => window.removeEventListener('hashchange', handle)
   }, [])
   function navigate(next: View) {
+    if (view === 'arena' && next === 'education') { window.open('./#education', '_blank', 'noopener,noreferrer'); return }
     window.location.hash = next
     setView(next)
   }
@@ -152,6 +176,7 @@ export function App() {
   const [accountMessage, setAccountMessage] = useState('')
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [accountsRevision, setAccountsRevision] = useState(0)
+  const [arenaRevision, setArenaRevision] = useState(0)
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null)
 
   const [cashJournal, setCashJournal] = useState<CashJournalRow[]>([])
@@ -165,7 +190,7 @@ export function App() {
   const [liveRetryKey, setLiveRetryKey] = useState(0)
 
   const [liveStatus, setLiveStatus] = useState<LiveStatus>('Offline')
-  const [latestNotification, setLatestNotification] = useState<string | null>(null)
+  const [, setLatestNotification] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -271,7 +296,7 @@ export function App() {
       })
       .then((items) => {
         if (!controller.signal.aborted) {
-          setAccounts(items)
+          setAccounts(items.filter(item => item.accountType === 'Personal'))
           setAccountStatus('ready')
         }
       })
@@ -394,6 +419,7 @@ export function App() {
       .withAutomaticReconnect()
       .build()
 
+    connection.on('ArenaChanged', () => { if (active) setArenaRevision(value => value + 1) })
     connection.on('PlayerNotification', (message: string) => {
       if (active) {
         setLatestNotification(message)
@@ -406,6 +432,7 @@ export function App() {
     connection.onreconnected(() => {
       if (active) {
         setLiveStatus('Connected')
+        setArenaRevision(value => value + 1)
         // Refresh server state: messages may have been missed while offline.
         setAccountsRevision((value) => value + 1)
       }
@@ -499,6 +526,9 @@ export function App() {
     }
   }
 
+  const signedInOwner = sessionStatus === 'authenticated' ? user?.quantDeskUserId ?? null : null
+  const portrait = usePortrait(signedInOwner, avatarRevision + refreshKey)
+  const competitionHistory = useMatchHistory(user?.isPlayer && view === 'profile' ? signedInOwner : null, refreshKey)
   const personalAccount = accounts.find((account) => account.id === personalAccountId) ?? null
   const currentValuation = valuation?.accountId === personalAccountId ? valuation : null
   const positionCurrency = personalAccount?.currency ?? 'USD'
@@ -568,16 +598,16 @@ export function App() {
   }
 
   return (
-    <div className={`app-shell luxury-shell ${sidebarExpanded ? 'sidebar-expanded' : 'sidebar-collapsed'}`}>
-      <aside className="sidebar" aria-label="Main sidebar">
+    <div className={`app-shell luxury-shell qd-product-shell ${sidebarExpanded ? 'sidebar-expanded' : 'qd-sidebar-hidden'}${view === 'arena' && !sidebarExpanded ? ' arena-focus-shell' : ''}`}>
+      <aside id="qd-main-navigation" className="sidebar" aria-label="Main sidebar" hidden={!sidebarExpanded}>
         <div className="sidebar-brand-row">
           <div className="brand">
             <div className="brand-icon"><img className="qd-brand-globe" src="/quantdesk-globe-gold.png" alt="" draggable={false} /></div>
-            <div className="brand-copy"><strong>{productName}</strong><small>THE TRADING STUDIO</small></div>
+            <div className="brand-copy"><strong>{productName}</strong><small>FINANCIAL INTELLIGENCE</small></div>
           </div>
-          <button type="button" className="sidebar-toggle" aria-label={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
-            aria-expanded={sidebarExpanded} title={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
-            onClick={() => setSidebarExpanded(value => !value)}>
+          <button type="button" className="sidebar-toggle" aria-label="Close navigation"
+            aria-expanded={sidebarExpanded} aria-controls="qd-main-navigation" title="Close navigation"
+            onClick={() => { setNavPref(navScope, false); requestAnimationFrame(() => document.getElementById('qd-open-navigation')?.focus()) }}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               {sidebarExpanded ? <path d="m14.5 6-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" /> : <path d="m9.5 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />}
             </svg>
@@ -587,14 +617,16 @@ export function App() {
         <nav className="navigation" aria-label="Main navigation">
           {navigation.filter(item => {
             if (item.id === 'administration') return user?.isAdmin
-            if (item.id === 'research' || item.id === 'market-data') return isAuthenticated && user?.isPlayer
+            if (item.id === 'arena' || item.id === 'simulation' || item.id === 'research' || item.id === 'market-data') {
+              return isAuthenticated && user?.isPlayer
+            }
             return true
           }).map((item) => (
             <button key={item.id} type="button"
               className={view === item.id ? 'nav-item active' : 'nav-item'}
                 title={sidebarExpanded ? undefined : item.label}
               aria-current={view === item.id ? 'page' : undefined}
-              onClick={() => navigate(item.id)}>
+              onClick={() => { navigate(item.id); if (window.matchMedia('(max-width: 760px)').matches) setNavPref(item.id === 'arena' ? 'arena' : 'workspace', false) }}>
               <span className="nav-symbol"><NavigationIcon view={item.id} /></span><span className="nav-label">{item.label}</span>
             </button>
           ))}
@@ -605,10 +637,12 @@ export function App() {
         </div>
       </aside>
 
+      {!sidebarExpanded && <button id="qd-open-navigation" type="button" className="qd-nav-edge" aria-label="Open navigation" title="Open navigation" aria-controls="qd-main-navigation" aria-expanded={false} onClick={() => { setNavPref(navScope, true); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#qd-main-navigation .sidebar-toggle')?.focus()) }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7" strokeLinecap="round" strokeLinejoin="round"/></svg></button>}
+      {sidebarExpanded && <button className="qd-nav-backdrop" type="button" aria-label="Close navigation overlay" onClick={() => setNavPref(navScope,false)}/>}
       <div className="main-area">
         <header className="topbar">
           <div>
-            <span className="eyebrow">YOUR PRIVATE TRADING SPACE</span>
+            <span className="eyebrow">FINANCIAL WORKSPACE</span>
             <h1>{navigation.find((item) => item.id === view)?.label}</h1>
           </div>
           <div className="topbar-actions">
@@ -621,10 +655,12 @@ export function App() {
                 )}
               </div>
             )}
-            <button type="button" className="button button-secondary" onClick={refresh}>Refresh</button>
+            {isAuthenticated && user?.isPlayer && signedInOwner && new URLSearchParams(window.location.search).get('arenaMonitor') !== '1' &&
+              <ArenaSocialCenter key={signedInOwner} revision={arenaRevision} onOpenArena={()=>navigate('arena')} onChanged={()=>setArenaRevision(v=>v+1)}/>}
+            {view !== 'simulation' && <button type="button" className="button button-secondary" onClick={refresh}>Refresh</button>}
             {isAuthenticated ? (
               <div className="user-menu">
-                <div className="avatar" aria-hidden="true">{(user?.username || 'U')[0].toUpperCase()}</div>
+                <button type="button" className="qd-profile-shortcut" aria-label="Open my profile" onClick={() => navigate('profile')}><ProfileAvatar user={user} url={portrait.url}/></button>
                 <div className="user-details"><strong>{user?.displayName || user?.username || 'Player'}</strong><small>{user?.role ? roleLabel(user.role) : 'Signed in'} · {user?.status || 'ACTIVE'}</small></div>
                 <button type="button" className="button button-secondary"
                   onClick={() => void logout()} disabled={signingOut}>
@@ -649,7 +685,8 @@ export function App() {
           </div>
         </header>
 
-        <main className="content">
+        <main className="content" data-view={view}>
+
           {actionError && <div className="alert alert-error" role="alert">{actionError}</div>}
           {sessionStatus === 'error' && (
             <div className="alert alert-error" role="alert">Authentication API unavailable: {sessionError}</div>
@@ -666,36 +703,15 @@ export function App() {
             <div className="alert">You're browsing as a guest. Sign in to access your virtual accounts and portfolio.</div>
           )}
 
-          {view === 'overview' && (
-            <>
-              <section className="qd-hero" aria-label="Welcome to QuantDesk">
-                <div className="qd-hero__content">
-                  <span className="eyebrow qd-hero__eyebrow">INTELLIGENT TRADING, ELEVATED</span>
-                  <h2 className="qd-hero__title">{isAuthenticated ? `Welcome back, ${user?.pseudoPublic || user?.displayName || user?.username || 'Player'}` : 'Welcome to QuantDesk'}</h2>
-                  <p className="qd-hero__description">Build your strategies, explore market opportunities, and follow your virtual portfolio with confidence.</p>
-                  <button type="button" className="button button-primary qd-hero__button"
-                    onClick={() => navigate(user?.isAdmin ? 'administration' : 'portfolio')}>{user?.isAdmin ? 'Open administration' : 'View my portfolio'}</button>
-                </div>
-                <div className="qd-hero__art" aria-hidden="true">
-                  <img className="qd-hero__globe" src="/quantdesk-globe-gold.png" alt="" draggable={false} />
-                </div>
-              </section>
-              {accountPanel}
-              {isAuthenticated && personalAccount && (
-                <PortfolioInsights currency={personalAccount.currency} cash={personalAccount.cashBalance}
-                  valuation={currentValuation} history={balanceHistory} trades={recentTrades}
-                  loading={insightsStatus === 'loading'} error={insightsError} compact />
-              )}
-              <div className="section-heading"><div><span className="eyebrow">PLATFORM</span><h2>Explore QuantDesk</h2></div><span className="muted">Explore what is coming next</span></div>
-              <div className="workspace-grid">
-                {workspaces.map((workspace) => (
-                  <article className="workspace-card" key={workspace.name}>
-                    <span className="planned-label">COMING SOON</span>
-                    <h3>{workspace.name}</h3><p>{workspace.description}</p>
-                  </article>
-                ))}
-              </div>
-            </>
+          {view === 'overview' && <MarketOverview key={signedInOwner ?? 'guest'} authenticated={isAuthenticated} owner={signedInOwner}/> }
+
+          {view === 'education' && <EducationCenter key={signedInOwner ?? 'guest'} player={!!(isAuthenticated && user?.isPlayer && signedInOwner)}/>}
+          {view === 'simulation' && (isAuthenticated && user?.isPlayer && user.quantDeskUserId ? <SimulationDesk key={user.quantDeskUserId}/> : <div className="alert">Simulation is available to signed-in Players only.</div>)}
+
+          {view === 'intelligence' && (
+            isAuthenticated && user?.isPlayer && signedInOwner
+              ? <PortfolioIntelligence key={`${signedInOwner}:${personalAccountId ?? 'none'}`} accountId={personalAccountId ?? null}/>
+              : <div className="alert">Sign in as a Player to access Portfolio Intelligence.</div>
           )}
 
           {view === 'portfolio' && (
@@ -709,7 +725,7 @@ export function App() {
               <section className="modules-panel portfolio-positions" aria-label="Portfolio holdings">
                 <div className="section-heading">
                   <div><span className="eyebrow">YOUR HOLDINGS</span><h2>Portfolio positions</h2></div>
-                  <span className="muted">Your equity holdings</span>
+                  <label className="qd-table-search">Search holdings <input type="search" value={positionSearch} onChange={e => setPositionSearch(e.target.value)} placeholder="Instrument"/></label>
                 </div>
                 <p className="muted">Explore the investments you own, their average purchase cost and how they have performed. Estimated values use recent trading activity, not live market quotes.</p>
                 {!isAuthenticated && <p className="muted">Sign in to see your holdings.</p>}
@@ -723,12 +739,13 @@ export function App() {
                     <p>Your holdings will appear here after your first completed stock trade.</p>
                   </div>
                 )}
+                {personalAccount && currentValuation && currentValuation.positions.length > 0 && !currentValuation.positions.some(p => p.instrumentId.toLowerCase().includes(positionSearch.trim().toLowerCase())) && <p role="status">No holdings match this search.</p>}
                 {personalAccount && currentValuation && currentValuation.positions.length > 0 && (
                   <div className="portfolio-table-scroll">
                     <table className="portfolio-table">
-                      <thead><tr><th scope="col">Instrument</th><th scope="col">Owned shares</th><th scope="col">Available</th><th scope="col">Reserved</th><th scope="col">Avg. acquisition</th><th scope="col">Cost basis</th><th scope="col">Last trade mark</th><th scope="col">Unrealized P&L</th><th scope="col">Realized P&L</th></tr></thead>
+                      <thead><tr><th scope="col">Instrument</th><th scope="col">Owned shares <FinancialHelp topic="stocks"/></th><th scope="col">Available <FinancialHelp topic="notional"/></th><th scope="col">Reserved <FinancialHelp topic="notional"/></th><th scope="col">Avg. acquisition <FinancialHelp topic="basis"/></th><th scope="col">Cost basis <FinancialHelp topic="basis"/></th><th scope="col">Last trade mark <FinancialHelp topic="marks"/></th><th scope="col">Unrealized P&L <FinancialHelp topic="unrealized"/></th><th scope="col">Realized P&L <FinancialHelp topic="realized"/></th></tr></thead>
                       <tbody>
-                        {currentValuation.positions.map((position) => {
+                        {currentValuation.positions.filter(p => p.instrumentId.toLowerCase().includes(positionSearch.trim().toLowerCase())).map((position) => {
                           const marked = position
                           return <tr key={position.instrumentId}>
                             <td><strong className="instrument-symbol">{position.instrumentId}</strong>{position.quantity === 0 && <small className="closed-position">Closed position</small>}</td>
@@ -748,7 +765,7 @@ export function App() {
                 )}
               </section>
               <section className="modules-panel portfolio-journal" aria-label="Cash transaction journal">
-                <div className="section-heading"><div><span className="eyebrow">YOUR ACTIVITY</span><h2>Transaction history</h2></div><span className="muted">Deposits and completed trades</span></div>
+                <div className="section-heading"><div><span className="eyebrow">YOUR ACTIVITY</span><h2>Transaction history <FinancialHelp topic="journal"/></h2></div><span className="muted">Deposits and completed trades</span></div>
                 {accountStatus === 'ready' && !personalAccount && <p className="muted">Your transaction journal becomes available once you have an account.</p>}
                 {personalAccount && journalStatus === 'loading' && <p role="status">Loading cash entries...</p>}
                 {personalAccount && journalStatus === 'error' && <div className="alert alert-error" role="alert">Unable to load journal: {journalError}</div>}
@@ -774,66 +791,17 @@ export function App() {
           )}
 
           {view === 'profile' && (
-            <>
-              <section className="profile-hero" aria-label="Your profile">
-                <div className="profile-hero-avatar" aria-hidden="true">{(user?.displayName || user?.username || 'Q').slice(0, 1).toUpperCase()}</div>
-                <div className="profile-hero-content">
-                  <span className="eyebrow">YOUR IDENTITY</span>
-                  <h2>{user?.pseudoPublic || user?.displayName || user?.username || 'Your profile'}</h2>
-                  <p>Your space to manage your account and the name you share with other players.</p>
-                  {isAuthenticated && <div className="profile-badges">
-                    <span className="profile-badge gold">{user?.role ? roleLabel(user.role) : 'Member'}</span>
-                    <span className={`profile-badge ${user?.status === 'SUSPENDED' ? 'inactive' : 'active'}`}>
-                      {user?.status === 'SUSPENDED' ? 'Suspended' : 'Active account'}
-                    </span>
-                  </div>}
-                  {!isAuthenticated && <a className="button button-primary" href="/auth/login">Sign in to view your profile</a>}
-                </div>
-              </section>
-              {isAuthenticated && <section className="modules-panel profile-summary-card" aria-label="Personal information">
-                <div className="profile-summary-header">
-                  <div>
-                    <span className="eyebrow">ACCOUNT DETAILS</span>
-                    <h2>Personal information</h2>
-                    <p>Your membership and public identity, in one place.</p>
-                  </div>
-                  {user?.isPlayer && <button type="button"
-                    className="button button-secondary profile-edit-toggle"
-                    aria-expanded={editingProfile} aria-controls={editingProfile ? 'profile-nickname-editor' : undefined}
-                    onClick={() => setEditingProfile(value => !value)}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-                      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="m15 5 4 4M4 20l4.4-1 11-11a2.1 2.1 0 0 0-3-3l-11 11L4 20Z" />
-                    </svg>
-                    {editingProfile ? 'Close editor' : 'Edit nickname'}
-                  </button>}
-                </div>
-                <div className="profile-information-grid">
-                  <div className="profile-info-item"><span>Username</span><strong>{user?.username || 'Not available'}</strong></div>
-                  <div className="profile-info-item"><span>Email address</span><strong>{user?.email || 'Not provided'}</strong></div>
-                  <div className="profile-info-item"><span>Membership</span><strong>{user?.role ? roleLabel(user.role) : 'Not available'}</strong></div>
-                  <div className="profile-info-item"><span>Public nickname</span><strong>{user?.pseudoPublic || 'Not set yet'}</strong></div>
-                </div>
-                {user?.isPlayer && editingProfile && <div className="profile-inline-editor" id="profile-nickname-editor">
-                  <h3>Update your public nickname</h3>
-                  <p>Your nickname is visible to other players. You can change it here.</p>
-                  <PlayerProfileEditor pseudoPublic={user.pseudoPublic ?? null}
-                    onSaved={() => { setEditingProfile(false); refresh() }} />
-                </div>}
-                <button type="button" className="profile-advanced-toggle" aria-expanded={showAdvancedProfile}
-                  onClick={() => setShowAdvancedProfile(value => !value)}>
-                  {showAdvancedProfile ? 'Hide technical details' : 'Show account details'}
-                </button>
-                {showAdvancedProfile && <div className="profile-information-grid profile-advanced-details">
-                  <div className="profile-info-item"><span>Account ID</span><code>{user?.quantDeskUserId || 'Not available'}</code></div>
-                  <div className="profile-info-item"><span>Connection</span><strong>{liveStatus}</strong></div>
-                </div>}
-              </section>}
-              {latestNotification && isAuthenticated && <section className="modules-panel profile-notification-card" aria-label="Latest update">
-                <div className="section-heading"><div><span className="eyebrow">ACTIVITY</span><h2>Latest update</h2></div></div>
-                <p role="status">{latestNotification}</p>
-              </section>}
-            </>
+            isAuthenticated && user?.quantDeskUserId ? <ProfileSettings key={user.quantDeskUserId} user={user} avatar={portrait.url} avatarError={portrait.error}
+              onAvatarChanged={() => setAvatarRevision(v => v + 1)} onProfileChanged={refresh} history={competitionHistory}
+              hasAccount={accountStatus === 'ready' ? !!personalAccount : null} onArena={() => navigate('arena')} onLogout={() => void logout()}
+              signingOut={signingOut} navPrefs={navPrefs} setNavPref={setNavPref}/>
+              : <section className="qd-open-section"><h2>Your profile</h2><p>Sign in to manage your identity and preferences.</p><a className="button button-primary" href="/auth/login">Sign in</a></section>
+          )}
+
+          {view === 'arena' && (
+            isAuthenticated && user?.isPlayer && user.quantDeskUserId
+              ? <ArenaLobby key={user.quantDeskUserId} owner={user.quantDeskUserId} liveRevision={arenaRevision} liveConnected={liveStatus === 'Connected'} onExit={() => navigate('overview')} />
+              : <div className="alert">Arena is available to signed-in Players only.</div>
           )}
 
           {view === 'administration' && (
@@ -850,14 +818,15 @@ export function App() {
             <section className="modules-panel">
               <div className="section-heading">
                 <div><span className="eyebrow">PLATFORM FEATURES</span><h2>Explore modules</h2></div>
-                <span className="muted">{modules.length} modules</span>
+                <label className="qd-table-search">Search modules <input type="search" value={moduleSearch} onChange={e => setModuleSearch(e.target.value)} placeholder="Name or code"/></label>
               </div>
               <p className="muted">Explore the tools and workspaces available across QuantDesk. Some features are still in development.</p>
               {modulesLoading && <p role="status">Loading modules...</p>}
               {modulesError && <div className="alert alert-error" role="alert">{modulesError}</div>}
               {!modulesLoading && !modulesError && modules.length === 0 && <p>No registered modules yet.</p>}
+              {!modulesLoading && !modulesError && modules.length > 0 && !modules.some(module => `${module.code} ${module.name} ${module.owner}`.toLowerCase().includes(moduleSearch.trim().toLowerCase())) && <p role="status">No modules match this search.</p>}
               <div className="module-list">
-                {modules.map((module) => (
+                {modules.filter(module => `${module.code} ${module.name} ${module.owner}`.toLowerCase().includes(moduleSearch.trim().toLowerCase())).map((module) => (
                   <div className="module-row" key={module.code}>
                     <span className="module-code">{module.code}</span>
                     <strong>{module.name}</strong>

@@ -47,6 +47,13 @@ public:
     [[nodiscard]] std::optional<Price> best_bid() const;
     [[nodiscard]] std::optional<Price> best_ask() const;
     [[nodiscard]] std::vector<PriceLevel> depth(Side side) const;
+    // Live queues contain only resting open orders. No allocations or history scan.
+    [[nodiscard]] std::size_t open_order_count() const noexcept {
+        std::size_t count = 0;
+        for (const auto& level : bids_) count += level.second.size();
+        for (const auto& level : asks_) count += level.second.size();
+        return count;
+    }
     [[nodiscard]] std::int64_t last_execution_sequence() const noexcept { return last_sequence_; }
 
 private:

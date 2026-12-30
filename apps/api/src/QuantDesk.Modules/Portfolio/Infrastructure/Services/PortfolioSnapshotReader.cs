@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using QuantDesk.Modules.Infrastructure.Persistence;
+using QuantDesk.Modules.Options.Infrastructure;
 using QuantDesk.Modules.Portfolio.Application;
 using QuantDesk.Modules.Portfolio.Application.Abstractions;
 using QuantDesk.Modules.Portfolio.Application.Contracts;
@@ -37,7 +38,8 @@ public sealed class PortfolioSnapshotReader : IPortfolioSnapshotReader
         var reservations = await db.EquityOrderReservations.AsNoTracking()
             .Where(r => r.AccountId == accountId && r.Status == EquityReservationStatus.Active)
             .ToListAsync(cancellationToken);
-        var reservedCash = reservations.Sum(r => r.ReservedCash);
+        var reservedCash = checked(reservations.Sum(r => r.ReservedCash) +
+            await OptionPortfolioReader.ReservedCashAsync(db, accountId, cancellationToken));
         var availableCash = EquityReservationRules.AvailableCash(account.CashBalance, reservedCash);
         var reservedShares = reservations.Where(r => r.Side == EquityReservationSide.Sell)
             .GroupBy(r => r.InstrumentId, StringComparer.Ordinal)
@@ -66,10 +68,19 @@ public sealed class PortfolioSnapshotReader : IPortfolioSnapshotReader
                 p.AverageAcquisitionCost, p.RealizedPnl, p.MarkPrice, p.MarkAsOfUtc,
                 p.MarketValue, p.UnrealizedPnl);
         }).ToList().AsReadOnly();
+        var options = await OptionPortfolioReader.ReadAsync(db, accountId, asOf, MarkAgeLimit, cancellationToken);
+        var missing = valuation.MissingMarkInstruments.Concat(options.Where(p => !p.MarketValue.HasValue)
+            .Select(p => p.InstrumentId)).Distinct(StringComparer.Ordinal).ToArray();
+        decimal? optionValue = options.All(p => p.MarketValue.HasValue) ? options.Sum(p => p.MarketValue!.Value) : null;
+        decimal? combinedValue = missing.Length == 0 ? valuation.MarketValue + optionValue : null;
+        decimal? combinedPnl = missing.Length == 0 ? valuation.UnrealizedPnl + options.Sum(p => p.UnrealizedPnl!.Value) : null;
         var result = new PortfolioAccountSnapshot(account.Id, account.Currency, account.Version,
-            asOf, account.CashBalance, reservedCash, availableCash, valuation.TotalCostBasis,
-            valuation.RealizedPnl, valuation.MarketValue, valuation.Nav, valuation.UnrealizedPnl,
-            MarkPolicy, valuation.MissingMarkInstruments, rows);
+            asOf, account.CashBalance, reservedCash, availableCash,
+            checked(valuation.TotalCostBasis + options.Sum(p => p.CostBasis)),
+            checked(valuation.RealizedPnl + options.Sum(p => p.RealizedPnl)), combinedValue,
+            combinedValue.HasValue ? checked(account.CashBalance + combinedValue.Value) : null, combinedPnl,
+            options.Count == 0 ? MarkPolicy : "STOCK_OWN_TRADE_AND_SCOPED_OPTION_MARK_24H", missing, rows)
+            { OptionPositions = options, OptionMarketValue = optionValue };
         await tx.CommitAsync(cancellationToken);
         return result;
     }

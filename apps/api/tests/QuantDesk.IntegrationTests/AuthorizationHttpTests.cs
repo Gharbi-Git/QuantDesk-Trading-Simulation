@@ -60,6 +60,11 @@ public sealed class AuthorizationTestFactory
             configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
+                    // Unrelated HTTP tests must not inherit Arena startup or funding flags.
+                    ["ArenaShared:Enabled"] = "false",
+                    ["ArenaLocal:Enabled"] = "false",
+                    ["ArenaLocal:ReadinessEnabled"] = "false",
+                    ["ArenaLocal:TradingEnabled"] = "false",
                     ["ConnectionStrings:QuantDesk"] =
                         "Host=127.0.0.1;Database=unused_test;Username=test;Password=test",
                     ["Keycloak:Authority"] =

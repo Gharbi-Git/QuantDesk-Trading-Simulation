@@ -45,6 +45,23 @@ public sealed class CompteTrading
     // Reservation changes affect buying power, not settled cash or the journal.
     internal void AdvanceReservationVersion() => Version = checked(Version + 1);
 
+    // Trusted Arena provisioning only. Uses the same portfolio and initial-funding
+    // journal invariants as personal accounts; never exposed as a player API.
+    internal static CompteTrading OpenArena(Guid ownerUserId, decimal startingCash)
+    {
+        var account = OpenPersonal(ownerUserId, startingCash);
+        account.AccountType = "Arena";
+        return account;
+    }
+
+    // Separate from competitor accounts; trusted local Arena genesis only.
+    internal static CompteTrading OpenArenaLiquidity(Guid ownerUserId, decimal startingCash)
+    {
+        var account = OpenPersonal(ownerUserId, startingCash);
+        account.AccountType = "ArenaLiquidity";
+        return account;
+    }
+
     public static CompteTrading OpenPersonal(
         Guid ownerUserId,
         decimal startingCash)

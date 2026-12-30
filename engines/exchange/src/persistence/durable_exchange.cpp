@@ -1,6 +1,7 @@
 #include "quantdesk/exchange/durable_exchange.hpp"
 #include "quantdesk/exchange/execution_identity.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -21,10 +22,10 @@
 namespace quantdesk::exchange {
 namespace {
 constexpr std::string_view legacy_header = "QD-JOURNAL-1\n";
-std::string journal_header(const std::string& epoch) {
+std::string journal_header(const std::string& epoch, bool timestamped, bool outcomes) {
     if (epoch.empty()) return std::string(legacy_header);
     validate_journal_epoch(epoch);
-    return "QD-JOURNAL-2\n" + epoch + "\n";
+    return std::string(outcomes ? "QD-JOURNAL-4\n" : timestamped ? "QD-JOURNAL-3\n" : "QD-JOURNAL-2\n") + epoch + "\n";
 }
 constexpr std::size_t max_record = 2048;
 constexpr std::size_t max_file = 64 * 1024 * 1024;
@@ -149,8 +150,62 @@ std::uint32_t crc(std::string_view s) {
     }
     return ~c;
 }
-std::string frame(std::int64_t sequence, std::string_view command) {
-    std::string body; put(body, static_cast<std::uint64_t>(sequence), 8); body += command;
+// Keep the range representable by the .NET UTC DateTimeOffset consumer.
+constexpr std::uint64_t max_utc_micros = 253402300799999999ULL;
+bool canonical_nonzero_uuid(std::string_view value) {
+    if (value.size() != 36) return false;
+    bool nonzero = false;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const char c = value[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else {
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            nonzero |= c != '0';
+        }
+    }
+    return nonzero;
+}
+std::string scoped_header(const std::string& epoch, bool timestamped, bool outcomes,
+                          const std::optional<ArenaJournalScope>& scope) {
+    if (!scope) return journal_header(epoch, timestamped, outcomes);
+    validate_journal_epoch(epoch);
+    const auto& a = *scope;
+    if (!timestamped || !outcomes || !canonical_nonzero_uuid(a.session_id) ||
+        !canonical_nonzero_uuid(a.first_account_id) || !canonical_nonzero_uuid(a.second_account_id) ||
+        a.first_account_id == a.second_account_id || a.starts_at_utc_unix_micros <= 0 ||
+        a.ends_at_utc_unix_micros <= a.starts_at_utc_unix_micros ||
+        static_cast<std::uint64_t>(a.ends_at_utc_unix_micros) > max_utc_micros)
+        throw std::invalid_argument("Invalid Arena journal scope");
+    // Header is bound by exact comparison under the existing exclusive file lock.
+    // Distinct magic prevents the unfenced V1-V4 readers from opening it.
+    const bool liquidity = !a.liquidity_account_id.empty() || !a.liquidity_instrument_id.empty();
+    if (liquidity && (!canonical_nonzero_uuid(a.liquidity_account_id) ||
+        a.liquidity_account_id == a.first_account_id || a.liquidity_account_id == a.second_account_id ||
+        a.liquidity_instrument_id.empty() || a.liquidity_instrument_id.size() > 128 ||
+        std::any_of(a.liquidity_instrument_id.begin(), a.liquidity_instrument_id.end(),
+            [](unsigned char c){ return c < 33 || c > 126; })))
+        throw std::invalid_argument("Invalid Arena liquidity scope");
+    if (a.immediate_orders_enabled && !liquidity)
+        throw std::invalid_argument("Immediate orders require a liquidity-scoped Arena3 journal");
+    return std::string(a.immediate_orders_enabled ? "QD-JOURNAL-ARENA-3\n" : liquidity ? "QD-JOURNAL-ARENA-2\n" : "QD-JOURNAL-ARENA-1\n") + epoch + "\n" + a.session_id + "\n" +
+           a.first_account_id + "\n" + a.second_account_id + "\n" +
+           std::to_string(a.starts_at_utc_unix_micros) + "\n" +
+           std::to_string(a.ends_at_utc_unix_micros) + "\n" +
+           (liquidity ? a.liquidity_account_id + "\n" + a.liquidity_instrument_id + "\n" : "");
+}
+std::int64_t utc_now_micros() {
+    const auto t = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if (t <= 0 || static_cast<std::uint64_t>(t) > max_utc_micros)
+        throw std::runtime_error("UTC clock out of supported range");
+    return static_cast<std::int64_t>(t);
+}
+std::string frame(std::int64_t sequence, std::string_view command, std::optional<std::int64_t> timestamp, std::optional<CommandOutcome> outcome = std::nullopt) {
+    std::string body; put(body, static_cast<std::uint64_t>(sequence), 8);
+    if (timestamp) put(body, static_cast<std::uint64_t>(*timestamp), 8);
+    if (outcome) put(body, static_cast<std::uint64_t>(*outcome), 1);
+    body += command;
     std::string result; put(result, body.size(), 4); result += body; put(result, crc(body), 4); return result;
 }
 std::string encode(char type, const std::string& command_id, const BookKey& key) {
@@ -162,20 +217,27 @@ struct Decoded {
     BookKey key;
     LimitOrderRequest request{};
 };
-Decoded decode(std::string_view s) {
+Decoded decode(std::string_view s, bool immediate_orders_enabled = false) {
     if (s.empty()) corrupt();
     Decoded d{}; d.type = s.front(); s.remove_prefix(1);
     d.command_id = read_id(s); d.key = {read_id(s), read_id(s)};
-    if (d.type == 'S' || d.type == 'C') {
+    if (d.type == 'S' || d.type == 'E' || d.type == 'C') {
         d.request.order_id = read_id(s); d.request.account_id = read_id(s);
         d.request.session_id = d.key.session_id; d.request.instrument_id = d.key.instrument_id;
     }
-    if (d.type == 'S') {
+    if (d.type == 'S' || d.type == 'E') {
         const auto side = get(s, 1); if (side > 1) corrupt();
         d.request.side = side == 0 ? Side::Buy : Side::Sell;
         const auto price = get(s, 8), qty = get(s, 8);
         if (price > static_cast<std::uint64_t>(std::numeric_limits<Price>::max()) || qty > static_cast<std::uint64_t>(std::numeric_limits<Quantity>::max())) corrupt();
         d.request.limit_price = static_cast<Price>(price); d.request.quantity = static_cast<Quantity>(qty);
+        // Legacy GTC payloads remain byte-for-byte unchanged. Only Arena3
+        // recognizes a canonical nonzero one-byte immediate policy suffix.
+        if (immediate_orders_enabled && !s.empty()) {
+            const auto tif = get(s, 1);
+            if (tif != 1 && tif != 2) corrupt();
+            d.request.time_in_force = static_cast<TimeInForce>(tif);
+        }
     } else if (d.type != 'C' && d.type != 'R') corrupt();
     if (!s.empty()) corrupt();
     return d;
@@ -183,31 +245,78 @@ Decoded decode(std::string_view s) {
 }
 struct DurableExchange::Impl {
     const std::string epoch;
+    const bool timestamped;
+    const bool outcomes;
+    const std::optional<ArenaJournalScope> arena;
+    const ArenaClock arena_clock;
+    std::optional<std::int64_t> arena_last_timestamp;
+    std::optional<std::int64_t> sealed_at;
+    std::optional<std::int64_t> frozen_at; // exclusive effective cutoff, control frame F
     const std::string header;
     File file;
     Exchange exchange;
-    struct Entry { std::string command; CommandReceipt receipt; };
+    struct Entry { std::string command; CommandReceipt receipt; std::optional<std::int64_t> timestamp; };
     std::map<std::string, Entry> entries;
     // Map nodes are stable; index is rebuilt deterministically on restart.
     std::vector<const Entry*> ordered;
     std::int64_t sequence = 0;
     bool ok = true;
-    Impl(const std::filesystem::path& path, JournalMode mode, std::size_t limit, std::string journal_epoch)
-        : epoch(std::move(journal_epoch)), header(journal_header(epoch)), file(path, mode, limit, header) {
+    Impl(const std::filesystem::path& path, JournalMode mode, std::size_t limit, std::string journal_epoch, bool with_timestamps = false, bool with_outcomes = false,
+         std::optional<ArenaJournalScope> scope = std::nullopt, ArenaClock clock = {})
+        : epoch(std::move(journal_epoch)), timestamped(with_timestamps), outcomes(with_outcomes),
+          arena(std::move(scope)), arena_clock(std::move(clock)),
+          header(scoped_header(epoch, timestamped, outcomes, arena)), file(path, mode, limit, header) {
         auto data = file.read_all(); std::string_view input(data);
         if (!input.starts_with(header)) corrupt();
         input.remove_prefix(header.size());
         while (!input.empty()) {
             const auto n = get(input, 4);
-            if (n < 9 || n > max_record || n > input.size()) corrupt();
+            if (n < (outcomes ? 18u : timestamped ? 17u : 9u) || n > max_record || n > input.size()) corrupt();
             auto body = input.substr(0, static_cast<std::size_t>(n)); input.remove_prefix(static_cast<std::size_t>(n));
             if (get(input, 4) != crc(body)) corrupt();
             if (get(body, 8) != static_cast<std::uint64_t>(sequence + 1)) corrupt();
-            auto d = decode(body);
+            std::optional<std::int64_t> timestamp;
+            if (timestamped) {
+                const auto raw = get(body, 8);
+                if (raw == 0 || raw > max_utc_micros) corrupt();
+                timestamp = static_cast<std::int64_t>(raw);
+            }
+            auto expected = CommandOutcome::Accepted;
+            if (outcomes) {
+                const auto raw = get(body, 1);
+                if (raw > static_cast<std::uint64_t>(CommandOutcome::NumericRejected)) corrupt();
+                expected = static_cast<CommandOutcome>(raw);
+            }
+            // F is a durable, non-delivery control frame. It fences every later
+            // submission, including maker orders, without discarding receipts.
+            if (body == "F") {
+                if (!arena || !timestamp || frozen_at || expected != CommandOutcome::Accepted ||
+                    !valid_arena_time(*timestamp) || (arena_last_timestamp && *timestamp <= *arena_last_timestamp) ||
+                    *timestamp <= arena->starts_at_utc_unix_micros || *timestamp >= arena->ends_at_utc_unix_micros) corrupt();
+                frozen_at = timestamp;
+                arena_last_timestamp = timestamp;
+                continue;
+            }
+            // A seal is a terminal control frame, not an exchange decision. It
+            // consumes no delivery sequence and must be the final physical frame.
+            if (body == "X") {
+                if (!arena || !timestamp || expected != CommandOutcome::Accepted ||
+                    !valid_arena_time(*timestamp) || *timestamp < frozen_at.value_or(arena->ends_at_utc_unix_micros) ||
+                    exchange.open_order_count() != 0 || !input.empty()) corrupt();
+                sealed_at = timestamp;
+                break;
+            }
+            auto d = decode(body, arena && arena->immediate_orders_enabled);
             if (entries.contains(d.command_id)) corrupt();
-            auto result = apply(d, sequence + 1);
-            const auto it = entries.emplace(d.command_id, Entry{std::string(body), std::move(result)}).first;
+            if (d.type == 'S' || d.type == 'E') (void)Order(d.request);
+            if (arena) {
+                if (!in_scope(d) || !timestamp || !valid_arena_time(*timestamp)) corrupt();
+            }
+            auto result = decide(d, sequence + 1, timestamp);
+            if (result.outcome != expected) corrupt();
+            const auto it = entries.emplace(d.command_id, Entry{std::string(body), std::move(result), timestamp}).first;
             ordered.push_back(&it->second); ++sequence;
+            if (arena) arena_last_timestamp = timestamp;
         }
     }
     void check() const { if (!ok) throw std::runtime_error("Exchange is poisoned; restart and recover"); }
@@ -222,26 +331,116 @@ struct DurableExchange::Impl {
         }
         return receipt;
     }
+    bool in_scope(const Decoded& d) const {
+        if (!arena) return true;
+        const bool liquidity = !arena->liquidity_account_id.empty();
+        return (d.request.time_in_force == TimeInForce::GoodTillCancelled ||
+                (arena->immediate_orders_enabled && d.request.account_id != arena->liquidity_account_id)) &&
+            d.key.session_id == arena->session_id &&
+            (!liquidity || d.key.instrument_id == arena->liquidity_instrument_id) &&
+            (d.type == 'R' || d.request.account_id == arena->first_account_id ||
+                              d.request.account_id == arena->second_account_id ||
+                              (liquidity && d.request.account_id == arena->liquidity_account_id));
+    }
+    bool valid_arena_time(std::int64_t t) const {
+        return t > 0 && static_cast<std::uint64_t>(t) <= max_utc_micros &&
+            (!arena_last_timestamp || t >= *arena_last_timestamp);
+    }
+    CommandReceipt decide(const Decoded& d, std::int64_t seq, std::optional<std::int64_t> timestamp) {
+        // Trusted expiration records a definitive, effect-free decision.
+        if (d.type == 'E') {
+            if (!arena || !timestamp || !in_scope(d) ||
+                (d.request.account_id != arena->liquidity_account_id && !frozen_at && *timestamp < arena->ends_at_utc_unix_micros))
+                throw std::invalid_argument("Expiration requires maker or expired Arena");
+            return {seq, std::nullopt, CommandOutcome::DomainRejected};
+        }
+        // The journal's trusted decision timestamp is also the fill timestamp.
+        // Replay checks the same interval, never the current wall clock.
+        if (arena && frozen_at && (d.type == 'S' || d.type == 'R'))
+            return {seq, std::nullopt, CommandOutcome::DomainRejected};
+        if (arena && d.type == 'S' &&
+            (*timestamp < arena->starts_at_utc_unix_micros || *timestamp >= arena->ends_at_utc_unix_micros))
+            return {seq, std::nullopt, CommandOutcome::DomainRejected};
+        // Only documented atomic domain failures can become definitive rejections.
+        // No clock, storage, allocation or unexpected failure becomes a rejection.
+        try { return apply(d, seq); }
+        catch (const std::invalid_argument&) {
+            if (!outcomes) throw;
+            return {seq, std::nullopt, CommandOutcome::DomainRejected};
+        }
+        catch (const std::overflow_error&) {
+            if (!outcomes) throw;
+            return {seq, std::nullopt, CommandOutcome::NumericRejected};
+        }
+    }
+    std::int64_t freeze() {
+        check();
+        if (!arena) throw std::invalid_argument("Arena journal required");
+        if (frozen_at) return *frozen_at;
+        const auto now = arena_clock ? arena_clock() : utc_now_micros();
+        if (!valid_arena_time(now)) throw std::runtime_error("Arena UTC clock invalid or regressed");
+        if (now < arena->starts_at_utc_unix_micros) throw std::invalid_argument("Started Arena required");
+        if (sealed_at || now >= arena->ends_at_utc_unix_micros) return arena->ends_at_utc_unix_micros;
+        // Round strictly upwards to a millisecond so browser timelines preserve
+        // the exclusive cutoff. At most 1 ms is added; trading is fenced now.
+        const auto cutoff = (now / 1000 + 1) * 1000;
+        if (cutoff >= arena->ends_at_utc_unix_micros) return arena->ends_at_utc_unix_micros;
+        try {
+            file.append(frame(sequence + 1, "F", cutoff, CommandOutcome::Accepted));
+            frozen_at = cutoff;
+            arena_last_timestamp = cutoff;
+        } catch (...) { ok = false; throw; }
+        return cutoff;
+    }
+    std::int64_t seal() {
+        check();
+        if (!arena) throw std::invalid_argument("Arena journal required");
+        if (sealed_at) return *sealed_at;
+        const auto timestamp = arena_clock ? arena_clock() : utc_now_micros();
+        if (!valid_arena_time(timestamp)) throw std::runtime_error("Arena UTC clock invalid or regressed");
+        if (timestamp < frozen_at.value_or(arena->ends_at_utc_unix_micros) || exchange.open_order_count() != 0)
+            throw std::invalid_argument("Expired Arena with no open orders required");
+        try {
+            file.append(frame(sequence + 1, "X", timestamp, CommandOutcome::Accepted));
+            sealed_at = timestamp;
+        } catch (...) { ok = false; throw; }
+        return timestamp;
+    }
     CommandReceipt execute(std::string command) {
         check();
-        const auto d = decode(command);
+        const auto d = decode(command, arena && arena->immediate_orders_enabled);
+        if (d.type=='E' && !arena) throw std::invalid_argument("Arena journal required");
         if (const auto it = entries.find(d.command_id); it != entries.end()) {
-            if (it->second.command != command) throw std::invalid_argument("Command ID reused with different payload");
+            const auto& old = it->second.command;
+            const bool same_submission = (old[0]=='S'||old[0]=='E') && (command[0]=='S'||command[0]=='E') &&
+                std::string_view(old).substr(1)==std::string_view(command).substr(1);
+            if (old != command && !same_submission) throw std::invalid_argument("Command ID reused with different payload");
             return it->second.receipt;
         }
-        const auto bytes = frame(sequence + 1, command);
+        if (sealed_at) throw std::invalid_argument("Arena journal permanently sealed");
+        // Only a NEW command samples the clock; duplicate equality is still payload-only.
+        // Sample before applying anything, so a bad clock cannot mutate the book.
+        std::optional<std::int64_t> timestamp;
+        // Scope mismatches are caller/configuration failures, not order decisions.
+        if (!in_scope(d)) throw std::invalid_argument("Command outside Arena journal scope");
+        if (timestamped) timestamp = arena && arena_clock ? arena_clock() : utc_now_micros();
+        if (arena && !valid_arena_time(*timestamp))
+            throw std::runtime_error("Arena UTC clock invalid or regressed; stop and reconcile");
         // Domain rejects are atomic by the existing book contract. Unexpected
         // failures are never acknowledged, and all future operations fail closed.
         CommandReceipt result{sequence + 1, std::nullopt};
-        try { result = apply(d, sequence + 1); }
+        try { result = decide(d, sequence + 1, timestamp); }
         catch (const std::invalid_argument&) { throw; }
         catch (const std::overflow_error&) { throw; }
         catch (...) { ok = false; throw; }
         try {
+            const auto bytes = frame(sequence + 1, command, timestamp,
+                outcomes ? std::optional{result.outcome} : std::nullopt);
             file.append(bytes);
-            const auto it = entries.emplace(d.command_id, Entry{std::move(command), result}).first;
+            const auto it = entries.emplace(d.command_id, Entry{std::move(command), result, timestamp}).first;
             ordered.push_back(&it->second);
             ++sequence;
+            if (arena) arena_last_timestamp = timestamp;
         } catch (...) { ok = false; throw; }
         return result;
     }
@@ -251,7 +450,21 @@ DurableExchange::DurableExchange(const std::filesystem::path& p, JournalMode m, 
     validate_journal_epoch(epoch);
     impl_ = std::make_unique<Impl>(p, m, limit, epoch);
 }
+DurableExchange::DurableExchange(const std::filesystem::path& p, JournalMode m, const std::string& epoch, JournalFormat format, std::size_t limit) {
+    validate_journal_epoch(epoch);
+    if (format != JournalFormat::EpochV2 && format != JournalFormat::TimestampedV3 && format != JournalFormat::OutcomesV4)
+        throw std::invalid_argument("Unsupported journal format");
+    impl_ = std::make_unique<Impl>(p, m, limit, epoch, format != JournalFormat::EpochV2, format == JournalFormat::OutcomesV4);
+}
+DurableExchange::DurableExchange(const std::filesystem::path& p, JournalMode m, const std::string& epoch,
+                                 ArenaJournalScope scope, std::size_t limit, ArenaClock clock) {
+    impl_ = std::make_unique<Impl>(p, m, limit, epoch, true, true, std::move(scope), std::move(clock));
+}
 DurableExchange::~DurableExchange() = default;
+std::int64_t DurableExchange::freeze_arena() { return impl_->freeze(); }
+std::optional<std::int64_t> DurableExchange::arena_frozen_at() const { impl_->check(); return impl_->frozen_at; }
+std::int64_t DurableExchange::seal_arena() { return impl_->seal(); }
+std::optional<std::int64_t> DurableExchange::arena_sealed_at() const { impl_->check(); return impl_->sealed_at; }
 bool DurableExchange::healthy() const noexcept { return impl_->ok; }
 const Exchange& DurableExchange::view() const { impl_->check(); return impl_->exchange; }
 std::optional<CommandReceipt> DurableExchange::receipt(const std::string& command_id) const {
@@ -270,10 +483,13 @@ DeliveryBatch DurableExchange::delivery_after(const std::string& epoch, std::int
     batch.records.reserve(count);
     for (std::size_t i = start; i < start + count; ++i) {
         const auto& entry = *impl_->ordered.at(i);
-        const auto d = decode(entry.command);
+        const auto d = decode(entry.command, impl_->arena && impl_->arena->immediate_orders_enabled);
         DeliveryRecord record{entry.receipt.command_sequence, d.command_id,
-            d.type == 'S' ? DeliveryKind::Submit : d.type == 'C' ? DeliveryKind::Cancel : DeliveryKind::RegisterBook,
+            (d.type == 'S' || d.type == 'E') ? DeliveryKind::Submit : d.type == 'C' ? DeliveryKind::Cancel : DeliveryKind::RegisterBook,
             d.key, d.request.order_id, d.request.account_id, std::nullopt, std::nullopt, 0, 0, {}};
+        record.outcome = entry.receipt.outcome;
+        // Even a rejected submission carries its full immutable order payload.
+        if (d.type == 'S' || d.type == 'E') record.request = d.request;
         if (entry.receipt.submission) {
             const auto& sub = *entry.receipt.submission;
             record.request = d.request;
@@ -282,7 +498,7 @@ DeliveryBatch DurableExchange::delivery_after(const std::string& epoch, std::int
             record.open_quantity = sub.open_quantity;
             record.fills.reserve(sub.executions.size());
             for (std::size_t j = 0; j < sub.executions.size(); ++j)
-                record.fills.push_back({execution_uuid(impl_->epoch, record.command_sequence, static_cast<std::uint64_t>(j)), sub.executions[j]});
+                record.fills.push_back({execution_uuid(impl_->epoch, record.command_sequence, static_cast<std::uint64_t>(j)), sub.executions[j], entry.timestamp});
         }
         batch.records.push_back(std::move(record));
     }
@@ -293,6 +509,22 @@ CommandReceipt DurableExchange::submit(const std::string& command_id, const Limi
     (void)Order(r); // validate signed values before encoding
     auto bytes = encode('S', command_id, {r.session_id, r.instrument_id}); id(bytes, r.order_id); id(bytes, r.account_id);
     put(bytes, r.side == Side::Buy ? 0 : 1, 1); put(bytes, static_cast<std::uint64_t>(r.limit_price), 8); put(bytes, static_cast<std::uint64_t>(r.quantity), 8);
+    if (r.time_in_force != TimeInForce::GoodTillCancelled) {
+        if (!impl_->arena || !impl_->arena->immediate_orders_enabled || r.account_id == impl_->arena->liquidity_account_id)
+            throw std::invalid_argument("Immediate orders not enabled for this account/journal");
+        put(bytes, static_cast<std::uint64_t>(r.time_in_force), 1);
+    }
+    return impl_->execute(std::move(bytes));
+}
+CommandReceipt DurableExchange::expire_submission(const std::string& command_id, const LimitOrderRequest& r) {
+    (void)Order(r);
+    auto bytes = encode('E', command_id, {r.session_id, r.instrument_id}); id(bytes, r.order_id); id(bytes, r.account_id);
+    put(bytes, r.side == Side::Buy ? 0 : 1, 1); put(bytes, static_cast<std::uint64_t>(r.limit_price), 8); put(bytes, static_cast<std::uint64_t>(r.quantity), 8);
+    if (r.time_in_force != TimeInForce::GoodTillCancelled) {
+        if (!impl_->arena || !impl_->arena->immediate_orders_enabled || r.account_id == impl_->arena->liquidity_account_id)
+            throw std::invalid_argument("Immediate orders not enabled for this account/journal");
+        put(bytes, static_cast<std::uint64_t>(r.time_in_force), 1);
+    }
     return impl_->execute(std::move(bytes));
 }
 CommandReceipt DurableExchange::cancel(const std::string& command_id, const BookKey& key, const std::string& order_id, const std::string& account_id) {

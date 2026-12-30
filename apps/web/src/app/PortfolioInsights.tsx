@@ -1,3 +1,6 @@
+import { FinancialHelp } from '../features/education/FinancialHelp'
+import { OptionHoldings } from '../features/portfolio/components/OptionHoldings'
+import type { OptionHolding } from '../features/portfolio/components/OptionHoldings'
 /** Read-only portfolio metrics. All figures arrive from owner-protected API endpoints. */
 export type MarkedHolding = {
   instrumentId: string
@@ -29,6 +32,8 @@ export type PortfolioValuation = {
   unrealizedPnl: number | null
   missingMarkInstruments: string[]
   positions: MarkedHolding[]
+  optionPositions?: OptionHolding[]
+  optionMarketValue?: number | null
 }
 
 export type BalanceHistory = {
@@ -140,28 +145,29 @@ export function PortfolioInsights({ currency, cash, valuation, history, trades, 
       {error && <div className="alert alert-error" role="alert">Some portfolio details are temporarily unavailable: {error}</div>}
       {loading && <p className="muted" role="status">Loading valuation, trade history and cash movements…</p>}
       <div className="insights-kpis">
-       <article className="insights-kpi"><span className="insights-kpi-label">Total cash</span><strong>{money(valuation?.cashBalance ?? cash, currency)}</strong><small>Total cash · includes reserved funds</small></article>
-        <article className="insights-kpi"><span className="insights-kpi-label">Estimated portfolio value</span><strong>{ready && valuation.nav !== null ? money(valuation.nav, currency) : 'Unavailable'}</strong><small>{incompleteMarks ? 'Current prices are not available for every holding' : 'Cash and estimated holdings'}</small></article>
-        <article className="insights-kpi"><span className="insights-kpi-label">Unrealized gain / loss</span><strong className={ready && (valuation.unrealizedPnl ?? 0) > 0 ? 'money-positive' : ready && (valuation.unrealizedPnl ?? 0) < 0 ? 'money-negative' : ''}>{ready && valuation.unrealizedPnl !== null ? money(valuation.unrealizedPnl, currency) : 'Unavailable'}</strong><small>Open holdings · only if all are marked</small></article>
-        <article className="insights-kpi"><span className="insights-kpi-label">Realized gain / loss</span><strong className={ready && valuation.realizedPnl > 0 ? 'money-positive' : ready && valuation.realizedPnl < 0 ? 'money-negative' : ''}>{ready ? money(valuation.realizedPnl, currency) : '—'}</strong><small>Completed trades · before fees</small></article>
+       <article className="insights-kpi"><span className="insights-kpi-label">Total cash <FinancialHelp topic="cash"/></span><strong>{money(valuation?.cashBalance ?? cash, currency)}</strong><small>Total cash · includes reserved funds</small></article>
+        <article className="insights-kpi"><span className="insights-kpi-label">Estimated portfolio value <FinancialHelp topic="portfolioEquity"/></span><strong>{ready && valuation.nav !== null ? money(valuation.nav, currency) : 'Unavailable'}</strong><small>{incompleteMarks ? 'Current prices are not available for every holding' : 'Cash and estimated holdings'}</small></article>
+        <article className="insights-kpi"><span className="insights-kpi-label">Unrealized gain / loss <FinancialHelp topic="unrealized"/></span><strong className={ready && (valuation.unrealizedPnl ?? 0) > 0 ? 'money-positive' : ready && (valuation.unrealizedPnl ?? 0) < 0 ? 'money-negative' : ''}>{ready && valuation.unrealizedPnl !== null ? money(valuation.unrealizedPnl, currency) : 'Unavailable'}</strong><small>Open holdings · only if all are marked</small></article>
+        <article className="insights-kpi"><span className="insights-kpi-label">Realized gain / loss <FinancialHelp topic="realized"/></span><strong className={ready && valuation.realizedPnl > 0 ? 'money-positive' : ready && valuation.realizedPnl < 0 ? 'money-negative' : ''}>{ready ? money(valuation.realizedPnl, currency) : '—'}</strong><small>Completed trades · before fees</small></article>
       </div>
       <div className="insights-kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))' }} aria-label="Cash availability">
-        <article className="insights-kpi"><span className="insights-kpi-label">Available cash</span><strong>{valuation ? money(valuation.availableCash, currency) : 'Unavailable'}</strong><small>Available for new orders · before fees</small></article>
-        <article className="insights-kpi"><span className="insights-kpi-label">Reserved cash</span><strong>{valuation ? money(valuation.reservedCash, currency) : 'Unavailable'}</strong><small>Locked for pending BUY orders</small></article>
+        <article className="insights-kpi"><span className="insights-kpi-label">Available cash <FinancialHelp topic="cash"/></span><strong>{valuation ? money(valuation.availableCash, currency) : 'Unavailable'}</strong><small>Available for new orders · before fees</small></article>
+        <article className="insights-kpi"><span className="insights-kpi-label">Reserved cash <FinancialHelp topic="cash"/></span><strong>{valuation ? money(valuation.reservedCash, currency) : 'Unavailable'}</strong><small>Locked for pending BUY orders</small></article>
       </div>
       {valuation && <div className="insights-disclosure"><details className="valuation-details"><summary>How are portfolio values estimated?</summary><p>{valuation.markDisclosure}</p></details></div>}
       {incompleteMarks && <p className="insights-missing" role="status">Recent prices are unavailable for: {valuation?.missingMarkInstruments.join(', ')}. An estimated portfolio value cannot be shown yet.</p>}
+      {!compact && valuation && <OptionHoldings rows={valuation.optionPositions} marketValue={valuation.optionMarketValue} currency={currency} />}
       {!compact && (
         <div className="insights-details-grid">
           <article className="insights-detail-card">
-            <div className="insights-card-title"><div><span className="eyebrow">CASH FLOW</span><h3>Balance history</h3></div><span className="muted">{history?.history.length ?? 0} events</span></div>
+            <div className="insights-card-title"><div><span className="eyebrow">CASH FLOW</span><h3>Balance history <FinancialHelp topic="journal"/></h3></div><span className="muted">{history?.history.length ?? 0} events</span></div>
             {history ? <CashBalanceChart history={history} currency={currency} /> : <p className="muted">{loading ? 'Loading recorded movements…' : 'Cash history unavailable.'}</p>}
             {history && <div className={history.reconciles ? 'insights-reconcile passed' : 'insights-reconcile failed'}>
               {history.reconciles ? '✓ Your cash balance is up to date' : '⚠ Your cash balance needs attention'}
             </div>}
           </article>
           <article className="insights-detail-card">
-            <div className="insights-card-title"><div><span className="eyebrow">TRADING ACTIVITY</span><h3>Recent trades</h3></div><span className="muted">Latest activity</span></div>
+            <div className="insights-card-title"><div><span className="eyebrow">TRADING ACTIVITY</span><h3>Recent trades <FinancialHelp topic="realized"/></h3></div><span className="muted">Latest activity</span></div>
             {trades.length ? <div className="insights-trade-scroll"><table className="portfolio-table insights-trade-table">
               <thead><tr><th>Instrument</th><th>Side</th><th>Qty</th><th>Price</th></tr></thead>
               <tbody>{trades.slice(0, 8).map((trade) => <tr key={trade.executionId}>

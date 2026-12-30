@@ -15,6 +15,7 @@ public sealed class QuantDeskDbContext : DbContext
     {
     }
 
+    public DbSet<UserAvatar> UserAvatars => Set<UserAvatar>();
     public DbSet<Utilisateur> Utilisateurs => Set<Utilisateur>();
     public DbSet<ProfilJoueur> ProfilsJoueurs => Set<ProfilJoueur>();
     public DbSet<CompteTrading> ComptesTrading => Set<CompteTrading>();
@@ -110,6 +111,17 @@ modelBuilder.ApplyConfiguration(
             entity.Property(user => user.AuthVersion)
                 .HasColumnName("auth_version").HasDefaultValue(0L)
                 .IsConcurrencyToken();
+        });
+
+        modelBuilder.Entity<UserAvatar>(entity =>
+        {
+            entity.ToTable("user_avatars", table => table.HasCheckConstraint(
+                "ck_user_avatars_png_size", "octet_length(png) BETWEEN 1 AND 393216"));
+            entity.HasKey(avatar => avatar.UserId);
+            entity.Property(avatar => avatar.UserId).HasColumnName("user_id").ValueGeneratedNever();
+            entity.Property(avatar => avatar.Png).HasColumnName("png").HasColumnType("bytea").IsRequired();
+            entity.HasOne<Utilisateur>().WithOne().HasForeignKey<UserAvatar>(avatar => avatar.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ProfilJoueur>(entity =>

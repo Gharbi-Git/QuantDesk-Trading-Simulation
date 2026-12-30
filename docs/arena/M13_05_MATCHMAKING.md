@@ -1,0 +1,11 @@
+# M13.5 — Persistent PvP matchmaking (review candidate)
+
+The Arena vision calls for two competitors and a shared market session. This stage adds a FIFO queue for human PvP only. Ratings, ranked rules, bot assignment, expiry and disconnect policy are undecided. No public endpoints or automatic worker.
+
+- `EnqueueAsync(requestId,userId,rulesVersion)` selects a server-reviewed immutable ruleset; exact retries return the ticket's current state. New IDs cannot duplicate a waiting user or a user in an unfinished match.
+- `ReadAsync` and `CancelAsync` are owner-scoped internal methods, not authentication. A waiting ticket can be cancelled; matched tickets cannot be cancelled through the queue.
+- `TryPairAsync(rulesVersion)` matches the oldest two eligible waiting users with identical stored rules. Suspended/missing users and users in unfinished matches are skipped, not automatically removed. A database-issued ordinal defines FIFO. No time-based priority or rating.
+- Pairing creates a fresh match, joins both participants and marks both tickets matched in one transaction. Match remains Waiting with null account references. Funding and readiness are separate M13.4 and future lifecycle actions. On uncertain commit read the original tickets; repeated pairing is a new attempt, not a retry of a particular match ID.
+- Transaction advisory lock 6130501 serializes cooperating queue writers. User rows are locked for share during admission and pairing. No guarantee against direct SQL, unrelated membership writers, independent deployment replicas using other protocols or external authorization changes after commit. Restrict all live access until coordinated admission is implemented.
+- Extends `0001_arena.sql` only as a fresh-schema review; schema version remains 1 for compatibility with the ephemeral smoke runner. Never apply to an existing schema. No production migration, no runtime schema creation. Ticket user IDs are identity references, not FK-backed account ownership; retained ticket history and cleanup policy are future work.
+- Run `scripts/test/Test-ArenaPersistence.ps1 -ConfirmStoppedWriters` against local `quantdesk_test` with existing M07 migrations. Existing funding, creation and persistence checks run first. Fixture users use exact IDs and are removed; runner drops only its own fresh Arena schema. No actual trading or bot funding.

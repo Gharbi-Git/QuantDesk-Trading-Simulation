@@ -29,6 +29,14 @@ public sealed class PortfolioInsightsHttpTests
     private static readonly string[] Endpoints = ["valuation", "balance-history", "trades"];
 
     [Fact]
+    public async Task Avatar_round_trip_is_persistent_private_and_removable()
+    {
+        await using var fixture = await PortfolioHttpFixture.CreateAsync();
+        await fixture.VerifyAvatarAsync();
+    }
+
+
+    [Fact]
     public async Task Financial_endpoints_enforce_authentication_roles_and_ownership()
     {
         await using var fixture = await PortfolioHttpFixture.CreateAsync();
@@ -136,6 +144,11 @@ internal sealed class PortfolioHttpTestFactory(string testConnectionString) : We
         builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                // Unrelated HTTP tests must not inherit Arena startup or funding flags.
+                ["ArenaShared:Enabled"] = "false",
+                ["ArenaLocal:Enabled"] = "false",
+                ["ArenaLocal:ReadinessEnabled"] = "false",
+                ["ArenaLocal:TradingEnabled"] = "false",
                 ["ConnectionStrings:QuantDesk"] = testConnectionString,
                 ["Keycloak:Authority"] = "http://127.0.0.1:8180/realms/quantdesk",
                 ["Keycloak:ClientId"] = "quantdesk-bff",
@@ -307,6 +320,48 @@ internal sealed class PortfolioHttpFixture : IAsyncDisposable
         if (role is not null) request.Headers.Add("X-Portfolio-Test-Role", role);
         if (userId is not null) request.Headers.Add("X-Portfolio-Test-User", userId.Value.ToString("D"));
         return await _client.SendAsync(request);
+    }
+
+    public async Task VerifyAvatarAsync()
+    {
+        using var token = await Request(HttpMethod.Get, "/api/auth/csrf", OwnerUserId);
+        Assert.Equal(HttpStatusCode.OK, token.StatusCode);
+        using var json = JsonDocument.Parse(await token.Content.ReadAsStringAsync());
+        var csrf = json.RootElement.GetProperty("csrfToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(csrf));
+        using var before = await Request(HttpMethod.Get, "/api/me/avatar", OwnerUserId);
+        Assert.Equal(HttpStatusCode.NoContent, before.StatusCode);
+        using var put = await Request(HttpMethod.Put, "/api/me/avatar", OwnerUserId, UserAvatarHttpTests.Sample, csrf);
+        Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
+        await using (var db = OpenDb())
+            Assert.Equal(UserAvatarHttpTests.Sample, await db.UserAvatars.Where(a => a.UserId == OwnerUserId).Select(a => a.Png).SingleAsync());
+        using var own = await Request(HttpMethod.Get, "/api/me/avatar", OwnerUserId);
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Equal(UserAvatarHttpTests.Sample, await own.Content.ReadAsByteArrayAsync());
+        Assert.Equal("image/png", own.Content.Headers.ContentType?.MediaType);
+        Assert.True(own.Headers.CacheControl?.NoStore == true);
+        using var other = await Request(HttpMethod.Get, "/api/me/avatar", OtherUserId);
+        Assert.Equal(HttpStatusCode.NoContent, other.StatusCode);
+        using var rejected = await Request(HttpMethod.Put, "/api/me/avatar", OwnerUserId, [1,2,3], csrf);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        using var remove = await Request(HttpMethod.Delete, "/api/me/avatar", OwnerUserId, csrf: csrf);
+        Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+        using var after = await Request(HttpMethod.Get, "/api/me/avatar", OwnerUserId);
+        Assert.Equal(HttpStatusCode.NoContent, after.StatusCode);
+
+        async Task<HttpResponseMessage> Request(HttpMethod method, string path, Guid user, byte[]? body = null, string? csrf = null)
+        {
+            using var req = new HttpRequestMessage(method, path);
+            req.Headers.Add("X-Portfolio-Test-Role", "PLAYER");
+            req.Headers.Add("X-Portfolio-Test-User", user.ToString("D"));
+            if (csrf is not null) req.Headers.Add("X-CSRF-TOKEN", csrf);
+            if (body is not null)
+            {
+                req.Content = new ByteArrayContent(body);
+                req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+            }
+            return await _client.SendAsync(req);
+        }
     }
 
     public async ValueTask DisposeAsync()

@@ -99,6 +99,17 @@ SubmitResult OrderBook::submit(LimitOrderRequest request) {
     };
     if (r.side == Side::Buy) plan(asks_); else plan(bids_);
 
+    // The preflight runs under the same single writer as the commit. An
+    // insufficient FOK has no fills, consumes no execution sequence, and
+    // leaves every maker unchanged; retain a terminal taker for ID audit.
+    const auto tif = r.time_in_force;
+    if (tif == TimeInForce::FillOrKill && remainder != 0) {
+        makers.clear();
+        executions.clear();
+        remainder = r.quantity;
+        sequence = last_sequence_;
+    }
+
     // Allocate the order and any resting queue entry before applying fills.
     // The same-side queue never overlaps the planned opposite-side makers.
     const auto id = r.order_id;
@@ -107,7 +118,7 @@ SubmitResult OrderBook::submit(LimitOrderRequest request) {
     if (!inserted) throw std::logic_error("Order ID unexpectedly exists");
     auto& taker = it->second;
     try {
-        if (remainder > 0) {
+        if (remainder > 0 && tif == TimeInForce::GoodTillCancelled) {
             if (side == Side::Buy) append(bids_, taker, remainder);
             else append(asks_, taker, remainder);
         }
@@ -127,6 +138,9 @@ SubmitResult OrderBook::submit(LimitOrderRequest request) {
             else remove_front(bids_, maker);
         }
     }
+    // A price-protected market order is an IOC with a finite limit.
+    // Immediate policies never add a resting entry. Completed fills remain.
+    if (remainder > 0 && tif != TimeInForce::GoodTillCancelled) taker.cancel();
     last_sequence_ = sequence;
     return {taker.state(), taker.filled_quantity(), taker.open_quantity(), std::move(executions)};
 }

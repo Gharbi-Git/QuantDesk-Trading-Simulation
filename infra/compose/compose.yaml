@@ -38,6 +38,7 @@ services:
       - "127.0.0.1:${QD_KC_PORT:-8180}:8080"
     volumes:
       - ../keycloak:/opt/keycloak/data/import:ro
+      - ../keycloak-themes:/opt/keycloak/themes:ro
     depends_on:
       postgres:
         condition: service_healthy

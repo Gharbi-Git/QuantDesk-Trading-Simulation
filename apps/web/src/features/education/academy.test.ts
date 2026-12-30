@@ -1,0 +1,7 @@
+import {expect,test} from 'vitest'
+import {accuracy,candleFromTrades,fillPreview} from './academyApi'
+import {lessonIds,lessonFromHash,lessonHref,lessons} from './catalog'
+test('weighted executions, partial remainder and integer-cent reservations',()=>{const p=fillPreview(35,100.05,[{price:100.07,quantity:30},{price:100.05,quantity:20}]);expect(p.filled).toBe(20);expect(p.remaining).toBe(15);expect(p.cost).toBe(2001);expect(p.reserved).toBe(1500.75);expect(p.average).toBe(100.05)})
+test('crosses two ask levels without counting more than requested',()=>{const p=fillPreview(35,100.07,[{price:100.07,quantity:30},{price:100.05,quantity:20}]);expect(p.filled).toBe(35);expect(p.remaining).toBe(0);expect(p.cost).toBe(3502.05);expect(p.fills.map(f=>f.quantity)).toEqual([20,15]);expect(fillPreview(10,99,[{price:100,quantity:50}]).average).toBeNull()})
+test('OHLC from actual ordered educational trade inputs',()=>{expect(candleFromTrades([100,102,99,101])).toEqual({open:100,high:102,low:99,close:101});expect(candleFromTrades([])).toBeNull();expect(candleFromTrades([100])).toEqual({open:100,high:100,low:100,close:100})})
+test('no fake accuracy or removed lessons',()=>{expect(accuracy({answered:0,correct:0})).toBeNull();expect(accuracy({answered:8,correct:6})).toBe(75);expect(lessonIds.length).toBe(85);expect(lessonFromHash(lessonHref('bondPricing'))).toBe('bondPricing');expect(lessons.bondPricing.group).toBe('Fixed income')})

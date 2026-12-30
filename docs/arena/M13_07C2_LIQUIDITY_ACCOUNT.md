@@ -1,0 +1,21 @@
+# M13.7c.2 — Dedicated liquidity account (review candidate)
+
+Local `quantdesk_test` only, stopped competing financial/identity writers. This adds no public API, identity-provider credentials, live migration, exchange permission, worker or scoring transition.
+
+## Genesis contract
+
+A trusted internal caller constructs `ArenaLiquidityFundingPolicy` with a reviewed policy version, one canonical instrument, USD cash (positive cents), opening share count (1..1e9) and opening reference price (positive 1/10000 USD units). Cash and inventory notional must each fit signed native int64 monetary units. The policy does not yet bind native tick size, path seed, price bounds or quote parameters; this is funding, not a complete market configuration. Example smoke fixture: $100,000 cash and 500 AAPL shares valued at $100 each. The $50,000 inventory basis is additional virtual genesis capital, not a debit from that cash, a trade, or a transfer from a player. Production budgets are not selected.
+
+`ArenaLiquidityAccountService.ProvisionAsync(matchId, expectedVersion)` accepts only a paired, unready, nonexpired Waiting PvP match with active human identities. The match row is locked before reading the aggregate; human status rows are shared-locked. The service constructs a new local suspended user with a generated synthetic subject, never provisions a Keycloak identity or a player profile, and opens a distinct `ArenaLiquidity` account. The account's cash, single cash genesis journal, portfolio, version-zero opening position (zero realized P&L) and `qd_arena.liquidity_accounts` binding commit in a single PostgreSQL transaction. The immutable binding is the audit record for opening share issuance. It uses a unique match, owner and account; the separate system identity is not a third competitor. No player balances or aggregate fields are changed.
+
+A same-policy retry while still eligible and pristine returns the existing binding, including the original timestamp and account. New provisioning requires the current aggregate version; retry can tolerate a stale version because it makes no writes. Changed policy or modified owner/account/position/ledger/holds/settlements is rejected rather than repaired. Once the match leaves Waiting or expires, provisioning (including retries) is rejected. A future read-only historical lookup must not call this method. This explicit provisioning call does not advance the match version and is not wired to activation: legacy two-player activation remains unchanged. A future liquidity-enabled activation path must require genesis and bind the entire reviewed market policy, and cancelled-match resource cleanup is not implemented here.
+
+## Safety boundary and next work
+
+The local owner is suspended as a compatibility seam for M07's required user foreign key. This is **not** a production service identity model; admin/identity flows must explicitly fence system principals before deployment. The existing participant-only order admission, two-account journal authorization, dispatch/settlement and closure code are not widened. A funded maker cannot yet place any order through Arena. The raw M07 services are trusted internal seams, not public authorization. Do not manually call them to bypass Arena.
+
+Next: dedicated system quote admission with no caller-supplied account, journal role and account binding, maker-aware settlement/cancellation/closure, real transport + PostgreSQL tests. Then implement reference-path and quote-refresh orchestration and score only actual competitors. Single instrument and provisional funding are intentional choices.
+
+## Validation
+
+Four unit tests exercise valid/invalid policy bounds. `ArenaLiquidityAccountSmoke` exercises exact and conflicting replay, stale versions, concurrent funding, independent matches, suspended players, incomplete matches, expiry/cancellation, late transactional rollback, human activation compatibility, maker exclusion, corrupted inventory rejection and fixture-only cleanup. Run the accumulated .NET and persistence test suites before committing. No new C++ source; previous Windows native and authenticated transport validation is still required where unconfirmed. No .NET/PostgreSQL/PowerShell runtime available in packaging environment.

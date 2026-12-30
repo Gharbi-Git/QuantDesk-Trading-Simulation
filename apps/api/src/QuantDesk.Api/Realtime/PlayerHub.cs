@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
@@ -13,13 +14,20 @@ public sealed class PlayerHub : Hub
         var userId = Context.User?
             .FindFirst("quantdesk_user_id")?.Value;
 
-        if (!Guid.TryParse(userId, out _))
+        if (!Guid.TryParse(userId, out var id) || id == Guid.Empty)
         {
             Context.Abort();
             return Task.CompletedTask;
         }
 
+        PlayerPresence.Connected(Context.ConnectionId, id);
         return base.OnConnectedAsync();
+    }
+
+    public override Task OnDisconnectedAsync(Exception? exception)
+    {
+        PlayerPresence.Disconnected(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
     }
 
     // Simple server round-trip to verify the connection.
@@ -54,4 +62,14 @@ public sealed class PlayerNotificationPublisher(
                 message,
                 cancellationToken);
     }
+}
+
+// Single local API instance; count distinct connections so closing one browser tab
+// never marks another live tab offline. Not an Arena abandonment heartbeat.
+internal static class PlayerPresence
+{
+    private static readonly ConcurrentDictionary<string,Guid> Connections = new();
+    public static void Connected(string connection, Guid user) => Connections[connection] = user;
+    public static void Disconnected(string connection) => Connections.TryRemove(connection,out _);
+    public static bool IsOnline(Guid user) => Connections.Values.Contains(user);
 }

@@ -20,6 +20,10 @@ Order::Order(LimitOrderRequest request) : request_(std::move(request)) {
         throw std::invalid_argument("Valid order, account, session and instrument IDs required");
     if (request_.side != Side::Buy && request_.side != Side::Sell)
         throw std::invalid_argument("Invalid order side");
+    if (request_.time_in_force != TimeInForce::GoodTillCancelled &&
+        request_.time_in_force != TimeInForce::ImmediateOrCancel &&
+        request_.time_in_force != TimeInForce::FillOrKill)
+        throw std::invalid_argument("Invalid time in force");
     if (request_.limit_price <= 0 || request_.quantity <= 0)
         throw std::invalid_argument("Price and quantity must be positive");
     if (request_.quantity > std::numeric_limits<Price>::max() / request_.limit_price)
