@@ -1,0 +1,32 @@
+# Persisted-operation pilot. JSON is an opaque scalar, not an arbitrary
+# field-selection engine. Exact operation texts are defined in the SDK/API.
+scalar JSON
+input MarketSearchInput {
+  query: String
+  venue: String
+  kind: String
+  status: String
+  underlyingIsin: String
+  productCode: String
+  expiry: String
+  offset: Int = 0
+  limit: Int = 100
+}
+input MarketCoverageInput { venue: String!, isin: String!, from: String!, to: String! }
+input MarketDatasetLookup { datasetId: String!, version: String! }
+input PrepareMarketDatasetInput {
+  venue: String!
+  from: String!
+  to: String!
+  isin: String
+  symbol: String
+  acquireMissing: Boolean = false
+  allowPartial: Boolean = false
+  allowMissing: Boolean = false
+}
+type Query {
+  marketSearch(input: MarketSearchInput!): JSON
+  marketCoverage(input: MarketCoverageInput!): JSON
+  marketDataset(input: MarketDatasetLookup!): JSON
+}
+type Mutation { prepareMarketDataset(input: PrepareMarketDatasetInput!): JSON }

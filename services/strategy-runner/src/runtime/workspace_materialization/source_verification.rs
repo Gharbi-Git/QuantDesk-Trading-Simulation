@@ -482,6 +482,10 @@ pub fn verify_existing_source(
     plan: &SourceVolumePlan,
     workspace: &ValidatedWorkspace<'_>,
 ) -> io::Result<()> {
+    verify_existing_source_layout(root,plan,workspace,false)
+}
+
+pub fn verify_existing_source_layout(root:&StagingRoot,plan:&SourceVolumePlan,workspace:&ValidatedWorkspace<'_>,market:bool)->io::Result<()>{
     verify_workspace_binding(plan, workspace)?;
 
     root.verify()?;
@@ -523,14 +527,10 @@ pub fn verify_existing_source(
 
     // The attempt directory must contain exactly
     // one workspace and no unexpected siblings.
-    let mut entries = fs::read_dir(&attempt_path)?;
-
-    let workspace_entry = entries
-        .next()
-        .transpose()?
-        .ok_or_else(|| invalid_input("Existing workspace directory is missing."))?;
-
-    if workspace_entry.file_name() != "workspace" || entries.next().transpose()?.is_some() {
+    let entries=fs::read_dir(&attempt_path)?.map(|e|e.map(|x|x.file_name())).collect::<io::Result<std::collections::BTreeSet<_>>>()?;
+    let mut expected=std::collections::BTreeSet::from([std::ffi::OsString::from("workspace")]);
+    if market{expected.insert(std::ffi::OsString::from("datasets"));}
+    if entries!=expected {
         return Err(invalid_input(
             "Unexpected existing attempt directory layout.",
         ));

@@ -141,7 +141,7 @@ internal static class ResearchObservedRunSettlement
             ["artifacts"] = proposal.GetProperty("artifacts"), ["resourceUsage"] = proposal.GetProperty("resourceUsage"),
             ["reproducibility"] = ResearchExecutionService.Reproducibility(spec, source)
         };
-        if (spec.GetProperty("resources").GetProperty("policyVersion").GetString() == ResearchExecutionService.NativeWorkspacePolicy)
+        if (spec.GetProperty("resources").GetProperty("policyVersion").GetString() is ResearchExecutionService.NativeWorkspacePolicy or ResearchExecutionService.MarketDatasetPolicy)
         {
             var cwd = spec.GetProperty("workingDirectory").GetString() ?? "";
             result["workspacePublication"] = state == "SUCCEEDED" && stopReason is null && evidence.Outcome == "Succeeded"

@@ -11,10 +11,11 @@ namespace QuantDesk.Modules.StrategyRegistry.Infrastructure.Persistence;
 
 public sealed class ResearchExecutionService(QuantDeskDbContext db, ISourceArchiveReader archives,
     TimeProvider clock, IReadOnlyList<ApprovedExecutionEnvironment> environments,
-    ResearchAssignmentAcceptanceOptions? assignment = null) : IResearchExecutionService
+    ResearchAssignmentAcceptanceOptions? assignment = null, IMarketExecutionDatasetResolver? marketDatasets = null) : IResearchExecutionService
 {
     internal const string PolicyVersion = "mvp-002";
     internal const string NativeWorkspacePolicy = "mvp-003";
+    internal const string MarketDatasetPolicy = "mvp-004";
 
     // Single database-wide admission lock; all writes in this baseline share it.
     // Do not enable a second claiming writer without the same transactional invariant.
@@ -113,7 +114,7 @@ private async Task<object> StatusAsync(
 
     return result;
 }
-    private static object Limits() => new
+    private static object Limits(bool datasets = false) => new
     {
         cpuMillicores = 4000,
         memoryBytes = 4294967296L,
@@ -122,8 +123,8 @@ private async Task<object> StatusAsync(
         writableBytes = 268435456,
         maxWritableFiles = 1024,
         maxOutputBytes = 1048576,
-        maxDatasetBytes = 0,
-        maxDatasetCount = 0,
+        maxDatasetBytes = datasets ? MarketExecutionDatasetRules.MaxBytes : 0,
+        maxDatasetCount = datasets ? MarketExecutionDatasetRules.MaxCount : 0,
         maxArtifactBytes = 0,
         maxArtifactFileBytes = 0,
         maxArtifactCount = 0
@@ -133,9 +134,10 @@ private async Task<object> StatusAsync(
         var result = new Dictionary<string, object> {
             ["mode"] = "SCRIPT", ["source"] = source,
             ["environment"] = spec.GetProperty("environment"), ["resources"] = spec.GetProperty("resources"),
-            ["parameters"] = new Dictionary<string, object>(), ["datasets"] = Array.Empty<object>()
+            ["parameters"] = new Dictionary<string, object>(), ["datasets"] = (spec.TryGetProperty("datasets", out var datasets) ? datasets.EnumerateArray().ToArray() : Array.Empty<JsonElement>())
+                .Select(x=>x.EnumerateObject().Where(p=>p.Name is not ("contentRef" or "sizeBytes")).ToDictionary(p=>p.Name,p=>p.Value.Clone())).ToArray()
         };
-        if (spec.GetProperty("resources").GetProperty("policyVersion").GetString() == NativeWorkspacePolicy)
+        if (spec.GetProperty("resources").GetProperty("policyVersion").GetString() is NativeWorkspacePolicy or MarketDatasetPolicy)
             result["workingDirectory"] = spec.GetProperty("workingDirectory").GetString() ?? "";
         return result;
     }
@@ -188,6 +190,14 @@ private async Task<object> StatusAsync(
             intent.EntryPointFileId, "SCRIPT", intent.EnvironmentProfileId, intent.ResourceProfileId };
         // Preserve the exact legacy fingerprint when the directory is omitted.
         if (intent.WorkingDirectory is not null) fingerprintFields.Add(intent.WorkingDirectory);
+        var selections=intent.MarketDatasets?.OrderBy(x=>x?.Alias,StringComparer.Ordinal).ToArray() ?? [];
+        if(selections.Length>0)
+        {
+            if(selections.Length>MarketExecutionDatasetRules.MaxCount||selections.Any(x=>!MarketExecutionDatasetRules.Valid(x))||
+                selections.Select(x=>x.Alias).Distinct(StringComparer.Ordinal).Count()!=selections.Length)
+                return ExecutionWire.Error(400,"INVALID_REQUEST","Invalid market dataset selection.");
+            fingerprintFields.Add(selections);
+        }
         var fingerprint = Hash(JsonSerializer.Serialize(fingerprintFields, ExecutionWire.Json));
         var keyHash = Hash(idempotencyKey);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -239,11 +249,25 @@ private async Task<object> StatusAsync(
         catch (KeyNotFoundException) { return ExecutionWire.Error(422, "ENTRY_POINT_INVALID", "Selected Python file not found."); }
         catch (InvalidOperationException) { return ExecutionWire.Error(422, "ENTRY_POINT_INVALID", "Selected entry point is not a Python file."); }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return ExecutionWire.Error(422, "SOURCE_INVALID", "Saved source cannot be validated."); }
+        var resolved=new List<MarketResolvedDataset>();
+        if(selections.Length>0)
+        {
+            if(assignment is not {EnableMarketDatasets:true,EnableNativeWorkspace:true}||marketDatasets is null||!assignment.AllowsProject(project.Id))
+                return ExecutionWire.Error(422,"CAPABILITY_UNAVAILABLE","Native market dataset execution is disabled.");
+            foreach(var selected in selections)
+            {
+                var binding=await marketDatasets.ResolveAsync(owner,project.Id,selected,ct);
+                if(binding is null)return ExecutionWire.Error(422,"DATASET_UNAVAILABLE","An exact attached dataset version is not authorized.");
+                resolved.Add(binding);
+            }
+            if(!MarketExecutionDatasetRules.Valid(resolved))return ExecutionWire.Error(422,"DATASET_LIMIT","The native dataset transfer limit is 2 MiB total.");
+        }
+        var withDatasets=resolved.Count>0;
         var specification = JsonSerializer.Serialize(new { mode = "SCRIPT", source = new { projectId = project.Id,
             revisionId = revision.Id, snapshotId = revision.Id, archiveRef = archive.Id, entryPointFileId = intent.EntryPointFileId,
             archiveDigest = archive.Digest, archiveSizeBytes = archive.CompressedSizeBytes, entryPointPath = path },
-            environment = env, resources = new { profileId = "standard", policyVersion = native ? NativeWorkspacePolicy : PolicyVersion, limits = Limits() },
-            workingDirectory = cwd, parameters = new Dictionary<string, object>(), datasets = Array.Empty<object>(), requiredCapabilities = new[] { "python-entrypoint", "process-output", "cancellation" } }, ExecutionWire.Json);
+            environment = env, resources = new { profileId = "standard", policyVersion = withDatasets ? MarketDatasetPolicy : native ? NativeWorkspacePolicy : PolicyVersion, limits = Limits(withDatasets) },
+            workingDirectory = cwd, parameters = new Dictionary<string, object>(), datasets = resolved.ToArray(), requiredCapabilities = new[] { "python-entrypoint", "process-output", "cancellation" } }, ExecutionWire.Json);
         var execution = ResearchExecution.Admit(owner, project.Id, revision.Id, revision.RevisionNumber, archive.Id,
             intent.EntryPointFileId, path, keyHash, fingerprint, specification, now);
         db.ResearchExecutions.Add(execution);

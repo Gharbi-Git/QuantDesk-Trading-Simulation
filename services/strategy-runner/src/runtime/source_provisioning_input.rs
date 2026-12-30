@@ -9,6 +9,8 @@ use std::io::{self, Read, Write};
 use super::source_archive::MAX_COMPRESSED_BYTES;
 
 const MAGIC: &[u8; 8] = b"QDSRC001";
+const MARKET_MAGIC: &[u8; 8] = b"QDSRC002";
+pub const MAX_PROVISIONING_INPUT_BYTES: usize = MAX_SOURCE_INPUT_BYTES + 4 + super::market_datasets::MAX_FRAME;
 
 pub const MAX_METADATA_BYTES: usize = 4096;
 
@@ -20,12 +22,15 @@ pub const MAX_SOURCE_INPUT_BYTES: usize = HEADER_BYTES + MAX_METADATA_BYTES + MA
 pub struct SourceProvisioningInput {
     metadata: Vec<u8>,
     archive: Vec<u8>,
+    market: Vec<super::market_datasets::Input>,
 }
 
 impl SourceProvisioningInput {
     pub fn metadata(&self) -> &[u8] {
         &self.metadata
     }
+
+    pub fn market(&self)->&[super::market_datasets::Input]{&self.market}
 
     pub fn archive(&self) -> &[u8] {
         &self.archive
@@ -72,6 +77,22 @@ pub fn write_source_input(
     writer.flush()
 }
 
+/// New bounded frame; legacy writes remain byte-identical.
+pub fn write_market_source_input(mut writer:impl Write,metadata:&[u8],archive:&[u8],inputs:&[super::market_datasets::Input])->io::Result<()>{
+    validate_lengths(metadata.len(),archive.len())?;
+    super::market_datasets::validate_inputs(inputs,true).map_err(|_|invalid_input("Invalid dataset inputs."))?;
+    let market=serde_json::to_vec(inputs).map_err(|_|invalid_input("Invalid dataset encoding."))?;
+    if market.len()>super::market_datasets::MAX_FRAME{return Err(invalid_input("Market frame too large."));}
+    writer.write_all(MARKET_MAGIC)?;
+    writer.write_all(&(metadata.len() as u32).to_be_bytes())?;
+    writer.write_all(&(archive.len() as u32).to_be_bytes())?;
+    writer.write_all(metadata)?;
+    writer.write_all(archive)?;
+    writer.write_all(&(market.len() as u32).to_be_bytes())?;
+    writer.write_all(&market)?;
+    writer.flush()
+}
+
 /// Reads exactly one complete source frame.
 ///
 /// Rejects unsupported versions, oversized lengths,
@@ -84,7 +105,8 @@ pub fn read_source_input(mut reader: impl Read) -> io::Result<SourceProvisioning
 
     reader.read_exact(&mut header)?;
 
-    if &header[..8] != MAGIC {
+    let has_market=&header[..8]==MARKET_MAGIC;
+    if &header[..8] != MAGIC && !has_market {
         return Err(invalid_input("Unsupported source transfer protocol."));
     }
 
@@ -112,6 +134,16 @@ pub fn read_source_input(mut reader: impl Read) -> io::Result<SourceProvisioning
 
     reader.read_exact(&mut archive)?;
 
+    let market=if has_market{
+        let mut length=[0u8;4];reader.read_exact(&mut length)?;
+        let size=u32::from_be_bytes(length) as usize;
+        if size==0||size>super::market_datasets::MAX_FRAME{return Err(invalid_input("Invalid market input length."));}
+        let mut data=vec![0u8;size];reader.read_exact(&mut data)?;
+        let inputs:Vec<super::market_datasets::Input>=serde_json::from_slice(&data).map_err(|_|invalid_input("Invalid market input."))?;
+        super::market_datasets::validate_inputs(&inputs,true).map_err(|_|invalid_input("Invalid market input."))?;
+        inputs
+    }else{Vec::new()};
+
     // Exactly one frame is supported.
     //
     // A valid frame must be followed by EOF.
@@ -127,5 +159,5 @@ pub fn read_source_input(mut reader: impl Read) -> io::Result<SourceProvisioning
         Err(error) => return Err(error),
     }
 
-    Ok(SourceProvisioningInput { metadata, archive })
+    Ok(SourceProvisioningInput { metadata, archive, market })
 }

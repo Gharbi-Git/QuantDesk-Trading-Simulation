@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.Extensions.Logging;
 using QuantDesk.Modules.MarketData.Application.Abstractions;
+using QuantDesk.Modules.MarketData.Application.Catalog;
+using QuantDesk.Modules.MarketData.Application.Datasets;
 using QuantDesk.Modules.MarketData.Application.UseCases;
 using QuantDesk.Modules.MarketData.Infrastructure.Adapters;
 using QuantDesk.Modules.MarketData.Infrastructure.Persistence;
@@ -30,6 +32,34 @@ internal static class MarketDataRegistration
         services.AddSingleton<ITradeDayProvider>(sp => new DeutscheBoerseTradeProvider(
             sp.GetRequiredService<IHttpClientFactory>().CreateClient("market-deutsche-boerse"), settings,
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<DeutscheBoerseTradeProvider>>()));
-        services.AddSingleton<IMarketTradeReader, MarketTradeReader>();
+        var catalog = new MarketCatalogSettings();
+        config.GetSection("MarketCatalog").Bind(catalog);
+        catalog.Validate();
+        services.AddSingleton(catalog);
+        services.AddMarketExplorer(config, settings, catalog);
+        services.AddSingleton(new PostgresReferenceSyncStore(connectionString));
+        var datasets = new MarketDatasetSettings();
+        config.GetSection("MarketDatasets").Bind(datasets);
+        datasets.Validate(settings,catalog);
+        services.AddSingleton(datasets);
+        var sdk = new MarketSdkSettings();
+        config.GetSection("MarketSdk").Bind(sdk);
+        sdk.Validate(datasets);
+        services.AddSingleton(sdk);
+        services.AddSingleton<MarketDatasetPreparation>();
+        services.AddSingleton<IMarketDatasetStore>(_=>new PostgresMarketDatasetStore(connectionString,datasets));
+        services.AddSingleton<MarketDatasetBuilder>();
+        services.AddSingleton<MarketDatasetRuntime>();
+        services.AddHostedService<MarketIngestionService>();
+        services.AddSingleton<CatalogImportGate>();
+        services.AddSingleton<IMarketCatalogStore>(_ => new PostgresMarketCatalogStore(connectionString));
+        services.AddSingleton<MarketTradeReader>();
+        services.AddSingleton<IMarketTradeReader>(sp =>
+        {
+            var reader = sp.GetRequiredService<MarketTradeReader>();
+            if (!settings.Enabled || !catalog.Enabled) return reader;
+            return new CatalogObservingTradeReader(reader, sp.GetRequiredService<IMarketCatalogStore>(),
+                sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<CatalogObservingTradeReader>>());
+        });
     }
 }

@@ -56,6 +56,7 @@ public sealed class ZipTradeArchiveStore : ITradeArchiveStore
             day.Provider is not ("sparcero" or "deutsche-boerse") ||
             !Enum.IsDefined(day.Coverage) || day.Attribution.Length is < 1 or > 128 ||
             !ValidExcludedCount(day.Provider, day.ExcludedZeroQuantityRecordCount) ||
+            !ValidExcludedCount(day.Provider, day.ExcludedSourcePretradeRecordCount) ||
             day.Trades.Any(t => t.Provider != day.Provider || t.OperatingVenue != day.Day.Venue || t.Isin != day.Day.Isin ||
                 DateOnly.FromDateTime(t.EventTimeUtc.UtcDateTime) != day.Day.Date || t.ObservedAtUtc != day.AcquiredAtUtc ||
                 t.EventTimeUtc > t.ObservedAtUtc || t.Price < 0 || t.Quantity <= 0))
@@ -70,7 +71,8 @@ public sealed class ZipTradeArchiveStore : ITradeArchiveStore
         }
         var data = lines.ToArray();
         var manifest = new TradeArchiveManifest(1, day.Day, day.Provider, day.Coverage, day.AcquiredAtUtc,
-            day.Trades.Count, Sha(data), day.Attribution, day.ExcludedZeroQuantityRecordCount);
+            day.Trades.Count, Sha(data), day.Attribution, day.ExcludedZeroQuantityRecordCount,
+            day.ExcludedSourcePretradeRecordCount);
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true))
         {
@@ -115,7 +117,8 @@ public sealed class ZipTradeArchiveStore : ITradeArchiveStore
         if (zip.Entries.Count != 2) return false;
         var m = zip.GetEntry("manifest.json"); var data = zip.GetEntry("trades.jsonl");
         if (m is null || data is null || m.Length > 65536 || data.Length > maxData || expected.SchemaVersion != 1 ||
-            !ValidExcludedCount(expected.Provider, expected.ExcludedZeroQuantityRecordCount)) return false;
+            !ValidExcludedCount(expected.Provider, expected.ExcludedZeroQuantityRecordCount) ||
+            !ValidExcludedCount(expected.Provider, expected.ExcludedSourcePretradeRecordCount)) return false;
         using var manifestStream = m.Open();
         if (JsonSerializer.Deserialize<TradeArchiveManifest>(manifestStream, Json) != expected) return false;
         using var ds = data.Open(); using var buffer = new MemoryStream();

@@ -6,10 +6,10 @@ function Go([string]$cmd, [string[]]$parameters, [string]$directory) {
     try { & $cmd @parameters; if ($LASTEXITCODE -ne 0) { throw "$cmd failed" } }
     finally { Pop-Location }
 }
-Go 'dotnet' @('test','apps/api/QuantDesk.sln','-c','Debug') $root
+Go 'python' @('scripts/dev/quantdesk.py','test-api') $root
 Go 'ctest' @('--test-dir','out/build/windows-x64','-C','Debug','--output-on-failure') (Join-Path $root 'engines')
 Go 'cargo' @('test','--locked') (Join-Path $root 'services/strategy-runner')
-Go 'npm.cmd' @('test') (Join-Path $root 'apps/web')
+Go 'python' @('scripts/dev/quantdesk.py','test-web') $root
 if (Get-Command py -ErrorAction SilentlyContinue) {
     Go 'py' @('-3','-m','unittest','discover','-s','tests','-v') (Join-Path $root 'sdk/python')
 } elseif (Get-Command python -ErrorAction SilentlyContinue) {

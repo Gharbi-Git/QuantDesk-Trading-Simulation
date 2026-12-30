@@ -143,6 +143,7 @@ pub struct SourceVolumePlan {
     subpath: String,
     labels: SourceVolumeLabels,
     native_workspace: bool,
+    dataset_digest: Option<String>,
 }
 
 impl SourceVolumePlan {
@@ -159,6 +160,7 @@ impl SourceVolumePlan {
             },
         )?;
         plan.native_workspace = specification.native_workspace();
+        plan.dataset_digest=specification.dataset_digest().map(str::to_owned);
         Ok(plan)
     }
 
@@ -233,10 +235,15 @@ impl SourceVolumePlan {
             subpath,
             labels,
             native_workspace: false,
+            dataset_digest: None,
         })
     }
 
     pub fn native_workspace(&self) -> bool { self.native_workspace }
+    pub fn dataset_digest(&self)->Option<&str>{self.dataset_digest.as_deref()}
+    pub(super) fn dataset_mount_argument(&self)->Option<String>{
+        self.dataset_digest().map(|_|format!("type=volume,source={},target=/datasets,volume-subpath=attempt-{}/datasets,readonly,volume-nocopy",self.name(),self.attempt().attempt_id()))
+    }
 
     pub(super) fn volume_options(&self) -> BTreeMap<String, Value> {
         if !self.native_workspace { return BTreeMap::new(); }
@@ -292,6 +299,7 @@ impl SourceVolumePlan {
 
     pub fn matches_specification(&self, specification: &SandboxSpecification) -> bool {
         self.native_workspace == specification.native_workspace()
+            && self.dataset_digest()==specification.dataset_digest()
             && self.attempt() == specification.attempt()
             && self.archive_digest() == specification.source_digest()
             && self.entry_point_file_id() == specification.entry_point_file_id()

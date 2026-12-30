@@ -39,7 +39,7 @@ use crate::runtime::docker_source::{
 
 use crate::runtime::source_archive::{ArchiveMetadata, validate_source_archive};
 
-use crate::runtime::source_provisioning_input::write_source_input;
+use crate::runtime::source_provisioning_input::{write_source_input,write_market_source_input};
 
 use crate::runtime::validated_workspace::validate_workspace_paths;
 
@@ -1038,6 +1038,11 @@ impl OwnedSourcePreparation {
         archive_bytes: &[u8],
         deadline: Instant,
     ) -> PreparationResult<()> {
+        self.prepare_market(transport,metadata_bytes,archive_bytes,&[],deadline).await
+    }
+
+    pub async fn prepare_market(&mut self,transport:&DockerTransport,metadata_bytes:&[u8],archive_bytes:&[u8],
+        datasets:&[crate::runtime::market_datasets::Input],deadline:Instant)->PreparationResult<()>{
         if self.phase != SourcePreparationPhase::Reserved {
             return Err(SourcePreparationError::AlreadyInvoked);
         }
@@ -1050,8 +1055,14 @@ impl OwnedSourcePreparation {
 
         let mut frame = Vec::new();
 
-        write_source_input(&mut frame, metadata_bytes, archive_bytes)
-            .map_err(|_| SourcePreparationError::InvalidInput)?;
+        if let Some(digest)=self.plan.dataset_digest(){
+            if crate::runtime::market_datasets::identity(&crate::runtime::market_datasets::bindings(datasets))
+                .map_err(|_|SourcePreparationError::InvalidInput)?!=digest{return Err(SourcePreparationError::InvalidInput);}
+            write_market_source_input(&mut frame,metadata_bytes,archive_bytes,datasets).map_err(|_|SourcePreparationError::InvalidInput)?;
+        }else{
+            if !datasets.is_empty(){return Err(SourcePreparationError::InvalidInput);}
+            write_source_input(&mut frame, metadata_bytes, archive_bytes).map_err(|_|SourcePreparationError::InvalidInput)?;
+        }
 
         {
             let metadata = ArchiveMetadata::from_json(metadata_bytes)

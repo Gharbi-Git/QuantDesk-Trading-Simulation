@@ -156,7 +156,7 @@ builder.Services.AddScoped<
 
 builder.Services.TryAddScoped<
     IResearchDatasetAccessResolver,
-    UnavailableResearchDatasetAccessResolver>();
+    MarketDatasetAccessResolver>();
 
 builder.Services.AddScoped<
     ResearchDatasetAttachmentReader>();
@@ -1215,6 +1215,10 @@ app.MapResearchExecutionEndpoints();
 app.MapResearchWorkerAdmissionGate();
 app.MapResearchLibraryEndpoints();
 app.MapMarketDataPhase1();
+app.MapMarketCatalog();
+app.MapMarketDatasets();
+app.MapMarketSdk();
+app.MapMarketExplorer();
 
 // -------------------------------------------------------
 // Start application

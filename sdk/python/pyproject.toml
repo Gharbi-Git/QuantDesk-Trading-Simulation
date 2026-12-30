@@ -5,8 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "quantdesk-strategy-sdk"
 version = "0.1.0"
-description = "Starter Python SDK for the future versioned QuantDesk strategy protocol"
+description = "QuantDesk verified market dataset client and offline research reader"
 requires-python = ">=3.11"
-
-[tool.setuptools]
-packages = ["quantdesk_sdk"]
+dependencies = []
+[project.optional-dependencies]
+dataframe = ["pandas>=2.0"]
+[tool.setuptools.packages.find]
+where = ["src"]

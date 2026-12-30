@@ -1,4 +1,5 @@
 
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using QuantDesk.Modules.Infrastructure.Persistence;
@@ -14,8 +15,8 @@ namespace QuantDesk.IntegrationTests;
 
 public sealed class M03ResearchWorkspaceConcurrencyTests
 {
-    // Synchronize two independent transactions at
-    // their first SaveChangesAsync invocation.
+    // Synchronize two independent transactions before the first
+    // contended operation: INSERT for creation, row lock for saves.
 
     private sealed class ConcurrentWriteGate
     {
@@ -53,7 +54,7 @@ public sealed class M03ResearchWorkspaceConcurrencyTests
         }
     }
 
-    private sealed class FirstWriteInterceptor(
+    private sealed class CreationWriteBarrierInterceptor(
         ConcurrentWriteGate gate)
         : SaveChangesInterceptor
     {
@@ -85,9 +86,43 @@ public sealed class M03ResearchWorkspaceConcurrencyTests
         }
     }
 
+    private sealed class ProjectLockBarrierInterceptor(
+        ConcurrentWriteGate gate)
+        : DbCommandInterceptor
+    {
+        private int _entered;
+
+        public override async ValueTask<InterceptionResult<DbDataReader>>
+            ReaderExecutingAsync(
+                DbCommand command,
+                CommandEventData eventData,
+                InterceptionResult<DbDataReader> result,
+                CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains(
+                    "FROM research_projects",
+                    StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains(
+                    "FOR UPDATE",
+                    StringComparison.OrdinalIgnoreCase)
+                && Interlocked.Exchange(ref _entered, 1) == 0)
+            {
+                // Both writers are inside independent transactions, but
+                // neither has acquired its project lock yet.
+                Assert.NotNull(eventData.Context?.Database.CurrentTransaction);
+
+                await gate.ArriveAsync(cancellationToken);
+            }
+
+            // Do not suppress the SQL. PostgreSQL still arbitrates the lock.
+            return result;
+        }
+    }
+
     private static async Task<QuantDeskDbContext>
         CreateConcurrentContextAsync(
-            ConcurrentWriteGate gate)
+            ConcurrentWriteGate gate,
+            bool lockExistingProject)
     {
         // Obtain the connection string exclusively
         // through the existing guarded test helper.
@@ -103,11 +138,16 @@ public sealed class M03ResearchWorkspaceConcurrencyTests
             ?? throw new InvalidOperationException(
                 "Missing M03 test connection string.");
 
+        // Creation has no existing project row to lock. Synchronize
+        // before its first SaveChangesAsync instead.
+        IInterceptor interceptor = lockExistingProject
+            ? new ProjectLockBarrierInterceptor(gate)
+            : new CreationWriteBarrierInterceptor(gate);
+
         var options =
             new DbContextOptionsBuilder<QuantDeskDbContext>()
                 .UseNpgsql(connectionString)
-                .AddInterceptors(
-                    new FirstWriteInterceptor(gate))
+                .AddInterceptors(interceptor)
                 .Options;
 
         var database =
@@ -283,10 +323,10 @@ public sealed class M03ResearchWorkspaceConcurrencyTests
                 TimeSpan.FromSeconds(60));
 
         await using var firstDatabase =
-            await CreateConcurrentContextAsync(gate);
+            await CreateConcurrentContextAsync(gate, lockExistingProject: false);
 
         await using var secondDatabase =
-            await CreateConcurrentContextAsync(gate);
+            await CreateConcurrentContextAsync(gate, lockExistingProject: false);
 
         var firstOwner =
             fixture.OwnerId;
@@ -526,10 +566,10 @@ public sealed class M03ResearchWorkspaceConcurrencyTests
                 TimeSpan.FromSeconds(60));
 
         await using var firstDatabase =
-            await CreateConcurrentContextAsync(gate);
+            await CreateConcurrentContextAsync(gate, lockExistingProject: true);
 
         await using var secondDatabase =
-            await CreateConcurrentContextAsync(gate);
+            await CreateConcurrentContextAsync(gate, lockExistingProject: true);
 
         var firstService =
             CreateWorkspaceService(firstDatabase);

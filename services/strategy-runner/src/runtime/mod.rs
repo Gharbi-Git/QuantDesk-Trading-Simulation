@@ -24,6 +24,7 @@ pub mod sandbox_supervisor;
 pub mod script_gate;
 pub mod source_archive;
 pub mod source_provisioning_input;
+pub mod market_datasets;
 pub mod unicode_case_folding;
 pub mod validated_workspace;
 pub mod workspace_manifest;

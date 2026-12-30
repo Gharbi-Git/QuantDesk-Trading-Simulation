@@ -10,5 +10,5 @@ Go 'dotnet' @('build','apps/api/QuantDesk.sln','-c','Debug') $root
 Go 'cmake' @('--preset','windows-x64') (Join-Path $root 'engines')
 Go 'cmake' @('--build','--preset','windows-x64-debug') (Join-Path $root 'engines')
 Go 'cargo' @('build','--locked') (Join-Path $root 'services/strategy-runner')
-Go 'npm.cmd' @('run','build') (Join-Path $root 'apps/web')
+Go 'python' @('scripts/dev/quantdesk.py','build-web') $root
 Write-Host 'QuantDesk bootstrap builds completed.' -ForegroundColor Green

@@ -41,7 +41,7 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
                     if (daily.Rows.Count == 0) throw new ProviderFailure("NO_DATA");
                     var coverage = day.Date < DateOnly.FromDateTime(acquired.UtcDateTime)
                         ? DayCoverage.Snapshot : DayCoverage.Partial;
-                    return Result(day, acquired, coverage, daily.Rows);
+                    return Result(day, acquired, coverage, daily.Rows, daily.ExcludedSourcePretradeRecordCount);
                 }
                 catch (ProviderFailure ex) when (ex.Code is "RESPONSE_LIMIT" or "DECOMPRESSED_LIMIT" or
                     "LINE_LIMIT" or "TRADE_LIMIT" or "NO_DATA" or "CONFLICTING_TRADE_ID" or
@@ -60,14 +60,16 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
 
             var rows = new List<MarketTrade>();
             var remaining = settings.MaxResponseBytes;
+            var excludedSourcePretrade = 0;
             foreach (var name in selected.Files)
             {
                 var minute = await ReadFileAsync(name, day, acquired, remaining, remaining, settings.MaxTrades - rows.Count, ct);
                 remaining -= minute.Cost;
                 rows.AddRange(minute.Rows);
+                excludedSourcePretrade += minute.ExcludedSourcePretradeRecordCount;
             }
             if (rows.Count == 0) throw new ProviderFailure("NO_DATA");
-            return Result(day, acquired, DayCoverage.Partial, rows);
+            return Result(day, acquired, DayCoverage.Partial, rows, excludedSourcePretrade);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new ProviderFailure("TIMEOUT", true); }
         catch (HttpRequestException) { throw new ProviderFailure("TRANSPORT", true); }
@@ -76,7 +78,8 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
         catch (JsonException) { throw new ProviderFailure("SCHEMA"); }
         catch (DecoderFallbackException) { throw new ProviderFailure("SCHEMA_ENCODING"); }
     }
-    private ProviderDay Result(TradeDay day, DateTimeOffset acquired, DayCoverage coverage, IReadOnlyList<MarketTrade> rows)
+    private ProviderDay Result(TradeDay day, DateTimeOffset acquired, DayCoverage coverage, IReadOnlyList<MarketTrade> rows,
+        int excludedSourcePretrade)
     {
         // Direct post-trade publication can include zero-quantity records.
         // Our executable trade dataset requires strictly positive quantity.
@@ -85,13 +88,13 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
         var trades = ExecutableTrades(rows, settings.MaxTrades);
         if (trades.Length == 0) throw new ProviderFailure("NO_DATA");
         return new(Name, day, coverage, acquired, trades, "Deutsche Börse delayed market data",
-            rows.Count(t => t.Quantity == 0));
+            rows.Count(t => t.Quantity == 0), excludedSourcePretrade);
     }
 
     private static MarketTrade[] ExecutableTrades(IEnumerable<MarketTrade> rows, int maxTrades)
         => ProviderWire.SortDistinct(rows, maxTrades).Where(t => t.Quantity > 0).ToArray();
 
-    private async Task<(IReadOnlyList<MarketTrade> Rows, int Cost)> ReadFileAsync(string name, TradeDay day,
+    private async Task<(IReadOnlyList<MarketTrade> Rows, int Cost, int ExcludedSourcePretradeRecordCount)> ReadFileAsync(string name, TradeDay day,
         DateTimeOffset acquired, int compressedLimit, int expandedLimit, int maxTrades, CancellationToken ct)
     {
         var compressed = await LoadAsync(new Uri("https://mfs.deutsche-boerse.com/api/download/" + Uri.EscapeDataString(name)),
@@ -101,20 +104,21 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
         try
         {
             var parsed = await ParseStreamAsync(gzip, day, acquired, maxTrades, expandedLimit, ct);
-            return (parsed.Rows, Math.Max(compressed.Length, parsed.ExpandedBytes));
+            return (parsed.Rows, Math.Max(compressed.Length, parsed.ExpandedBytes), parsed.ExcludedSourcePretradeRecordCount);
         }
         catch (InvalidDataException) { throw new ProviderFailure("INVALID_GZIP"); }
         catch (JsonException) { throw new ProviderFailure("SCHEMA"); }
         catch (DecoderFallbackException) { throw new ProviderFailure("SCHEMA_ENCODING"); }
     }
 
-    private static async Task<(IReadOnlyList<MarketTrade> Rows, int ExpandedBytes)> ParseStreamAsync(
+    private static async Task<(IReadOnlyList<MarketTrade> Rows, int ExpandedBytes, int ExcludedSourcePretradeRecordCount)> ParseStreamAsync(
         Stream stream, TradeDay day, DateTimeOffset observed, int maxTrades, int expandedLimit, CancellationToken ct)
     {
         var rows = new List<MarketTrade>();
         var buffer = new byte[64 * 1024];
         using var line = new MemoryStream();
         var expanded = 0;
+        var excludedSourcePretrade = 0;
         while (true)
         {
             var read = await stream.ReadAsync(buffer.AsMemory(), ct);
@@ -132,16 +136,17 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
                 line.Write(buffer, offset, length);
                 if (newline >= 0)
                 {
-                    ParseLine(line.GetBuffer().AsMemory(0, (int)line.Length), day, observed, maxTrades, rows);
+                    if (ParseLine(line.GetBuffer().AsMemory(0, (int)line.Length), day, observed, maxTrades, rows))
+                        excludedSourcePretrade++;
                     line.SetLength(0);
                     line.Position = 0;
                 }
                 offset = newline < 0 ? read : newline + 1;
             }
         }
-        if (line.Length > 0)
-            ParseLine(line.GetBuffer().AsMemory(0, (int)line.Length), day, observed, maxTrades, rows);
-        return (rows, expanded);
+        if (line.Length > 0 && ParseLine(line.GetBuffer().AsMemory(0, (int)line.Length), day, observed, maxTrades, rows))
+            excludedSourcePretrade++;
+        return (rows, expanded, excludedSourcePretrade);
     }
 
     private async Task<byte[]> LoadAsync(Uri uri, int max, CancellationToken ct)
@@ -218,7 +223,8 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
         return ExecutableTrades(rows, maxTrades);
     }
 
-    private static void ParseLine(ReadOnlyMemory<byte> line, TradeDay day, DateTimeOffset observed,
+    // Returns true only for an explicitly labelled non-posttrade source record.
+    private static bool ParseLine(ReadOnlyMemory<byte> line, TradeDay day, DateTimeOffset observed,
         int maxTrades, List<MarketTrade> rows)
     {
         if (line.Length > MaxLineBytes) throw new ProviderFailure("LINE_LIMIT");
@@ -227,16 +233,21 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
         {
             if (b != (byte)' ' && b != (byte)'\t' && b != (byte)'\r') { whitespace = false; break; }
         }
-        if (whitespace) return;
+        if (whitespace) return false;
         // Reject invalid UTF-8 even in records outside the requested instrument.
         StrictUtf8.GetCharCount(line.Span);
         using var doc = JsonDocument.Parse(line);
         var j = doc.RootElement;
         if (j.ValueKind != JsonValueKind.Object) throw new ProviderFailure("SCHEMA");
-        if (ProviderWire.Field(j, "instrumentIdentificationCode") != day.Isin) return;
+        // A posttrade source file may include explicitly typed pretrade messages.
+        // They are outside this trade dataset, even when they have an ISIN.
+        // Do not silently ignore unidentified or malformed posttrade messages.
+        if (j.TryGetProperty("messageId", out var message) && message.ValueKind == JsonValueKind.String &&
+            message.ValueEquals("pretrade")) return true;
+        if (ProviderWire.Field(j, "instrumentIdentificationCode") != day.Isin) return false;
         if (!TryParseTradeTimestamp(ProviderWire.Field(j, "tradingDateAndTime"), out var timestamp))
             throw new ProviderFailure("SCHEMA_TIMESTAMP");
-        if (DateOnly.FromDateTime(timestamp.UtcDateTime) != day.Date) return;
+        if (DateOnly.FromDateTime(timestamp.UtcDateTime) != day.Date) return false;
         var id = ProviderWire.Optional(j, "transactionIdentificationCode") ?? ProviderWire.Optional(j, "tradeId")
             ?? throw new ProviderFailure("SOURCE_TRADE_ID_MISSING");
         var venue = ProviderWire.Field(j, "venueOfExecution");
@@ -247,5 +258,6 @@ public sealed class DeutscheBoerseTradeProvider(HttpClient http, MarketDataSetti
             ProviderWire.Number(j, "price"), ProviderWire.Number(j, "quantity"), timestamp, observed,
             ProviderWire.Optional(j, "flags") ?? ProviderWire.Optional(j, "mmtFlags"), null), day,
             allowZeroQuantity: true));
+        return false;
     }
 }

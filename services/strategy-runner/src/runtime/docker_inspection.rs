@@ -664,7 +664,7 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
 
     let dependencies = expected.plan.dependencies();
     require(
-        mounts.len() == (if dependencies.is_some() { 2 } else { 1 }),
+        mounts.len() == 1 + (dependencies.is_some() as usize) + (expected.plan.has_datasets() as usize),
         "/HostConfig/Mounts",
     )?;
 
@@ -720,6 +720,17 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
             optional_empty(mount, path)?;
         }
         optional_default(mount, "/VolumeOptions/Subpath", &json!(""))?;
+    }
+
+    if expected.plan.has_datasets(){
+        let mount=mounts.iter().find(|m|m.get("Target").and_then(Value::as_str)==Some("/datasets"))
+            .ok_or(InspectionError::PolicyMismatch("/HostConfig/Mounts datasets"))?;
+        exact(mount,"/Type",json!("volume"))?;
+        exact(mount,"/Source",json!(volume_name))?;
+        exact(mount,"/ReadOnly",json!(true))?;
+        exact(mount,"/VolumeOptions/NoCopy",json!(true))?;
+        exact(mount,"/VolumeOptions/Subpath",json!(format!("attempt-{}/datasets",expected.identity.attempt().attempt_id())))?;
+        for path in ["/BindOptions","/TmpfsOptions","/ImageOptions","/ClusterOptions","/VolumeOptions/DriverConfig","/VolumeOptions/Labels"]{optional_empty(mount,path)?;}
     }
 
     // Compare exact sets of tmpfs options. Ordering
@@ -780,6 +791,12 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
                 exact(mount, "/RW", json!(expected.plan.native_workspace()))?;
             }
 
+            "/datasets" if expected.plan.has_datasets()=>{
+                exact(mount,"/Type",json!("volume"))?;
+                exact(mount,"/Name",json!(volume_name))?;
+                exact(mount,"/Driver",json!("local"))?;
+                exact(mount,"/RW",json!(false))?;
+            }
             DEPENDENCY_PATH if dependencies.is_some() => {
                 let binding = dependencies.ok_or(InspectionError::InvalidBinding)?;
                 exact(mount, "/Type", json!("volume"))?;
@@ -812,7 +829,8 @@ fn verify_mounts(document: &Value, expected: &InspectionExpectation<'_>) -> Insp
 
     require(
         destinations.contains(WORKSPACE_PATH)
-            && (dependencies.is_none() || destinations.contains(DEPENDENCY_PATH)),
+            && (dependencies.is_none() || destinations.contains(DEPENDENCY_PATH))
+            && (!expected.plan.has_datasets() || destinations.contains("/datasets")),
         "/Mounts missing workspace",
     )
 }

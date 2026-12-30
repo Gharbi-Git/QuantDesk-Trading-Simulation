@@ -1,3 +1,7 @@
+import { RunMarketDatasets } from '../components/workbench/RunMarketDatasets'
+import { prepareMarketRun } from '../../market-data/marketSdk'
+import type { MarketPlan } from '../../market-data/marketSdk'
+import type { MarketRunDataset } from '../api/researchExecutionContracts'
 import {
   resolveConfiguredShortcut,
   getShortcutLabel,
@@ -738,6 +742,14 @@ const serverWorkspaceState =
 const committedNodes =
   serverWorkspaceState?.baseline?.nodes ?? []
 
+const [marketSelection,setMarketSelection]=useState<MarketRunDataset[]>([])
+const [marketPlan,setMarketPlan]=useState<MarketPlan|null>(null)
+const [marketPreparing,setMarketPreparing]=useState(false)
+const marketPreparation=useRef<AbortController|null>(null)
+useEffect(()=>{
+  setMarketSelection([]);setMarketPlan(null);setMarketPreparing(false)
+  return()=>{marketPreparation.current?.abort();marketPreparation.current=null}
+},[project.id])
 const toolbarExecutionAction: ExecutionAction = runSettings.activeConfigurationId === null
   ? { kind: 'run-file', fileId: currentFile?.id ?? null }
   : { kind: 'run-project' }
@@ -748,7 +760,7 @@ const toolbarExecutionTarget = resolveServerExecutionTarget({
   workspace: serverWorkspaceState,
   configurations: serverRunConfigurations?.getSnapshot(),
 })
-const executionBlockedReason = executionSubmissionBlockReason(submissionState)
+const executionBlockedReason = (marketPreparing ? "Preparing market dataset before execution." : null) ?? executionSubmissionBlockReason(submissionState)
   ?? executionRecovery.getRunBlockReason(recoveryProjectId)
   ?? (toolbarExecutionTarget.ok ? null : toolbarExecutionTarget.reason)
 
@@ -1734,6 +1746,8 @@ function handleExecutionAction(
     return
   }
 
+  if(marketPreparation.current){showExecutionNotice('Market data preparation is already in progress.');return}
+
   const admissionBlock =
     executionSubmissionBlockReason(
       submissionController.getSnapshot(),
@@ -1778,10 +1792,28 @@ function handleExecutionAction(
   }
 
   showExecutionNotice('')
-
-  void submissionController.start(
-    resolved.target,
-  )
+  const selections=marketSelection.map(x=>({...x}))
+  if(!marketPlan){
+    void submissionController.start({...resolved.target,submission:{...resolved.target.submission,datasets:selections}})
+    return
+  }
+  const controller=new AbortController()
+  marketPreparation.current=controller;setMarketPreparing(true);showExecutionNotice('Acquiring and verifying declared market dataset…')
+  const plan={...marketPlan}
+  void (async()=>{
+    try{
+      const selected=await prepareMarketRun(project.id,plan,controller.signal)
+      if(controller.signal.aborted||marketPreparation.current!==controller)return
+      const current=resolveServerExecutionTarget({storage,projectId:project.id,action,workspace:revisionRestoration?.getSnapshot(),configurations:serverRunConfigurations?.getSnapshot()})
+      if(!current.ok||JSON.stringify(current.target)!==JSON.stringify(resolved.target)||executionSubmissionBlockReason(submissionController.getSnapshot())!==null||executionRecovery.getRunBlockReason(recoveryProjectId)!==null){
+        showExecutionNotice('Dataset prepared, but the execution target changed. Review and run again.');return
+      }
+      if(selections.some(x=>x.alias===selected.alias)||selections.length>=4)throw new Error('Dataset selection limit or duplicate alias.')
+      showExecutionNotice('')
+      void submissionController.start({...current.target,submission:{...current.target.submission,datasets:[...selections,selected]}})
+    }catch(e){if(!controller.signal.aborted)showExecutionNotice(e instanceof Error?e.message:'Market dataset preparation failed.')}
+    finally{if(marketPreparation.current===controller){marketPreparation.current=null;setMarketPreparing(false)}}
+  })()
 }
 
 function retryExecutionSubmission(): void {
@@ -2349,6 +2381,9 @@ if (
     handleExecutionAction
   }
 />
+            {storage==='server'&&<RunMarketDatasets projectId={project.id} selected={marketSelection} plan={marketPlan}
+              busy={marketPreparing} onApply={(items,plan)=>{setMarketSelection(items);setMarketPlan(plan)}}
+              onCancel={()=>{marketPreparation.current?.abort();showExecutionNotice('Market preparation cancelled; already published cache entries are retained.')}}/>}
 
             <span className="rs-toolbar-separator" />
 

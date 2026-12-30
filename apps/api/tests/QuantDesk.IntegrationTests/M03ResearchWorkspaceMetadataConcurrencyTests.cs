@@ -1,4 +1,5 @@
 
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using QuantDesk.Modules.Infrastructure.Persistence;
@@ -24,11 +25,10 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
         "# Updated quantitative research\n"
         + "model_version = 2\n";
 
-    // Pause one operation immediately before its
-    // first persistence call.
-    //
-    // The competing operation can then commit
-    // before the paused operation resumes.
+    // Pause the designated operation before it can acquire
+    // the project row lock (workspace) or persist its tracked
+    // metadata mutation (rename/delete). The competing
+    // operation must be able to commit before release.
 
     private sealed class PausedWriteGate
     {
@@ -62,9 +62,39 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
         }
     }
 
-    private sealed class PausedWriteInterceptor(
-        PausedWriteGate gate,
-        bool requireExplicitTransaction)
+    private sealed class PausedProjectLockInterceptor(
+        PausedWriteGate gate)
+        : DbCommandInterceptor
+    {
+        private int _entered;
+
+        public override async ValueTask<InterceptionResult<DbDataReader>>
+            ReaderExecutingAsync(
+                DbCommand command,
+                CommandEventData eventData,
+                InterceptionResult<DbDataReader> result,
+                CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains(
+                    "FROM research_projects",
+                    StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains(
+                    "FOR UPDATE",
+                    StringComparison.OrdinalIgnoreCase)
+                && Interlocked.Exchange(ref _entered, 1) == 0)
+            {
+                Assert.NotNull(eventData.Context?.Database.CurrentTransaction);
+
+                await gate.PauseAsync(cancellationToken);
+            }
+
+            // Resume the actual locking query, not a simulated result.
+            return result;
+        }
+    }
+
+    private sealed class PausedMetadataWriteInterceptor(
+        PausedWriteGate gate)
         : SaveChangesInterceptor
     {
         private int _entered;
@@ -79,21 +109,8 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
             {
                 Assert.NotNull(eventData.Context);
 
-                // Workspace saves must already be
-                // inside an explicit transaction.
-                //
-                // Project metadata mutations may rely
-                // on EF Core's implicit transaction.
-
-                if (requireExplicitTransaction)
-                {
-                    Assert.NotNull(
-                        eventData.Context!
-                            .Database.CurrentTransaction);
-                }
-
-                await gate.PauseAsync(
-                    cancellationToken);
+                // Metadata writes may use EF Core's implicit transaction.
+                await gate.PauseAsync(cancellationToken);
             }
 
             return result;
@@ -103,7 +120,7 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
     private static async Task<QuantDeskDbContext>
         CreatePausedContextAsync(
             PausedWriteGate gate,
-            bool requireExplicitTransaction)
+            bool pauseWorkspaceBeforeLock)
     {
         await using var guarded =
             M03PostgreSqlTestDatabase.CreateContext();
@@ -116,13 +133,14 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
             ?? throw new InvalidOperationException(
                 "Missing M03 test connection string.");
 
+        IInterceptor interceptor = pauseWorkspaceBeforeLock
+            ? new PausedProjectLockInterceptor(gate)
+            : new PausedMetadataWriteInterceptor(gate);
+
         var options =
             new DbContextOptionsBuilder<QuantDeskDbContext>()
                 .UseNpgsql(connectionString)
-                .AddInterceptors(
-                    new PausedWriteInterceptor(
-                        gate,
-                        requireExplicitTransaction))
+                .AddInterceptors(interceptor)
                 .Options;
 
         var database =
@@ -585,13 +603,14 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
             new CancellationTokenSource(
                 TimeSpan.FromSeconds(60));
 
-        // Pause the workspace save after it has
-        // validated the original project state.
+        // Pause after the workspace has validated the original state,
+        // but before SELECT FOR UPDATE locks the project row.
+        // The rename/delete can therefore acquire and commit first.
 
         await using var saveDatabase =
             await CreatePausedContextAsync(
                 gate,
-                requireExplicitTransaction: true);
+                pauseWorkspaceBeforeLock: true);
 
         await using var metadataDatabase =
             M03PostgreSqlTestDatabase.CreateContext();
@@ -649,15 +668,20 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
         Assert.False(
             saveResult.IsSuccess);
 
+        // A soft-deleted project is excluded by the owned, active
+        // row-lock predicate and is therefore no longer accessible.
+        // Rename keeps the project accessible but advances its version.
         Assert.Equal(
-            ResearchWorkspaceSaveStatus.VersionConflict,
+            delete
+                ? ResearchWorkspaceSaveStatus.NotFound
+                : ResearchWorkspaceSaveStatus.VersionConflict,
             saveResult.Status);
 
         Assert.Null(
             saveResult.Receipt);
 
-        // A rejected save may have attempted archive
-        // and revision inserts. All must be rolled back.
+        // The lock/revalidation rejects the stale save before inserts.
+        // Verify the exact original graph, counts, integrity and winner.
 
         await AssertFinalStateAsync(
             fixture.OwnerId,
@@ -693,7 +717,7 @@ public sealed class M03ResearchWorkspaceMetadataConcurrencyTests
         await using var metadataDatabase =
             await CreatePausedContextAsync(
                 gate,
-                requireExplicitTransaction: false);
+                pauseWorkspaceBeforeLock: false);
 
         await using var saveDatabase =
             M03PostgreSqlTestDatabase.CreateContext();

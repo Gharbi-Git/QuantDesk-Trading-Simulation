@@ -1047,7 +1047,7 @@ export function decodeExecutionResult(
   validateResultSemantics(result)
   if (result.workspacePublication) {
     const publication = result.workspacePublication
-    requireEvidence(result.reproducibility.resources.policyVersion === 'mvp-003'
+    requireEvidence((['mvp-003','mvp-004'].includes(result.reproducibility.resources.policyVersion))
       && publication.workingDirectory === result.reproducibility.workingDirectory
       && encoder.encode(publication.workingDirectory).length <= 512
       && (result.state === 'SUCCEEDED' || publication.status === 'NOT_APPLICABLE'),

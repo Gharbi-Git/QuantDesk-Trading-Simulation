@@ -18,6 +18,12 @@ using Microsoft.Extensions.Options;
 using QuantDesk.Modules.Administration.Domain.Entities;
 using QuantDesk.Modules.Infrastructure.Persistence;
 using QuantDesk.Modules.StrategyRegistry.Application.Abstractions;
+using QuantDesk.Modules.MarketData.Application.Abstractions;
+using QuantDesk.Modules.MarketData.Application.Catalog;
+using QuantDesk.Modules.MarketData.Application.Datasets;
+using QuantDesk.Modules.MarketData.Infrastructure.Persistence;
+using QuantDesk.Modules.MarketData.Application.UseCases;
+using QuantDesk.Modules.MarketData.Application.Explorer;
 using Xunit;
 
 namespace QuantDesk.IntegrationTests;
@@ -52,7 +58,19 @@ internal sealed class M03ResearchHttpTestFactory(
                             "quantdesk-bff",
 
                         ["Keycloak:ClientSecret"] =
-                            "test-only-placeholder"
+                            "test-only-placeholder",
+                            ["MarketData:Enabled"] = "false",
+["MarketCatalog:Enabled"] = "false",
+["MarketCatalog:ImportsEnabled"] = "false",
+["MarketDatasets:Enabled"] = "false",
+["MarketDatasets:IngestionEnabled"] = "false",
+["MarketSdk:Enabled"] = "false",
+["MarketSdk:AutomaticAcquisitionEnabled"] = "false",
+["MarketExplorer:Enabled"] = "false",
+["MarketExplorer:ResolverEnabled"] = "false",
+["MarketExplorer:LogosEnabled"] = "false",
+["MarketExplorer:ReferenceSyncEnabled"] = "false",
+["MarketExplorer:EurexSyncEnabled"] = "false",
                     });
             });
 
@@ -60,6 +78,23 @@ internal sealed class M03ResearchHttpTestFactory(
         {
             // Remove the application's original
             // DbContext and its options configuration.
+            // Establish disabled-by-default market feature settings.
+// Individual tests can explicitly override these registrations.
+
+services.RemoveAll<MarketDataSettings>();
+services.AddSingleton(new MarketDataSettings());
+
+services.RemoveAll<MarketCatalogSettings>();
+services.AddSingleton(new MarketCatalogSettings());
+
+services.RemoveAll<MarketDatasetSettings>();
+services.AddSingleton(new MarketDatasetSettings());
+
+services.RemoveAll<MarketSdkSettings>();
+services.AddSingleton(new MarketSdkSettings());
+
+services.RemoveAll<MarketExplorerSettings>();
+services.AddSingleton(new MarketExplorerSettings());
 
             services.RemoveAll<
                 DbContextOptions<QuantDeskDbContext>>();
@@ -73,6 +108,25 @@ internal sealed class M03ResearchHttpTestFactory(
             services.AddDbContext<QuantDeskDbContext>(
                 options =>
                     options.UseNpgsql(connectionString));
+            // Bind independent market data repositories to
+// the same isolated database as Entity Framework.
+
+services.RemoveAll<IArchiveIndex>();
+
+services.AddSingleton<IArchiveIndex>(_ =>
+    new PostgresArchiveIndex(connectionString));
+
+services.RemoveAll<IMarketCatalogStore>();
+
+services.AddSingleton<IMarketCatalogStore>(_ =>
+    new PostgresMarketCatalogStore(connectionString));
+
+services.RemoveAll<IMarketDatasetStore>();
+
+services.AddSingleton<IMarketDatasetStore>(sp =>
+    new PostgresMarketDatasetStore(
+        connectionString,
+        sp.GetRequiredService<MarketDatasetSettings>()));
 
             // Optional test-only dataset authorization.
             //
