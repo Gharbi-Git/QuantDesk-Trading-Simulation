@@ -30,8 +30,8 @@ public sealed class MarketRefreshTests
     {
         var today=new DateOnly(2025,1,1);
         var index=new InstrumentSeries("BVMT","TEST","Synthetic test index","Tunisia","Index","TND",null,"Test","https://example.org/","Provider reported",[new(today,null,null,null,100,null)]);
-        Assert.Null(Assert.Single(Assert.Single(MarketData.Validate(new([index],[],[]),today).Series).Bars).Open);
-        Assert.Throws<FormatException>(()=>MarketData.Validate(new([index with {Kind="Equity"}],[],[]),today));
-        Assert.Throws<FormatException>(()=>MarketData.Validate(new([index with {Bars=[new(today,100,null,null,100,null)]}],[],[]),today));
+        Assert.Null(Assert.Single(Assert.Single(global::QuantDesk.Modules.MarketIntelligence.MarketData.Validate(new([index],[],[]),today).Series).Bars).Open);
+        Assert.Throws<FormatException>(()=>global::QuantDesk.Modules.MarketIntelligence.MarketData.Validate(new([index with {Kind="Equity"}],[],[]),today));
+        Assert.Throws<FormatException>(()=>global::QuantDesk.Modules.MarketIntelligence.MarketData.Validate(new([index with {Bars=[new(today,100,null,null,100,null)]}],[],[]),today));
     }
 }

@@ -6,8 +6,8 @@ public sealed class MarketResearchDataTests
     static readonly DateOnly Today=new(2026,12,4);
     [Fact] public void Old_cache_without_fundamentals_remains_valid()
     {
-        var value=JsonSerializer.Deserialize<MarketSnapshot>("""{"series":[],"news":[],"options":[]}""",MarketData.Json)!;
-        Assert.Empty(MarketData.Validate(value,Today).Fundamentals);
+        var value=JsonSerializer.Deserialize<MarketSnapshot>("""{"series":[],"news":[],"options":[]}""",global::QuantDesk.Modules.MarketIntelligence.MarketData.Json)!;
+        Assert.Empty(global::QuantDesk.Modules.MarketIntelligence.MarketData.Validate(value,Today).Fundamentals);
     }
     [Fact] public void Crypto_uses_completed_days_and_preserves_missing_volume()
     {

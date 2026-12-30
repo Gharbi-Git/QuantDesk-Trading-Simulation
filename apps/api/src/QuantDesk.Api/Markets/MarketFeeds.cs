@@ -53,7 +53,7 @@ public sealed class MarketFeedCache(string connectionString)
             WHERE feed_key=@key AND attempt_id=@attempt
             """,c);
         cmd.Parameters.AddWithValue("key",key); cmd.Parameters.AddWithValue("attempt",attempt);
-        cmd.Parameters.Add("data",NpgsqlTypes.NpgsqlDbType.Text).Value = data is null ? DBNull.Value : JsonSerializer.Serialize(data,MarketData.Json);
+        cmd.Parameters.Add("data",NpgsqlTypes.NpgsqlDbType.Text).Value = data is null ? DBNull.Value : JsonSerializer.Serialize(data,global::QuantDesk.Modules.MarketIntelligence.MarketData.Json);
         await cmd.ExecuteNonQueryAsync(ct);
     }
     public async Task<FeedState[]> Read(CancellationToken ct)
@@ -62,7 +62,7 @@ public sealed class MarketFeedCache(string connectionString)
         await using var cmd = new NpgsqlCommand("SELECT feed_key,status,last_attempt_utc,last_success_utc,(CASE WHEN (feed_key LIKE 'news-marketaux-%' OR feed_key='news-tunisia-import') THEN payload ELSE ((payload - 'news') || jsonb_build_object('news', '[]'::jsonb)) END)::text FROM qd_market.feed_cache WHERE feed_key LIKE 'alpha-%' OR feed_key LIKE 'coinbase-%' OR feed_key LIKE 'news-marketaux-%' OR feed_key='news-tunisia-import' OR feed_key IN ('authorized-import','bvmt-import') ORDER BY feed_key",c);
         await using var r = await cmd.ExecuteReaderAsync(ct); var result = new List<FeedState>();
         while(await r.ReadAsync(ct)) result.Add(new(r.GetString(0),r.GetString(1),new DateTimeOffset(r.GetDateTime(2)),
-            r.IsDBNull(3)?null:new DateTimeOffset(r.GetDateTime(3)),r.IsDBNull(4)?null:JsonSerializer.Deserialize<MarketSnapshot>(r.GetString(4),MarketData.Json)));
+            r.IsDBNull(3)?null:new DateTimeOffset(r.GetDateTime(3)),r.IsDBNull(4)?null:JsonSerializer.Deserialize<MarketSnapshot>(r.GetString(4),global::QuantDesk.Modules.MarketIntelligence.MarketData.Json)));
         return result.ToArray();
     }
 }
@@ -110,7 +110,7 @@ public sealed class MarketFeeds(IConfiguration config, MarketFeedCache cache, IH
                 var slot=MarketRefresh.LatestSlot(exchange,now);
                 yield return new("alpha-"+symbol,TimeSpan.FromHours(1),async ct=>{
                     using var doc=await Fetch("https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol="+symbol+"&outputsize=compact&apikey="+Encode(alpha),ct);
-                    var snapshot=MarketData.ParseDaily(doc.RootElement,exchange,symbol,name,currency,kind,"Time Series (Daily)");
+                    var snapshot=global::QuantDesk.Modules.MarketIntelligence.MarketData.ParseDaily(doc.RootElement,exchange,symbol,name,currency,kind,"Time Series (Daily)");
                     return snapshot with {Series=snapshot.Series.Select(s=>s with {Sector=sector.Length==0?null:sector,Bars=s.Bars.Where(b=>b.Date<=MarketRefresh.SessionDate(exchange,slot)).ToArray()}).ToArray()};
                 },slot);
                 }
@@ -119,7 +119,7 @@ public sealed class MarketFeeds(IConfiguration config, MarketFeedCache cache, IH
                 var slot=MarketRefresh.LatestSlot("FX",now);
                 yield return new("alpha-fx-"+pair.Item1+pair.Item2,TimeSpan.FromHours(1),async ct=>{
                     using var doc=await Fetch("https://www.alphavantage.co/query?function=FX_DAILY&from_symbol="+pair.Item1+"&to_symbol="+pair.Item2+"&outputsize=compact&apikey="+Encode(alpha),ct);
-                    var data=MarketData.ParseDaily(doc.RootElement,"FX",pair.Item1+"/"+pair.Item2,pair.Item1+" / "+pair.Item2,pair.Item2,"FX","Time Series FX (Daily)");
+                    var data=global::QuantDesk.Modules.MarketIntelligence.MarketData.ParseDaily(doc.RootElement,"FX",pair.Item1+"/"+pair.Item2,pair.Item1+" / "+pair.Item2,pair.Item2,"FX","Time Series FX (Daily)");
                     return data with {Series=data.Series.Select(s=>s with {Region=pair.Item2=="TND"?"Tunisia":s.Region,Bars=s.Bars.Where(b=>b.Date<=MarketRefresh.SessionDate("FX",slot)).ToArray()}).ToArray()};
                 },slot);
                 }
@@ -132,7 +132,7 @@ public sealed class MarketFeeds(IConfiguration config, MarketFeedCache cache, IH
             if(config.GetValue<bool>("Market:EnablePremiumOptions"))
                 yield return new("alpha-options-AAPL",TimeSpan.FromHours(26),async ct=>{
                     using var doc=await Fetch("https://www.alphavantage.co/query?function=HISTORICAL_OPTIONS&symbol=AAPL&apikey="+Encode(alpha),ct);
-                    return MarketData.ParseOptions(doc.RootElement,"AAPL");
+                    return global::QuantDesk.Modules.MarketIntelligence.MarketData.ParseOptions(doc.RootElement,"AAPL");
                 });
             if(config.GetValue<bool>("Market:EnableFundamentals"))
                 foreach(var (symbol,exchange) in new[]{("AAPL","NASDAQ"),("MSFT","NASDAQ"),("NVDA","NASDAQ"),("JPM","NYSE")})
@@ -146,14 +146,14 @@ public sealed class MarketFeeds(IConfiguration config, MarketFeedCache cache, IH
         if(!string.IsNullOrWhiteSpace(bvmt)) yield return new("bvmt-import",TimeSpan.FromMinutes(2),async ct=>{
             var file=new FileInfo(bvmt); if(!file.Exists || file.Length>8_000_000) throw new FormatException("BVMT import missing or too large.");
             await using var stream=file.OpenRead();
-            var imported=await JsonSerializer.DeserializeAsync<MarketSnapshot>(stream,MarketData.Json,ct) ?? throw new FormatException("Empty import.");
+            var imported=await JsonSerializer.DeserializeAsync<MarketSnapshot>(stream,global::QuantDesk.Modules.MarketIntelligence.MarketData.Json,ct) ?? throw new FormatException("Empty import.");
             return MarketResearchData.ValidateBvmt(imported,Today);
         });
         var path=config["Market:AuthorizedImportPath"];
         if(!string.IsNullOrWhiteSpace(path)) yield return new("authorized-import",TimeSpan.FromMinutes(2),async ct=>{
             var file=new FileInfo(path); if(!file.Exists || file.Length>8_000_000) throw new FormatException("Import missing or too large.");
             await using var stream=file.OpenRead();
-            var imported=await JsonSerializer.DeserializeAsync<MarketSnapshot>(stream,MarketData.Json,ct) ?? throw new FormatException("Empty import.");
+            var imported=await JsonSerializer.DeserializeAsync<MarketSnapshot>(stream,global::QuantDesk.Modules.MarketIntelligence.MarketData.Json,ct) ?? throw new FormatException("Empty import.");
             return imported with { News = [] };
         });
         // News is separately opt-in; no Alpha quota consumption and no client-triggered requests.
@@ -162,14 +162,14 @@ public sealed class MarketFeeds(IConfiguration config, MarketFeedCache cache, IH
             foreach(var (suffix,region,filter) in new[]{("global","Worldwide",""),("tn","Tunisia","&countries=tn")})
                 yield return new("news-marketaux-"+suffix,TimeSpan.FromHours(6),async ct=>{
                     using var doc=await Fetch("https://api.marketaux.com/v1/news/all?limit=3"+filter+"&api_token="+Encode(newsToken),ct);
-                    var news=MarketData.ParseMarketaux(doc.RootElement,region);
+                    var news=global::QuantDesk.Modules.MarketIntelligence.MarketData.ParseMarketaux(doc.RootElement,region);
                     return news with {News=news.News.Where(n=>n.Timestamp<=DateTimeOffset.UtcNow).ToArray()};
                 });
         var newsPath=config["Market:TunisiaNewsImportPath"];
         if(!string.IsNullOrWhiteSpace(newsPath)) yield return new("news-tunisia-import",TimeSpan.FromMinutes(2),async ct=>{
             var file=new FileInfo(newsPath); if(!file.Exists || file.Length>2_000_000) throw new FormatException("News import missing or too large.");
             await using var stream=file.OpenRead();
-            var items=await JsonSerializer.DeserializeAsync<MarketArticle[]>(stream,MarketData.Json,ct) ?? throw new FormatException("Empty news import.");
+            var items=await JsonSerializer.DeserializeAsync<MarketArticle[]>(stream,global::QuantDesk.Modules.MarketIntelligence.MarketData.Json,ct) ?? throw new FormatException("Empty news import.");
             if(items.Any(n=>n is null || n.Region!="Tunisia" || n.Timestamp>DateTimeOffset.UtcNow)) throw new FormatException("Invalid Tunisia news import.");
             return MarketSnapshot.Empty with {News=items.DistinctBy(n=>n.Url).ToArray()};
         });
@@ -187,7 +187,7 @@ public sealed class MarketFeeds(IConfiguration config, MarketFeedCache cache, IH
                 {
                     if(!await cache.Claim(job.Key,attempt,job.Interval,stoppingToken,job.Slot)) continue;
                     MarketSnapshot? data=null;
-                    try { using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken); timeout.CancelAfter(TimeSpan.FromSeconds(30)); data=MarketData.Validate(await job.Fetch(timeout.Token),Today); }
+                    try { using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken); timeout.CancelAfter(TimeSpan.FromSeconds(30)); data=global::QuantDesk.Modules.MarketIntelligence.MarketData.Validate(await job.Fetch(timeout.Token),Today); }
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested) { log.LogWarning("Market feed {Feed} failed ({Type}); keeping prior permitted cache.",job.Key,ex.GetType().Name); }
                     await cache.Complete(job.Key,attempt,data,stoppingToken);
                     // Pace external calls; no automatic retries that exhaust quotas.
